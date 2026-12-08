@@ -316,22 +316,66 @@ export default function InformesEjecutivosView({
     const tasaMortandad =
       stockInicial > 0 ? ((totalBajas / stockInicial) * 100).toFixed(2) : '0.00';
 
-    // Gráfico de Barras: Crear buckets de tiempo en el período
-    const numBuckets = periodoStock === '7d' ? 7 : periodoStock === '90d' ? 3 : 4;
-    const bucketDuration = (tsHasta - tsDesde) / numBuckets;
-    const buckets = [];
+    // Gráfico de Barras y Resumen Temporal: incluir TODOS los meses del rango y Stock Total al cierre
+    const mesesCortos = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const spanDays = Math.max(1, Math.round((tsHasta - tsDesde) / 86400000));
+    const useMonthlyBuckets = periodoStock === '90d' || (periodoStock === 'cortes' && spanDays > 45);
+    const rawBuckets = [];
 
-    for (let i = 0; i < numBuckets; i++) {
-      const bStart = tsDesde + i * bucketDuration;
-      const bEnd = bStart + bucketDuration;
-      const bDateStart = new Date(bStart);
+    if (useMonthlyBuckets) {
+      const startMonth = new Date(rangoStock.desde.getFullYear(), rangoStock.desde.getMonth(), 1);
+      const endMonth = new Date(rangoStock.hasta.getFullYear(), rangoStock.hasta.getMonth(), 1);
+      let cursor = new Date(startMonth);
+      let idx = 0;
+      while (cursor <= endMonth && idx < 24) {
+        const y = cursor.getFullYear();
+        const m = cursor.getMonth();
+        const mStart = new Date(y, m, 1, 0, 0, 0, 0).getTime();
+        const mEnd = new Date(y, m + 1, 0, 23, 59, 59, 999).getTime();
+        rawBuckets.push({
+          id: `mes-${y}-${m}`,
+          label: `${mesesCortos[m]} ${y}`,
+          shortLabel: mesesCortos[m],
+          start: Math.max(mStart, tsDesde),
+          end: Math.min(mEnd, tsHasta + 86400000),
+        });
+        cursor = new Date(y, m + 1, 1);
+        idx++;
+      }
+    } else {
+      const numBuckets = periodoStock === '7d' ? 7 : 4;
+      const bucketDuration = (tsHasta - tsDesde) / numBuckets;
+      for (let i = 0; i < numBuckets; i++) {
+        const bStart = tsDesde + i * bucketDuration;
+        const bEnd = bStart + bucketDuration;
+        const bDateStart = new Date(bStart);
+        const label =
+          periodoStock === '7d'
+            ? `${bDateStart.getDate()}/${bDateStart.getMonth() + 1}`
+            : `Sem ${i + 1} (${bDateStart.getDate()}/${bDateStart.getMonth() + 1})`;
+        rawBuckets.push({
+          id: `bucket-${i}`,
+          label,
+          shortLabel: label,
+          start: bStart,
+          end: i === numBuckets - 1 ? bEnd + 86400000 : bEnd,
+        });
+      }
+    }
 
+    let runningStock = stockInicial;
+    const buckets = rawBuckets.map((rb, idx) => {
       let bAltas = 0;
       let bBajas = 0;
+      let bVentas = 0;
 
       movsEnPeriodo.forEach((m) => {
         const ts = getMovTs(m);
-        if (ts >= bStart && (i === numBuckets - 1 ? ts <= bEnd + 86400000 : ts < bEnd)) {
+        const inRange =
+          idx === rawBuckets.length - 1
+            ? ts >= rb.start && ts <= rb.end
+            : ts >= rb.start && ts < rb.end;
+        if (inRange) {
           const tipo = (m.tipo_movimiento || '').toLowerCase();
           const cab = Number(m.cantidad_cabezas) || 0;
           if (
@@ -348,30 +392,33 @@ export default function InformesEjecutivosView({
             tipo.includes('consumo')
           ) {
             bBajas += cab;
+          } else if (tipo.includes('venta') || tipo.includes('salida') || tipo.includes('remisi')) {
+            bVentas += cab;
           }
         }
       });
 
-      let labelBucket = '';
-      if (periodoStock === '7d') {
-        labelBucket = `${bDateStart.getDate()}/${bDateStart.getMonth() + 1}`;
-      } else if (periodoStock === '90d') {
-        const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        labelBucket = meses[bDateStart.getMonth()];
-      } else {
-        labelBucket = `Sem ${i + 1} (${bDateStart.getDate()}/${bDateStart.getMonth() + 1})`;
-      }
+      const bEgresos = bBajas + bVentas;
+      const bNeto = bAltas - bEgresos;
+      const bStockIni = runningStock;
+      const bStockFin = idx === rawBuckets.length - 1 ? stockFinal : bStockIni + bNeto;
+      runningStock = bStockFin;
 
-      buckets.push({
-        id: `bucket-${i}`,
-        label: labelBucket,
+      return {
+        id: rb.id,
+        label: rb.label,
+        shortLabel: rb.shortLabel,
         altas: bAltas,
         bajas: bBajas,
-        neto: bAltas - bBajas,
-      });
-    }
+        ventas: bVentas,
+        egresos: bEgresos,
+        neto: bNeto,
+        stockInicial: bStockIni,
+        stockFinal: bStockFin,
+      };
+    });
 
-    const maxBucketVal = Math.max(...buckets.map((b) => Math.max(b.altas, b.bajas)), 5);
+    const maxBucketVal = Math.max(...buckets.map((b) => Math.max(b.altas, b.egresos)), 5);
 
     return {
       movsEnPeriodo,
@@ -1504,36 +1551,36 @@ Datos en vivo de San José:
       {/* SOLAPA 1: TABLERO DINÁMICA DE STOCK, BAJAS Y NACIMIENTOS              */}
       {/* ==================================================================== */}
       {activeSubTab === 'dinamica_stock' && (
-        <div className="space-y-6">
-          {/* Barra de Filtros y Selector de Período */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 text-white shadow-xl space-y-4">
+        <div className="bg-slate-100/80 rounded-2xl p-4 sm:p-5 border border-slate-200/70 space-y-5">
+          {/* Encabezado Limpio de Alto Contraste (superficie blanca + acento esmeralda) */}
+          <div className="bg-white border border-slate-200 border-l-4 border-l-emerald-600 rounded-2xl p-5 shadow-xs space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
-                  <Activity className="w-6 h-6" />
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0">
+                  <Activity className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded-full border border-emerald-800">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                       Auditoría de Población & Hacienda
                     </span>
-                    <span className="text-xs text-slate-400">· Trazabilidad San José</span>
+                    <span className="text-xs text-slate-500 font-medium">· Trazabilidad San José</span>
                   </div>
-                  <h3 className="text-lg sm:text-xl font-black text-white mt-0.5 tracking-tight">
+                  <h3 className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 tracking-tight">
                     Dinámica de Stock, Bajas & Nacimientos
                   </h3>
                 </div>
               </div>
 
               {/* Selector de Período */}
-              <div className="flex flex-wrap items-center gap-2 bg-slate-950 p-1.5 rounded-xl border border-slate-800">
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setPeriodoStock('7d')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     periodoStock === '7d'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                   }`}
                 >
                   Última Semana (7d)
@@ -1541,10 +1588,10 @@ Datos en vivo de San José:
                 <button
                   type="button"
                   onClick={() => setPeriodoStock('30d')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     periodoStock === '30d'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                   }`}
                 >
                   Último Mes (30d)
@@ -1552,10 +1599,10 @@ Datos en vivo de San José:
                 <button
                   type="button"
                   onClick={() => setPeriodoStock('90d')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                     periodoStock === '90d'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                   }`}
                 >
                   Últimos 90 días
@@ -1563,10 +1610,10 @@ Datos en vivo de San José:
                 <button
                   type="button"
                   onClick={() => setPeriodoStock('cortes')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                     periodoStock === 'cortes'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
                   }`}
                 >
                   <History className="w-3.5 h-3.5" />
@@ -1577,13 +1624,13 @@ Datos en vivo de San José:
 
             {/* Sub-barra cuando periodoStock === 'cortes' */}
             {periodoStock === 'cortes' && (
-              <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
+              <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-slate-400 font-medium">Comparar Corte Inicial:</span>
+                  <span className="text-slate-600 font-semibold">Comparar Corte Inicial:</span>
                   <select
                     value={corteDesdeId}
                     onChange={(e) => setCorteDesdeId(e.target.value)}
-                    className="bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:ring-1 focus:ring-emerald-500"
+                    className="bg-white border border-slate-300 text-slate-900 font-semibold rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-emerald-600"
                   >
                     {snapshotsHacienda.length === 0 && <option value="">Sin cortes guardados</option>}
                     {snapshotsHacienda.map((snap) => (
@@ -1593,11 +1640,11 @@ Datos en vivo de San José:
                     ))}
                   </select>
 
-                  <span className="text-slate-400 font-medium">con Corte Final:</span>
+                  <span className="text-slate-600 font-semibold">con Corte Final:</span>
                   <select
                     value={corteHastaId}
                     onChange={(e) => setCorteHastaId(e.target.value)}
-                    className="bg-slate-950 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1 text-xs focus:ring-1 focus:ring-emerald-500"
+                    className="bg-white border border-slate-300 text-slate-900 font-semibold rounded-lg px-2.5 py-1.5 text-xs focus:ring-1 focus:ring-emerald-600"
                   >
                     <option value="ACTUAL">Stock Actual en Vivo ({totalCabezasActuales.toLocaleString('es-AR')} cab.)</option>
                     {snapshotsHacienda.map((snap) => (
@@ -1608,25 +1655,25 @@ Datos en vivo de San José:
                   </select>
                 </div>
 
-                <div className="text-emerald-400 font-medium">
+                <div className="text-emerald-700 font-bold">
                   {snapshotsHacienda.length} cortes históricos disponibles
                 </div>
               </div>
             )}
 
             {/* Indicador de Rango Activo */}
-            <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pt-2.5 border-t border-slate-100">
               <div className="flex items-center gap-2">
-                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+                <Calendar className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Período evaluado:</span>
-                <span className="text-slate-200 font-bold">
+                <span className="text-slate-900 font-extrabold">
                   {formatFechaAR(rangoStock.desde)} → {formatFechaAR(rangoStock.hasta)}
                 </span>
                 <span className="text-slate-500">({rangoStock.label})</span>
               </div>
               <div>
                 <span>Stock Actual en Campos San José:</span>{' '}
-                <span className="text-emerald-400 font-black">{totalCabezasActuales.toLocaleString('es-AR')} cab.</span>
+                <span className="text-emerald-800 font-black tabular-nums">{totalCabezasActuales.toLocaleString('es-AR')} cab.</span>
               </div>
             </div>
           </div>
@@ -1634,7 +1681,7 @@ Datos en vivo de San José:
           {/* 4 TARJETAS KPI DE DINÁMICA DE STOCK */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* KPI 1: VARIACIÓN NETA DE STOCK */}
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-sm space-y-2">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-xs space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Variación Neta Stock
@@ -1775,77 +1822,94 @@ Datos en vivo de San José:
             </div>
           </div>
 
-          {/* GRÁFICO COMPARATIVO: ALTAS (VERDE) VS BAJAS (ROJO) */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          {/* GRÁFICO COMPARATIVO: ALTAS (VERDE) VS BAJAS / VENTAS (ROJO) + TABLA RESUMEN MENSUAL */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  Balance Dinámico: Altas en Verde vs. Bajas en Rojo
+                  Balance Dinámico: Altas en Verde vs. Bajas y Ventas en Rojo
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Evolución de incorporaciones (nacimientos e ingresos) vs pérdidas (mortandad y ventas)
+                  Evolución por período con stock total acumulado al cierre de cada mes
                 </p>
               </div>
-              <div className="flex items-center gap-4 text-xs font-bold">
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
                 <span className="flex items-center gap-1.5 text-emerald-700">
                   <span className="w-3 h-3 rounded-sm bg-emerald-500" />
-                  Altas ({dinamicaStockData.totalAltas})
+                  Altas (+{dinamicaStockData.totalAltas.toLocaleString('es-AR')})
                 </span>
                 <span className="flex items-center gap-1.5 text-rose-700">
                   <span className="w-3 h-3 rounded-sm bg-rose-500" />
-                  Bajas ({dinamicaStockData.totalBajas})
+                  Bajas / Ventas (-{(dinamicaStockData.totalBajas + dinamicaStockData.totalVentas).toLocaleString('es-AR')})
                 </span>
-                <span className="flex items-center gap-1.5 text-slate-600">
+                <span className="flex items-center gap-1.5 text-slate-700">
                   <span className="w-3 h-3 rounded-sm bg-slate-300" />
-                  Saldo Neto ({dinamicaStockData.deltaReal >= 0 ? '+' : ''}{dinamicaStockData.deltaReal})
+                  Saldo Neto ({dinamicaStockData.deltaReal >= 0 ? '+' : ''}{dinamicaStockData.deltaReal.toLocaleString('es-AR')})
                 </span>
               </div>
             </div>
 
-            {/* Barras Comparativas */}
-            <div className="pt-6 pb-2">
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-7 gap-3 sm:gap-4 items-end min-h-[180px] px-2">
+            {/* Barras Comparativas distribuidas a ancho completo con líneas de referencia sutiles */}
+            <div className="relative pt-4 pb-2">
+              {/* Líneas horizontales de referencia */}
+              <div className="pointer-events-none absolute inset-x-2 top-12 bottom-20 flex flex-col justify-between">
+                <div className="border-t border-dashed border-slate-200 w-full" />
+                <div className="border-t border-dashed border-slate-200 w-full" />
+                <div className="border-t border-dashed border-slate-200 w-full" />
+              </div>
+
+              <div
+                className="relative z-10 grid gap-3 sm:gap-5 items-end min-h-[210px] px-2"
+                style={{
+                  gridTemplateColumns: `repeat(${Math.max(dinamicaStockData.buckets.length, 1)}, minmax(0, 1fr))`,
+                }}
+              >
                 {dinamicaStockData.buckets.map((b) => {
                   const hAltas = Math.min(100, Math.round((b.altas / dinamicaStockData.maxBucketVal) * 100));
-                  const hBajas = Math.min(100, Math.round((b.bajas / dinamicaStockData.maxBucketVal) * 100));
+                  const hEgresos = Math.min(100, Math.round((b.egresos / dinamicaStockData.maxBucketVal) * 100));
 
                   return (
-                    <div key={b.id} className="flex flex-col items-center gap-2 group">
-                      {/* Valores flotantes */}
-                      <div className="text-[10px] font-black tabular-nums flex items-center gap-1 text-slate-500">
+                    <div key={b.id} className="flex flex-col items-center gap-2 group min-w-0">
+                      {/* Movimiento neto superior */}
+                      <div className="text-[11px] font-black tabular-nums flex items-center gap-1 bg-white/90 px-1.5 py-0.5 rounded-md border border-slate-100">
                         <span className="text-emerald-700">+{b.altas}</span>
-                        <span>/</span>
-                        <span className="text-rose-700">-{b.bajas}</span>
+                        <span className="text-slate-300">/</span>
+                        <span className="text-rose-700">-{b.egresos}</span>
                       </div>
 
                       {/* Contenedor de las dos barras */}
-                      <div className="flex items-end gap-1.5 h-36 w-full max-w-[50px] bg-slate-50 rounded-xl p-1.5 border border-slate-100">
+                      <div className="flex items-end gap-2 h-36 w-full max-w-[72px] bg-slate-50/90 rounded-xl p-2 border border-slate-200/80">
                         {/* Barra Altas */}
                         <div className="flex-1 flex flex-col justify-end h-full">
                           <div
-                            className="w-full bg-emerald-500 hover:bg-emerald-400 rounded-md transition-all relative"
-                            style={{ height: `${Math.max(hAltas, b.altas > 0 ? 12 : 3)}%` }}
-                            title={`Altas: ${b.altas} cab.`}
+                            className="w-full bg-emerald-500 hover:bg-emerald-600 rounded-md transition-all"
+                            style={{ height: `${Math.max(hAltas, b.altas > 0 ? 12 : 4)}%` }}
+                            title={`Altas: +${b.altas} cab.`}
                           />
                         </div>
-                        {/* Barra Bajas */}
+                        {/* Barra Bajas / Ventas */}
                         <div className="flex-1 flex flex-col justify-end h-full">
                           <div
-                            className="w-full bg-rose-500 hover:bg-rose-400 rounded-md transition-all relative"
-                            style={{ height: `${Math.max(hBajas, b.bajas > 0 ? 12 : 3)}%` }}
-                            title={`Bajas: ${b.bajas} cab.`}
+                            className="w-full bg-rose-500 hover:bg-rose-600 rounded-md transition-all"
+                            style={{ height: `${Math.max(hEgresos, b.egresos > 0 ? 12 : 4)}%` }}
+                            title={`Bajas / Ventas: -${b.egresos} cab.`}
                           />
                         </div>
                       </div>
 
-                      {/* Etiqueta del bucket */}
-                      <span className="text-[11px] font-bold text-slate-600 truncate max-w-full text-center">
+                      {/* Etiqueta del mes / período */}
+                      <span className="text-xs font-extrabold text-slate-800 truncate max-w-full text-center">
                         {b.label}
                       </span>
 
-                      {/* Badge Neto */}
+                      {/* Stock Total Acumulado al Cierre del Mes */}
+                      <span className="text-[11px] font-black text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-lg tabular-nums whitespace-nowrap">
+                        {Number(b.stockFinal || 0).toLocaleString('es-AR')} cab.
+                      </span>
+
+                      {/* Badge Variación Neta */}
                       <span
-                        className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full ${
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums ${
                           b.neto > 0
                             ? 'bg-emerald-100 text-emerald-800'
                             : b.neto < 0
@@ -1858,6 +1922,87 @@ Datos en vivo de San José:
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* TABLA COMPACTA DE RESUMEN POR MES / PERÍODO */}
+            <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                  Resumen por Mes / Período
+                </h4>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Cierre acumulado en cabezas
+                </span>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-600">
+                      <th className="py-2 px-3 text-left font-extrabold">Mes / Período</th>
+                      <th className="py-2 px-3 text-right font-extrabold">Stock Inicial</th>
+                      <th className="py-2 px-3 text-right font-extrabold text-emerald-800">Altas (+)</th>
+                      <th className="py-2 px-3 text-right font-extrabold text-rose-800">Bajas / Ventas (-)</th>
+                      <th className="py-2 px-3 text-right font-extrabold">Variación Neta</th>
+                      <th className="py-2 px-3 text-right font-extrabold text-slate-900">Stock Final</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {dinamicaStockData.buckets.map((b) => (
+                      <tr key={`row-${b.id}`} className="hover:bg-slate-50/80 transition">
+                        <td className="py-2 px-3 font-bold text-slate-900">{b.label}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-slate-600 tabular-nums">
+                          {Number(b.stockInicial || 0).toLocaleString('es-AR')}
+                        </td>
+                        <td className="py-2 px-3 text-right font-bold text-emerald-700 tabular-nums">
+                          {b.altas > 0 ? `+${b.altas.toLocaleString('es-AR')}` : '0'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-bold text-rose-700 tabular-nums">
+                          {b.egresos > 0 ? `-${b.egresos.toLocaleString('es-AR')}` : '0'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-extrabold tabular-nums">
+                          <span
+                            className={
+                              b.neto > 0
+                                ? 'text-emerald-700'
+                                : b.neto < 0
+                                ? 'text-rose-700'
+                                : 'text-slate-500'
+                            }
+                          >
+                            {b.neto > 0 ? `+${b.neto.toLocaleString('es-AR')}` : b.neto.toLocaleString('es-AR')}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-black text-slate-900 tabular-nums">
+                          {Number(b.stockFinal || 0).toLocaleString('es-AR')} cab.
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-50 border-t border-slate-200 font-black text-slate-900">
+                      <td className="py-2 px-3">Total Período</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-slate-700">
+                        {dinamicaStockData.stockInicial.toLocaleString('es-AR')}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums text-emerald-700">
+                        +{dinamicaStockData.totalAltas.toLocaleString('es-AR')}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums text-rose-700">
+                        -{(dinamicaStockData.totalBajas + dinamicaStockData.totalVentas).toLocaleString('es-AR')}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums">
+                        <span className={dinamicaStockData.deltaReal >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                          {dinamicaStockData.deltaReal >= 0 ? '+' : ''}
+                          {dinamicaStockData.deltaReal.toLocaleString('es-AR')}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums text-emerald-900">
+                        {dinamicaStockData.stockFinal.toLocaleString('es-AR')} cab.
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
               </div>
             </div>
 
