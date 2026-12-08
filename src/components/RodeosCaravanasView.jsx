@@ -5268,29 +5268,17 @@ export default function RodeosCaravanasView({
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-                {/* Control 1 — Botón Primario de Carga Manual (verde sólido #14532d): + Nuevo Rodeo */}
+                {/* Única Acción Primaria Visible: + Nuevo Rodeo */}
                 <button
                   type="button"
                   onClick={() => setShowNewRodeoForm(!showNewRodeoForm)}
                   className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>{showNewRodeoForm ? 'Cerrar Formulario' : '+ Nuevo Rodeo'}</span>
+                  <span>{showNewRodeoForm ? 'Cerrar Formulario' : 'Nuevo Rodeo'}</span>
                 </button>
 
-                {/* Control 2 — Botón Único de Inteligencia Artificial: ✨ Importar con IA */}
-                <button
-                  type="button"
-                  onClick={() => setShowConciliadorIaModal(true)}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 hover:from-slate-800 hover:to-emerald-900 text-white font-extrabold text-xs flex items-center gap-1.5 border border-emerald-500/40 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-                  title="Conciliar o importar planillas de stock, manga o caravanas con IA"
-                >
-                  <Sparkles className="w-4 h-4 text-emerald-400" />
-                  <span>✨ Importar con IA</span>
-                </button>
-
-
-                {/* Control 3 — Menú Desplegable Compacto: Acciones ▾ */}
+                {/* Menú Desplegable Compacto: Acciones Secundarias e Importación IA */}
                 <div className="relative inline-block text-left">
                   <button
                     type="button"
@@ -5308,6 +5296,20 @@ export default function RodeosCaravanasView({
                         onClick={() => setShowToolsDropdown(false)}
                       />
                       <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-white shadow-xl border border-slate-200 py-1.5 z-50 animate-in fade-in slide-in-from-top-1 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowToolsDropdown(false);
+                            setShowConciliadorIaModal(true);
+                          }}
+                          className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 hover:text-emerald-950 flex items-center gap-2.5 transition cursor-pointer text-slate-800 font-semibold"
+                        >
+                          <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>Importar / Conciliar con IA</span>
+                        </button>
+
+                        <div className="border-t border-slate-100 my-1" />
+
                         <button
                           type="button"
                           onClick={() => {

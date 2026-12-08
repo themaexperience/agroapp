@@ -854,16 +854,16 @@ export default function VentasView({
             <span>{showManualForm ? 'Cerrar Formulario' : '+ Carga Manual'}</span>
           </button>
 
-          {/* Control 2 — Botón Único de Inteligencia Artificial (✨ Importar con IA) */}
+          {/* Control Secundario Discreto: Importar con IA */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={scanning}
-            className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 hover:from-slate-800 hover:to-emerald-900 text-white font-extrabold text-xs flex items-center gap-1.5 border border-emerald-500/40 shadow-sm transition active:scale-95 cursor-pointer shrink-0 disabled:opacity-50"
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 border border-slate-300 shadow-2xs transition active:scale-95 cursor-pointer shrink-0 disabled:opacity-50"
             title="Importar liquidaciones, romaneos o DT-e oficiales en PDF, imagen o Excel con IA"
           >
-            <Sparkles className="w-4 h-4 text-emerald-400" />
-            <span>{scanning ? `Analizando con IA (${scanProgress.current}/${scanProgress.total})...` : '✨ Importar con IA'}</span>
+            <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{scanning ? `Analizando (${scanProgress.current}/${scanProgress.total})...` : 'Importar IA'}</span>
           </button>
 
           {/* Control 3 — Menú Desplegable Compacto (Acciones ▾) */}

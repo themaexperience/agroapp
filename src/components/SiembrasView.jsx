@@ -1675,7 +1675,7 @@ export default function SiembrasView({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-            {/* Control 1 — Botón Primario de Carga Manual (verde sólido #14532d) */}
+            {/* Única Acción Primaria Visible: + Nueva Siembra */}
             <button
               type="button"
               onClick={handleNuevaSiembra}
@@ -1683,51 +1683,10 @@ export default function SiembrasView({
               title="Registrar una nueva siembra o lote de forma manual"
             >
               <Plus className="w-4 h-4" />
-              <span>+ Nueva Siembra</span>
+              <span>Nueva Siembra</span>
             </button>
 
-            {/* Control 2 — Botón Paso 1: Cargar Receta / Labores del Lote */}
-            <button
-              type="button"
-              onClick={() => {
-                setCruzarTargetSiembra(null);
-                setModalIaModo('receta');
-                setModalIaOpen(true);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 hover:from-slate-800 hover:to-emerald-900 text-white font-extrabold text-xs flex items-center gap-1.5 border border-emerald-500/40 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-              title="Cargar recetas agronómicas (RAO / MDA / prescripción) o planillas de labores de contratistas"
-            >
-              <Sparkles className="w-4 h-4 text-emerald-400" />
-              <span>🌱 1. Cargar Receta / Labores</span>
-            </button>
-
-            {/* Control 2.5 — Botón Paso 2: Cargar Lista de Precios / Factura */}
-            <button
-              type="button"
-              onClick={() => {
-                setCruzarTargetSiembra(null);
-                setModalIaModo('factura');
-                setModalIaOpen(true);
-              }}
-              className="px-3.5 py-2 rounded-xl bg-amber-950/80 hover:bg-amber-900 text-amber-200 hover:text-white font-extrabold text-xs flex items-center gap-1.5 border border-amber-500/50 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-              title="Cargar factura de Cooperativa, presupuesto o lista de precios para valorizar insumos y cruzar con los lotes"
-            >
-              <Receipt className="w-4 h-4 text-amber-400" />
-              <span>🧾 2. Cargar Precios / Factura</span>
-            </button>
-
-            {/* Control 2.6 — Botón Catálogo de Presupuestos */}
-            <button
-              type="button"
-              onClick={() => setModalCatalogoPresupuestosOpen(true)}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
-              title="Ver presupuestos y listas de precios de cooperativa guardadas"
-            >
-              <Receipt className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="hidden sm:inline">Catálogo Presupuestos</span>
-            </button>
-
-            {/* Control 3 — Menú Desplegable Compacto (Acciones ▾) */}
+            {/* Menú Desplegable Compacto de Acciones Secundarias e Importación IA */}
             <div className="relative">
               <button
                 type="button"
@@ -1744,7 +1703,49 @@ export default function SiembrasView({
                     className="fixed inset-0 z-40 bg-transparent"
                     onClick={() => setMenuAccionesOpen(false)}
                   />
-                  <div className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50 text-xs animate-in fade-in slide-in-from-top-1 duration-150">
+                  <div className="absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50 text-xs animate-in fade-in slide-in-from-top-1 duration-150">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuAccionesOpen(false);
+                        setCruzarTargetSiembra(null);
+                        setModalIaModo('receta');
+                        setModalIaOpen(true);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 flex items-center gap-2 text-slate-800 font-semibold cursor-pointer transition"
+                    >
+                      <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>Cargar Receta / Labores (IA)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuAccionesOpen(false);
+                        setCruzarTargetSiembra(null);
+                        setModalIaModo('factura');
+                        setModalIaOpen(true);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-amber-50 flex items-center gap-2 text-slate-800 font-semibold cursor-pointer transition"
+                    >
+                      <Receipt className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>Cargar Precios / Factura (IA)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuAccionesOpen(false);
+                        setModalCatalogoPresupuestosOpen(true);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700 font-semibold cursor-pointer transition"
+                    >
+                      <Receipt className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span>Catálogo de Presupuestos</span>
+                    </button>
+
+                    <div className="border-t border-slate-100 my-1" />
+
                     <button
                       type="button"
                       onClick={() => {

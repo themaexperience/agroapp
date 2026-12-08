@@ -839,10 +839,10 @@ export default function InsumosReservasView({
             + Nuevo Ítem
           </button>
 
-          {/* Control 2: Botón Único de IA (Escaneo de Medicamento / Remito / Factura con Gemini) */}
-          <label className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-slate-900 via-slate-800 to-emerald-950 hover:from-slate-800 hover:to-emerald-900 text-white text-xs font-extrabold flex items-center gap-1.5 border border-emerald-500/40 shadow-sm transition active:scale-95 cursor-pointer shrink-0">
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{analyzingVetIa ? 'Escaneando con IA...' : '✨ Importar con IA'}</span>
+          {/* Control Secundario Discreto: Importar con IA */}
+          <label className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-300 shadow-2xs transition active:scale-95 cursor-pointer shrink-0">
+            <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{analyzingVetIa ? 'Escaneando...' : 'Importar IA'}</span>
             <input
               type="file"
               multiple

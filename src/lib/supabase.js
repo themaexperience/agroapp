@@ -273,14 +273,61 @@ function createSandboxQueryBuilder(tableName) {
   return builder;
 }
 
+function emitDataChanged(tableName) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('sanjose:data-changed', {
+        detail: { table: tableName, ts: Date.now() },
+      })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function wrapQueryBuilderWithBroadcast(rawBuilder, tableName, isMutation = false) {
+  return new Proxy(rawBuilder, {
+    get(target, prop, receiver) {
+      if (prop === 'then' && isMutation) {
+        return function (onFulfilled, onRejected) {
+          return target.then((res) => {
+            if (!res || !res.error) {
+              emitDataChanged(tableName);
+            }
+            return onFulfilled ? onFulfilled(res) : res;
+          }, onRejected);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value === 'function') {
+        const nextIsMutation =
+          isMutation ||
+          prop === 'insert' ||
+          prop === 'update' ||
+          prop === 'upsert' ||
+          prop === 'delete';
+        return function (...args) {
+          const result = value.apply(target, args);
+          if (result && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function') {
+            return wrapQueryBuilderWithBroadcast(result, tableName, nextIsMutation);
+          }
+          return result;
+        };
+      }
+      return value;
+    },
+  });
+}
+
 export const supabase = new Proxy(rawSupabase, {
   get(target, prop, receiver) {
     if (prop === 'from') {
       return function (tableName) {
         if (isSandboxActive()) {
-          return createSandboxQueryBuilder(tableName);
+          return wrapQueryBuilderWithBroadcast(createSandboxQueryBuilder(tableName), tableName, false);
         }
-        return target.from(tableName);
+        return wrapQueryBuilderWithBroadcast(target.from(tableName), tableName, false);
       };
     }
     return Reflect.get(target, prop, receiver);

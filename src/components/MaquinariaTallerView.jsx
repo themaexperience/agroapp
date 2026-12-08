@@ -783,22 +783,22 @@ export default function MaquinariaTallerView({
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => openNewServiceModal(null)}
-            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
+            className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
           >
             <Wrench className="w-4 h-4" />
-            + Registrar Service / Mantenimiento
+            <span>Registrar Service</span>
           </button>
           <button
             type="button"
             onClick={() => setShowNewMaqModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            + Nuevo Equipo
+            <Plus className="w-4 h-4 text-slate-500" />
+            <span>Nuevo Equipo</span>
           </button>
         </div>
       </div>

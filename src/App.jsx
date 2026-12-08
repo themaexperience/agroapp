@@ -59,6 +59,12 @@ import CuadrillaPlannerModal from './components/CuadrillaPlannerModal';
 import SystemSnapshotsModal from './components/SystemSnapshotsModal';
 import ConfirmDialog from './components/ConfirmDialog';
 import NumericInput from './components/NumericInput';
+import AppStateProvider, {
+  readUnifiedStateCache,
+  writeUnifiedStateCache,
+  UNIFIED_STATE_CACHE_KEY,
+  DATA_CHANGED_EVENT,
+} from './context/AppStateContext';
 import { getOfflineQueueCount, processOfflineQueue } from './utils/offlineQueue';
 import { INFRAESTRUCTURA_OFICIAL } from './data/infraestructuraOficial';
 
@@ -89,9 +95,59 @@ function isDataEqual(a, b) {
   }
 }
 
+const VALID_APP_TABS = new Set([
+  'inicio',
+  'mapa',
+  'rodeos',
+  'bitacora',
+  'calendario',
+  'sanidad',
+  'tareas',
+  'siembras',
+  'insumos',
+  'maquinaria',
+  'costos',
+  'ventas',
+  'informes',
+]);
+
+const TAB_ALIASES = {
+  proveedores: 'insumos',
+  galpon: 'insumos',
+  finanzas: 'costos',
+  cuaderno: 'tareas',
+  sanidad: 'calendario',
+};
+
+function resolveTabFromLocation() {
+  if (typeof window === 'undefined') return { tab: 'inicio', navCtx: null };
+  try {
+    const rawHash = (window.location.hash || '').replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+    const rawQuery = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() || '';
+    const raw = rawHash || rawQuery;
+
+    if (raw) {
+      const normalized = TAB_ALIASES[raw] || raw;
+      if (VALID_APP_TABS.has(normalized)) {
+        const navCtx = raw === 'proveedores' ? { subTab: 'proveedores' } : null;
+        return { tab: normalized, navCtx };
+      }
+    }
+
+    const saved = localStorage.getItem('sanjose_active_tab');
+    if (saved && VALID_APP_TABS.has(saved)) {
+      return { tab: saved, navCtx: null };
+    }
+  } catch {
+    // ignore URL/storage errors
+  }
+  return { tab: 'inicio', navCtx: null };
+}
+
 export default function App() {
   const todayIso = new Date().toISOString().slice(0, 10);
-  const [activeTab, setActiveTab] = useState('inicio'); // 'inicio' | 'mapa' | 'rodeos' | 'bitacora' | 'sanidad' | 'siembras' | 'costos' | 'tareas'
+  const initialRoute = useMemo(() => resolveTabFromLocation(), []);
+  const [activeTab, setActiveTab] = useState(initialRoute.tab);
   const [fechaOperacion, setFechaOperacion] = useState(todayIso);
   const [dolarRef, setDolarRef] = useState(() => {
     try {
@@ -117,7 +173,6 @@ export default function App() {
       return false;
     }
   });
-  const [showFuenteTooltip, setShowFuenteTooltip] = useState(false);
   // Pizarra de Precios Ganaderos (MAG Cañuelas / Rosgan)
   const [preciosHacienda, setPreciosHacienda] = useState(() => getPreciosHaciendaRef());
   const [showPreciosHaciendaModal, setShowPreciosHaciendaModal] = useState(false);
@@ -135,7 +190,7 @@ export default function App() {
   const [initialSelectedPotreroNum, setInitialSelectedPotreroNum] = useState(null);
   const [initialTargetInfra, setInitialTargetInfra] = useState(null);
   const [draftTarea, setDraftTarea] = useState(null);
-  const [navContext, setNavContext] = useState(null);
+  const [navContext, setNavContext] = useState(initialRoute.navCtx);
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState(null);
   const [toast, setToast] = useState(null);
@@ -166,31 +221,32 @@ export default function App() {
   const [pinError, setPinError] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Estado de las tablas de Supabase
-  const [potreros, setPotreros] = useState([]);
-  const [molinos, setMolinos] = useState([]);
-  const [infraestructura, setInfraestructura] = useState([]);
-  const [alertasMapa, setAlertasMapa] = useState([]);
-  const [caminos, setCaminos] = useState([]);
-  const [tareas, setTareas] = useState([]);
-  const [rodeos, setRodeos] = useState([]);
-  const [movimientosHacienda, setMovimientosHacienda] = useState([]);
-  const [eventosSanitarios, setEventosSanitarios] = useState([]);
-  const [animales, setAnimales] = useState([]);
-  const [cajasCaravanas, setCajasCaravanas] = useState([]);
-  const [laboresSiembras, setLaboresSiembras] = useState([]);
-  const [bitacoraNotas, setBitacoraNotas] = useState([]);
-  const [gastosCampo, setGastosCampo] = useState([]);
-  const [ventasHacienda, setVentasHacienda] = useState([]);
-  const [maquinaria, setMaquinaria] = useState([]);
-  const [maquinariaRepuestos, setMaquinariaRepuestos] = useState([]);
-  const [maquinariaServices, setMaquinariaServices] = useState([]);
-  const [campanasKpis, setCampanasKpis] = useState([]);
-  const [stockInsumos, setStockInsumos] = useState([]);
-  const [movimientosInsumos, setMovimientosInsumos] = useState([]);
-  const [proveedoresEsperados, setProveedoresEsperados] = useState([]);
-  const [registrosLluvias, setRegistrosLluvias] = useState([]);
-  const [balancesContables, setBalancesContables] = useState([]);
+  // Fuente única de verdad: hidratación inmediata desde caché localStorage + sincronización Supabase
+  const initialCache = useMemo(() => readUnifiedStateCache(), []);
+  const [potreros, setPotreros] = useState(() => initialCache.potreros || []);
+  const [molinos, setMolinos] = useState(() => initialCache.molinos || []);
+  const [infraestructura, setInfraestructura] = useState(() => initialCache.infraestructura || []);
+  const [alertasMapa, setAlertasMapa] = useState(() => initialCache.alertasMapa || []);
+  const [caminos, setCaminos] = useState(() => initialCache.caminos || []);
+  const [tareas, setTareas] = useState(() => initialCache.tareas || []);
+  const [rodeos, setRodeos] = useState(() => initialCache.rodeos || []);
+  const [movimientosHacienda, setMovimientosHacienda] = useState(() => initialCache.movimientosHacienda || []);
+  const [eventosSanitarios, setEventosSanitarios] = useState(() => initialCache.eventosSanitarios || []);
+  const [animales, setAnimales] = useState(() => initialCache.animales || []);
+  const [cajasCaravanas, setCajasCaravanas] = useState(() => initialCache.cajasCaravanas || []);
+  const [laboresSiembras, setLaboresSiembras] = useState(() => initialCache.laboresSiembras || []);
+  const [bitacoraNotas, setBitacoraNotas] = useState(() => initialCache.bitacoraNotas || []);
+  const [gastosCampo, setGastosCampo] = useState(() => initialCache.gastosCampo || []);
+  const [ventasHacienda, setVentasHacienda] = useState(() => initialCache.ventasHacienda || []);
+  const [maquinaria, setMaquinaria] = useState(() => initialCache.maquinaria || []);
+  const [maquinariaRepuestos, setMaquinariaRepuestos] = useState(() => initialCache.maquinariaRepuestos || []);
+  const [maquinariaServices, setMaquinariaServices] = useState(() => initialCache.maquinariaServices || []);
+  const [campanasKpis, setCampanasKpis] = useState(() => initialCache.campanasKpis || []);
+  const [stockInsumos, setStockInsumos] = useState(() => initialCache.stockInsumos || []);
+  const [movimientosInsumos, setMovimientosInsumos] = useState(() => initialCache.movimientosInsumos || []);
+  const [proveedoresEsperados, setProveedoresEsperados] = useState(() => initialCache.proveedoresEsperados || []);
+  const [registrosLluvias, setRegistrosLluvias] = useState(() => initialCache.registrosLluvias || []);
+  const [balancesContables, setBalancesContables] = useState(() => initialCache.balancesContables || []);
   const [caminosEstado, setCaminosEstado] = useState(() => {
     try {
       return localStorage.getItem('sanjose_caminos_estado') || 'Transitable';
@@ -553,15 +609,45 @@ export default function App() {
       updateIfChanged(setProveedoresEsperados, provEspRes.data || []);
       updateIfChanged(setRegistrosLluvias, lluvRes.data || []);
 
+      let nextBalances = [];
       try {
         const { data: balData } = await supabase
           .from('balances_contables')
           .select('*')
           .order('fecha_cierre', { ascending: false });
-        updateIfChanged(setBalancesContables, balData || []);
+        nextBalances = balData || [];
+        updateIfChanged(setBalancesContables, nextBalances);
       } catch (balErr) {
         console.warn('balances_contables fetch:', balErr);
       }
+
+      // Persistir fuente única de verdad en localStorage (write-through cache)
+      writeUnifiedStateCache({
+        potreros: potRes.data || [],
+        molinos: molRes.data || [],
+        infraestructura: newInf,
+        alertasMapa: aleRes.data || [],
+        caminos: camRes.data || [],
+        tareas: tarRes.data || [],
+        rodeos: rodRes.data || [],
+        movimientosHacienda: movRes.data || [],
+        eventosSanitarios: sanRes.data || [],
+        animales: aniRes.data || [],
+        cajasCaravanas: cajRes.data || [],
+        laboresSiembras: labRes.data || [],
+        bitacoraNotas: bitRes.data || [],
+        gastosCampo: gasRes.data || [],
+        ventasHacienda: venRes.data || [],
+        maquinaria: maqRes.data || [],
+        maquinariaRepuestos: repRes.data || [],
+        maquinariaServices: srvRes.data || [],
+        campanasKpis: cmpRes.data || [],
+        stockInsumos: insRes.data || [],
+        movimientosInsumos: movInsRes.data || [],
+        proveedoresEsperados: provEspRes.data || [],
+        registrosLluvias: lluvRes.data || [],
+        balancesContables: nextBalances,
+      });
 
       setOfflineQueueCount(getOfflineQueueCount());
     } catch (err) {
@@ -836,6 +922,33 @@ export default function App() {
     };
   }, [fetchAllData]);
 
+  // Sincronización reactiva automática ante cualquier escritura en Supabase o cambios en otra pestaña
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let debounceTimer = null;
+
+    const handleDataChanged = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchAllData({ silent: true });
+      }, 300);
+    };
+
+    const handleStorageSync = (e) => {
+      if (e.key === UNIFIED_STATE_CACHE_KEY && e.newValue) {
+        fetchAllData({ silent: true });
+      }
+    };
+
+    window.addEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+    window.addEventListener('storage', handleStorageSync);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener(DATA_CHANGED_EVENT, handleDataChanged);
+      window.removeEventListener('storage', handleStorageSync);
+    };
+  }, [fetchAllData]);
+
   // Indicadores rápidos para el menú lateral
   const kpis = useMemo(() => {
     const haCargadas = potreros.reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0);
@@ -877,8 +990,8 @@ export default function App() {
     setNavContext(null);
   }, []);
 
-  // Soporte de navegación móvil nativa con History API y Deep-Linking entre módulos
-  const navigateTab = useCallback((tab, arg2 = false, arg3 = null) => {
+  // Soporte de navegación persistente (URL hash + History API + localStorage) y Deep-Linking entre módulos
+  const navigateTab = useCallback((rawTab, arg2 = false, arg3 = null) => {
     let replace = false;
     let ctx = null;
 
@@ -890,16 +1003,29 @@ export default function App() {
       replace = false;
     }
 
-    if (ctx) {
-      setNavContext(ctx);
+    const rawKey = String(rawTab || 'inicio').trim().toLowerCase();
+    const tab = TAB_ALIASES[rawKey] || (VALID_APP_TABS.has(rawKey) ? rawKey : 'inicio');
+    const finalCtx = ctx || (rawKey === 'proveedores' ? { subTab: 'proveedores' } : null);
+
+    if (finalCtx) {
+      setNavContext(finalCtx);
     }
 
+    const hashSlug = rawKey === 'proveedores' ? 'proveedores' : tab;
+
+    try {
+      localStorage.setItem('sanjose_active_tab', tab);
+    } catch {}
+
     setActiveTab((prev) => {
-      if (prev !== tab && typeof window !== 'undefined') {
-        if (replace) {
-          window.history.replaceState({ tab, modal: null }, '');
-        } else {
-          window.history.pushState({ tab, modal: null }, '');
+      if (typeof window !== 'undefined') {
+        const targetHash = `#${hashSlug}`;
+        if (prev !== tab || window.location.hash !== targetHash) {
+          if (replace) {
+            window.history.replaceState({ tab, modal: null }, '', targetHash);
+          } else {
+            window.history.pushState({ tab, modal: null }, '', targetHash);
+          }
         }
       }
       return tab;
@@ -910,7 +1036,7 @@ export default function App() {
   const openModal = useCallback(
     (modalName, mode = null, view = 'seleccion') => {
       if (typeof window !== 'undefined') {
-        window.history.pushState({ tab: activeTab, modal: modalName }, '');
+        window.history.pushState({ tab: activeTab, modal: modalName }, '', window.location.hash || `#${activeTab}`);
       }
       if (modalName === 'copiloto') setShowCopilotoModal(true);
       else if (modalName === 'cuadrilla') {
@@ -928,44 +1054,57 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (!window.history.state) {
-      window.history.replaceState({ tab: activeTab, modal: null }, '');
+    const expectedHash = `#${activeTab}`;
+    if (!window.location.hash || !window.history.state) {
+      window.history.replaceState({ tab: activeTab, modal: null }, '', window.location.hash || expectedHash);
     }
 
-    const handlePopState = (e) => {
-      // 1. Si hay modal o menú abierto, cerrarlo primero sin salir de la app
-      if (mobileMenuOpen) {
-        setMobileMenuOpen(false);
-        return;
-      }
-      if (showCopilotoModal) {
-        setShowCopilotoModal(false);
-        return;
-      }
-      if (showCuadrillaModal) {
-        setShowCuadrillaModal(false);
-        return;
-      }
-      if (showCargaRapidaModal) {
-        setShowCargaRapidaModal(false);
-        return;
-      }
-      if (showPinModal) {
-        setShowPinModal(false);
-        return;
+    const syncFromUrl = (e) => {
+      // 1. Si hay modal o menú abierto al presionar Atrás, cerrarlo primero sin salir de la app
+      if (e?.type === 'popstate') {
+        if (mobileMenuOpen) {
+          setMobileMenuOpen(false);
+          return;
+        }
+        if (showCopilotoModal) {
+          setShowCopilotoModal(false);
+          return;
+        }
+        if (showCuadrillaModal) {
+          setShowCuadrillaModal(false);
+          return;
+        }
+        if (showCargaRapidaModal) {
+          setShowCargaRapidaModal(false);
+          return;
+        }
+        if (showPinModal) {
+          setShowPinModal(false);
+          return;
+        }
       }
 
-      // 2. Si venimos de otra pestaña en el historial
-      if (e.state?.tab && e.state.tab !== activeTab) {
-        setActiveTab(e.state.tab);
-      } else if (!e.state?.tab && activeTab !== 'inicio') {
-        setActiveTab('inicio');
+      // 2. Resolver pestaña desde URL hash o history.state
+      const resolved = resolveTabFromLocation();
+      const targetTab = e?.state?.tab && VALID_APP_TABS.has(e.state.tab) ? e.state.tab : resolved.tab;
+      if (resolved.navCtx) {
+        setNavContext(resolved.navCtx);
+      }
+      if (targetTab && targetTab !== activeTab) {
+        setActiveTab(targetTab);
+        try {
+          localStorage.setItem('sanjose_active_tab', targetTab);
+        } catch {}
       }
     };
 
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [activeTab, mobileMenuOpen, showCopilotoModal, showCuadrillaModal, showPinModal]);
+    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('hashchange', syncFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('hashchange', syncFromUrl);
+    };
+  }, [activeTab, mobileMenuOpen, showCopilotoModal, showCuadrillaModal, showCargaRapidaModal, showPinModal]);
 
   // Atajo de teclado global: Ctrl + K / Cmd + K para abrir/cerrar Copiloto IA desde cualquier pantalla
   useEffect(() => {
@@ -1082,6 +1221,81 @@ export default function App() {
     [navItems, appMode]
   );
 
+  const unifiedAppState = useMemo(
+    () => ({
+      activeTab,
+      navigateTab,
+      fechaOperacion,
+      dolarRef: Number(dolarRef) || 1600,
+      appMode,
+      isProductionMode,
+      isEconomicMode,
+      isSandboxMode,
+      potreros,
+      molinos,
+      infraestructura,
+      alertasMapa,
+      caminos,
+      tareas,
+      rodeos,
+      movimientosHacienda,
+      eventosSanitarios,
+      animales,
+      cajasCaravanas,
+      laboresSiembras,
+      bitacoraNotas,
+      gastosCampo,
+      ventasHacienda,
+      maquinaria,
+      maquinariaRepuestos,
+      maquinariaServices,
+      campanasKpis,
+      stockInsumos,
+      movimientosInsumos,
+      proveedoresEsperados,
+      registrosLluvias,
+      balancesContables,
+      refreshAll: fetchAllData,
+      notify,
+    }),
+    [
+      activeTab,
+      navigateTab,
+      fechaOperacion,
+      dolarRef,
+      appMode,
+      isProductionMode,
+      isEconomicMode,
+      isSandboxMode,
+      potreros,
+      molinos,
+      infraestructura,
+      alertasMapa,
+      caminos,
+      tareas,
+      rodeos,
+      movimientosHacienda,
+      eventosSanitarios,
+      animales,
+      cajasCaravanas,
+      laboresSiembras,
+      bitacoraNotas,
+      gastosCampo,
+      ventasHacienda,
+      maquinaria,
+      maquinariaRepuestos,
+      maquinariaServices,
+      campanasKpis,
+      stockInsumos,
+      movimientosInsumos,
+      proveedoresEsperados,
+      registrosLluvias,
+      balancesContables,
+      fetchAllData,
+      notify,
+    ]
+  );
+
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-emerald-950 to-slate-900 text-white font-sans p-4">
@@ -1128,6 +1342,7 @@ export default function App() {
   }
 
   return (
+    <AppStateProvider value={unifiedAppState}>
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900 max-w-full">
       {/* Notificación flotante */}
       {toast && (
@@ -1322,7 +1537,7 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Botón Destacado: Carga Rápida (Sprint L) */}
+              {/* Acceso discreto: Carga Rápida */}
               <div className="px-3 pt-3">
                 <button
                   type="button"
@@ -1330,10 +1545,10 @@ export default function App() {
                     setMobileMenuOpen(false);
                     openModal('carga_rapida');
                   }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 hover:from-amber-600 hover:to-amber-800 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition active:scale-98 cursor-pointer border border-amber-300/60"
+                  className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer border border-slate-200/90"
                   title="Abrir atajos de carga rápida: Facturas, Movimiento de Hacienda o Tarea"
                 >
-                  <Zap className="w-4 h-4 fill-slate-950 text-slate-950 animate-pulse" />
+                  <Zap className="w-3.5 h-3.5 text-amber-600" />
                   <span>Carga Rápida</span>
                 </button>
               </div>
@@ -1687,15 +1902,15 @@ export default function App() {
             </button>
           </div>
 
-          {/* Botón Destacado: Carga Rápida (Sprint L) */}
+          {/* Acceso discreto: Carga Rápida */}
           <div className="px-3 pt-3">
             <button
               type="button"
               onClick={() => openModal('carga_rapida')}
-              className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 hover:from-amber-600 hover:to-amber-800 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition active:scale-98 cursor-pointer border border-amber-300/60"
+              className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer border border-slate-200/90"
               title="Abrir atajos de carga rápida: Facturas, Movimiento de Hacienda o Tarea"
             >
-              <Zap className="w-4 h-4 fill-slate-950 text-slate-950 animate-pulse" />
+              <Zap className="w-3.5 h-3.5 text-amber-600" />
               <span>Carga Rápida</span>
             </button>
           </div>
@@ -1759,62 +1974,6 @@ export default function App() {
           </div>
 
           <div className="space-y-1.5 pt-0.5">
-            <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-              Operación & Configuración
-            </div>
-
-            {/* Switch Modo Campo (Producción vs Admin) en Sidebar */}
-            <div className="p-1.5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
-              <div className="flex items-center justify-between px-1 text-[10px] font-bold text-slate-500 uppercase">
-                <span>Modo Activo:</span>
-                <span className={`text-[9px] px-1.5 py-0.2 rounded font-extrabold ${appMode === 'admin' ? 'bg-slate-900 text-white' : 'bg-emerald-100 text-emerald-800'}`}>
-                  {appMode === 'admin' ? 'Gestión' : 'Campo'}
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAppMode('produccion');
-                    try { localStorage.setItem('sanjose_app_mode', 'produccion'); } catch {}
-                    if (activeTab === 'costos' || activeTab === 'ventas' || activeTab === 'informes') navigateTab('inicio');
-                    notify('Modo Producción activado.', 'info');
-                  }}
-                  className={`py-1 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
-                    appMode === 'produccion'
-                      ? 'bg-emerald-800 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Modo Producción (Operativo de campo sin datos económicos)"
-                >
-                  <Tractor className="w-3.5 h-3.5" />
-                  <span>Producción</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (appMode === 'admin') return;
-                    setPinInput('');
-                    setPinError(false);
-                    openModal('pin');
-                  }}
-                  className={`py-1 px-2 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
-                    appMode === 'admin'
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                  title="Modo Administración (requiere PIN)"
-                >
-                  {appMode === 'admin' ? (
-                    <Unlock className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Lock className="w-3.5 h-3.5 text-slate-400" />
-                  )}
-                  <span>Admin</span>
-                </button>
-              </div>
-            </div>
-
             {/* Estado de Conexión / Sincronización */}
             <div className="w-full">
               {offlineQueueCount > 0 ? (
@@ -1850,16 +2009,35 @@ export default function App() {
               )}
             </div>
 
-            {/* Botón Respaldos & Auditoría */}
-            <button
-              type="button"
-              onClick={() => setShowSnapshotsModal(true)}
-              className="w-full py-1.5 px-2.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-950 border border-slate-200 text-xs font-bold flex items-center justify-start gap-2 transition-colors shadow-2xs cursor-pointer"
-              title="Puntos de Restauración y Respaldos en Supabase"
-            >
-              <Shield className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-              <span>Respaldos</span>
-            </button>
+            {/* Utilidades discretas: Respaldos & Sandbox */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSnapshotsModal(true)}
+                className="py-1.5 px-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-950 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+                title="Puntos de Restauración y Respaldos en Supabase"
+              >
+                <Shield className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>Respaldos</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSandbox}
+                className={`py-1.5 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer ${
+                  isSandboxMode
+                    ? 'bg-amber-500 text-amber-950 border-amber-600'
+                    : 'bg-white hover:bg-amber-50 text-slate-700 border-slate-200'
+                }`}
+                title={
+                  isSandboxMode
+                    ? 'Modo Sandbox Activo: Clic para volver a producción.'
+                    : 'Activar Modo Sandbox para probar cambios sin alterar Supabase.'
+                }
+              >
+                <FlaskConical className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                <span>{isSandboxMode ? 'Sandbox ON' : 'Sandbox'}</span>
+              </button>
+            </div>
 
             {/* PWA Instalación nativa si está disponible */}
             {deferredInstallPrompt && !isStandalone && (
@@ -2014,58 +2192,11 @@ export default function App() {
                     onClick={() => handleActualizarBlue(true)}
                     disabled={actualizandoBlue}
                     className="p-1 rounded-lg text-amber-800/70 hover:text-amber-950 hover:bg-amber-200/50 transition active:scale-90 disabled:opacity-40 cursor-pointer"
-                    title="Refrescar cotización del Dólar Blue ahora"
+                    title="Refrescar cotización del Dólar Blue ahora (DolarApi.com / Ámbito)"
                   >
                     <RefreshCw className={`w-3 h-3 text-amber-900 ${actualizandoBlue ? 'animate-spin' : ''}`} />
                   </button>
-
-                  {/* Ícono discreto de fuente */}
-                  <button
-                    type="button"
-                    onClick={() => setShowFuenteTooltip((prev) => !prev)}
-                    className="p-1 rounded-lg text-amber-800/70 hover:text-amber-950 hover:bg-amber-200/50 transition cursor-pointer"
-                    title="Ver detalles de fuente DolarApi.com / Ámbito"
-                  >
-                    <span className="text-[10px] font-bold">ℹ️</span>
-                  </button>
                 </div>
-
-                {/* Tooltip Flotante Absoluto de Fuente */}
-                {showFuenteTooltip && (
-                  <div className="absolute top-full left-0 mt-1.5 z-50 p-2.5 rounded-xl bg-slate-900 text-white text-[11px] shadow-xl border border-slate-700 w-56 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between border-b border-slate-700 pb-1 mb-1.5">
-                      <span className="font-extrabold text-amber-400">Fuente Dólar Blue</span>
-                      <button
-                        type="button"
-                        onClick={() => setShowFuenteTooltip(false)}
-                        className="text-slate-400 hover:text-white"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-slate-300 leading-tight mb-2">
-                      Cotización en tiempo real vía <strong>DolarApi.com</strong> con fallback oficial y datos cruzados de Ámbito Financiero.
-                    </p>
-                    <div className="flex items-center justify-between text-[9px] pt-1 border-t border-slate-800">
-                      <a
-                        href="https://dolarapi.com"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sky-400 hover:underline"
-                      >
-                        dolarapi.com ↗
-                      </a>
-                      <a
-                        href="https://www.ambito.com/contenidos/dolar.html"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-amber-400 hover:underline"
-                      >
-                        ambito.com ↗
-                      </a>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 
@@ -2310,26 +2441,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* 5. TOGGLE MODO SANDBOX */}
-            <button
-              type="button"
-              onClick={handleToggleSandbox}
-              className={`h-8 px-2.5 py-0.5 rounded-xl text-xs font-bold shadow-2xs transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
-                isSandboxMode
-                  ? 'bg-amber-500 text-amber-950 border border-amber-600 animate-pulse'
-                  : 'bg-white hover:bg-amber-50 text-slate-700 border border-slate-300'
-              }`}
-              title={
-                isSandboxMode
-                  ? 'Modo Sandbox Activo: Todos los cambios son locales y no impactan en Supabase. Clic para salir.'
-                  : 'Activar Modo Sandbox: Clona los datos localmente para probar cambios sin alterar Supabase.'
-              }
-            >
-              <FlaskConical className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-              <span>{isSandboxMode ? 'Sandbox ACTIVO' : 'Sandbox'}</span>
-            </button>
-
-            {/* 6. BOTÓN PRINCIPAL COPILOTO IA */}
+            {/* 5. BOTÓN COPILOTO IA */}
             <button
               type="button"
               onClick={() => openModal('copiloto')}
@@ -2337,7 +2449,7 @@ export default function App() {
               title="Abrir Copiloto IA San José (Atajo: Ctrl + K / Cmd + K)"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>✨ Copiloto IA</span>
+              <span>Copiloto IA</span>
               <kbd className="hidden xl:inline text-[9px] bg-purple-900/80 text-purple-300 px-1 py-0.5 rounded border border-purple-700/60 font-mono">
                 Ctrl K
               </kbd>
@@ -2885,5 +2997,6 @@ export default function App() {
       {/* DIÁLOGO GLOBAL DE CONFIRMACIÓN PROPIO DE LA APP */}
       <ConfirmDialog />
     </div>
+    </AppStateProvider>
   );
 }
