@@ -7195,7 +7195,7 @@ export default function RodeosCaravanasView({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 ml-auto shrink-0">
-              {/* Control 1 — Botón Primario de Carga Manual (verde sólido #14532d): + Asignar Caravanas */}
+              {/* Única Acción Primaria Visible: Asistente en 2 Pasos (Carga → Destino) */}
               <button
                 type="button"
                 onClick={() => {
@@ -7204,21 +7204,21 @@ export default function RodeosCaravanasView({
                   setShowCaravanasManagerModal(true);
                 }}
                 className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-                title="Asignar caravanas por rango, lista o caja a un rodeo"
+                title="Abrir asistente en 2 pasos: cargar caravanas por texto, archivo o rango y elegir destino"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Asignar Caravanas</span>
+                <span>Cargar Caravanas</span>
               </button>
 
-              {/* Control 2 — Botón Único de Inteligencia Artificial: ✨ Importar con IA */}
+              {/* Control Secundario Discreto: Conciliar / Importar con IA */}
               <button
                 type="button"
                 onClick={() => setShowConciliadorIaModal(true)}
-                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 hover:from-slate-800 hover:to-emerald-900 text-white font-extrabold text-xs flex items-center gap-1.5 border border-emerald-500/40 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 border border-slate-300 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
                 title="Conciliar con IA compras SIGSA, planillas de manga o bajas"
               >
-                <Sparkles className="w-4 h-4 text-emerald-400" />
-                <span>✨ Importar con IA</span>
+                <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Importar IA</span>
               </button>
 
               {/* Control 3 — Menú Desplegable Compacto: Acciones ▾ */}

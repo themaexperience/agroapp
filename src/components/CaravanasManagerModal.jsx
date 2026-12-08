@@ -1,58 +1,134 @@
 // src/components/CaravanasManagerModal.jsx
-// Módulo Integral de Gestión de Caravanas & Trazabilidad SIGSA (Sprint N)
-// Establecimiento San José · Agroganadera Rincón del Sur S.A.
-// Maneja el ciclo de vida: EN_CAJA, PUESTA_CAMPO, BAJA_VENTA / BAJA_MUERTE
+// Asistente de Caravanas SENASA en 2 Pasos:
+// PASO 1: Carga & Detección Flexible (Texto / Archivo CSV-XLSX-TXT-PDF / Rango)
+// PASO 2: Confirmación & Destino Atómico (Alta Stock / Asignar a Rodeo / Salida Venta-Baja)
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Tag,
   X,
-  Plus,
-  Search,
-  Sparkles,
   Upload,
   CheckCircle2,
-  AlertTriangle,
-  Layers,
   ArrowRight,
+  ArrowLeft,
   FileText,
   Trash2,
-  Filter,
   Check,
-  RefreshCw,
+  Package,
+  Truck,
+  Layers,
+  Hash,
+  ClipboardPaste,
+  FileSpreadsheet,
+  Search,
+  AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
-import {
-  analizarEtiquetaCajaCaravanas,
-  analizarDteOSigsaBajas,
-} from '../lib/geminiService.js';
-import { confirmAction } from './ConfirmDialog.jsx';
 
-// Helper inteligente para expandir rangos numéricos o alfanuméricos con prefijo SENASA
-function expandirRangoCaravanas(desdeStr, hastaStr) {
-  const d = String(desdeStr || '').trim();
-  const h = String(hastaStr || '').trim();
+// ============================================================================
+// HELPERS DE DETECCIÓN Y NORMALIZACIÓN DE CARAVANAS
+// ============================================================================
+
+function normalizeCode(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^['"`(]+|[)'"`,.;:]+$/g, '');
+}
+
+function isValidCaravanaToken(token) {
+  if (!token || token.length < 2 || token.length > 24) return false;
+  // Descartar fechas tipo 2026-12-08 o 08/12/2026
+  if (/^\d{4}[-/]\d{2}[-/]\d{2}$/.test(token) || /^\d{2}[-/]\d{2}[-/]\d{4}$/.test(token)) {
+    return false;
+  }
+  // Descartar palabras puramente alfabéticas (encabezados como CARAVANA, RODEO, TOTAL, etc.)
+  if (!/\d/.test(token)) return false;
+  // Aceptar números (mínimo 2 dígitos) o códigos alfanuméricos SENASA (ej: SJ001-0123, AR1234, A045)
+  if (/^\d{2,15}$/.test(token)) return true;
+  if (/^[A-Z0-9]{1,8}[-_]?[A-Z0-9]*\d{2,12}$/.test(token)) return true;
+  return false;
+}
+
+export function expandirRangoCaravanas(desdeStr, hastaStr, prefijo = '') {
+  const pref = String(prefijo || '').trim().toUpperCase();
+  const d = normalizeCode(desdeStr);
+  const h = normalizeCode(hastaStr);
   if (!d) return [];
-  if (!h || d === h) return [d];
+  if (!h || d === h) return [pref ? `${pref}${d}` : d];
 
   const mD = d.match(/^(.*?)(\d+)$/);
   const mH = h.match(/^(.*?)(\d+)$/);
 
   if (mD && mH && mD[1] === mH[1]) {
-    const prefix = mD[1];
+    const innerPref = mD[1];
     const nD = parseInt(mD[2], 10);
     const nH = parseInt(mH[2], 10);
     const padLen = mD[2].length;
-    if (!isNaN(nD) && !isNaN(nH) && nH >= nD) {
+    if (!Number.isNaN(nD) && !Number.isNaN(nH) && nH >= nD) {
+      const maxCount = Math.min(nH - nD + 1, 2000);
       const list = [];
-      for (let i = nD; i <= nH; i++) {
-        list.push(prefix + String(i).padStart(padLen, '0'));
+      for (let i = 0; i < maxCount; i++) {
+        const numStr = String(nD + i).padStart(padLen, '0');
+        list.push(`${pref}${innerPref}${numStr}`);
       }
       return list;
     }
   }
-  return [d, h];
+  return [pref ? `${pref}${d}` : d, pref ? `${pref}${h}` : h];
 }
+
+export function extractCaravanasFromText(rawText) {
+  if (!rawText) return [];
+  const tokens = String(rawText).split(/[\n\r,;\t|\s]+/);
+  const seen = new Set();
+  const result = [];
+
+  for (const rawTok of tokens) {
+    const tok = normalizeCode(rawTok);
+    if (!tok) continue;
+
+    // Soporte de rango inline tipo 1001..1020
+    if (tok.includes('..')) {
+      const [a, b] = tok.split('..');
+      const expanded = expandirRangoCaravanas(a, b);
+      for (const code of expanded) {
+        if (!seen.has(code)) {
+          seen.add(code);
+          result.push(code);
+        }
+      }
+      continue;
+    }
+
+    if (isValidCaravanaToken(tok) && !seen.has(tok)) {
+      seen.add(tok);
+      result.push(tok);
+    }
+  }
+  return result;
+}
+
+function mapCategoriaToRodeoColumn(categoria = '') {
+  const c = String(categoria || '').toLowerCase();
+  if (c.includes('vaquill')) return 'vaquillonas_reposicion';
+  if (c.includes('cut') || c.includes('descarte')) return 'vacas_cut';
+  if (c.includes('torito')) return 'toritos';
+  if (c.includes('toro')) return 'toros_padres';
+  if (c.includes('ternero') || c.includes('mam')) return 'terneros';
+  return 'vacas';
+}
+
+function resolveInitialDestino(initialTab) {
+  if (initialTab === 'alta_compra') return 'alta_stock';
+  if (initialTab === 'buscador_sigsa') return 'salida_baja';
+  return 'asignar_rodeo';
+}
+
+// ============================================================================
+// COMPONENTE PRINCIPAL: ASISTENTE EN 2 PASOS
+// ============================================================================
 
 export default function CaravanasManagerModal({
   isOpen,
@@ -63,1190 +139,1216 @@ export default function CaravanasManagerModal({
   potreros = [],
   fechaOperacion = '',
   initialRodeo = null,
-  initialTab = 'kpis_list',
+  initialTab = 'colocacion_manga',
   onRefresh,
   notify,
 }) {
-  if (!isOpen) return null;
+  const todayIso = fechaOperacion || new Date().toISOString().slice(0, 10);
 
-  // Pestañas del modal: 'kpis_list' | 'alta_compra' | 'colocacion_manga' | 'buscador_sigsa'
-  const [activeTab, setActiveTab] = useState(initialTab || 'kpis_list');
+  // Paso actual del asistente: 1 (Carga y detección) | 2 (Confirmación y destino)
+  const [step, setStep] = useState(1);
 
-  useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  // Modo de carga en Paso 1: 'texto' | 'archivo' | 'rango'
+  const [inputMode, setInputMode] = useState('texto');
+  const [rawText, setRawText] = useState('');
+  const [rangoPrefijo, setRangoPrefijo] = useState('');
+  const [rangoDesde, setRangoDesde] = useState('');
+  const [rangoHasta, setRangoHasta] = useState('');
+  const [parsingFile, setParsingFile] = useState(false);
+  const [lastFileName, setLastFileName] = useState('');
+  const [chipSearch, setChipSearch] = useState('');
+  const fileInputRef = useRef(null);
 
-  useEffect(() => {
-    if (initialRodeo) {
-      if (initialRodeo.nombre) setFilterRodeo(initialRodeo.nombre);
-      if (initialRodeo.id != null) {
-        setColocacionForm((prev) => ({
-          ...prev,
-          rodeo_destino_id: String(initialRodeo.id),
-        }));
-      }
-    }
-  }, [initialRodeo]);
+  // Listado unificado de caravanas únicas detectadas
+  const [detectedList, setDetectedList] = useState([]);
 
-  // Filtros de listado
-  const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'PUESTA_CAMPO' | 'EN_CAJA' | 'BAJA'
-  const [filterRodeo, setFilterRodeo] = useState(initialRodeo ? initialRodeo.nombre : 'TODOS');
-  const [searchCaravana, setSearchCaravana] = useState('');
+  // Paso 2 — Acción / Destino seleccionado: 'alta_stock' | 'asignar_rodeo' | 'salida_baja'
+  const [destino, setDestino] = useState(() => resolveInitialDestino(initialTab));
+  const [saving, setSaving] = useState(false);
 
-  // Estados de carga / IA
-  const [loading, setLoading] = useState(false);
-  const [analyzingIa, setAnalyzingIa] = useState(false);
-
-  // Formulario Alta de Compra
-  const [compraForm, setCompraForm] = useState({
+  // Datos para Destino A: Alta a Stock de Caravanas
+  const [stockForm, setStockForm] = useState({
     caja_numero: '',
     marca: 'Allflex SENASA',
     color_tipo: 'Amarilla Botón / Tarjeta',
     cuig: 'SJ001',
-    desde: '',
-    hasta: '',
-    cantidad: 100,
-    fecha_compra: fechaOperacion || new Date().toISOString().slice(0, 10),
+    fecha_compra: todayIso,
     proveedor: '',
     observaciones: '',
   });
 
-  // Formulario Colocación en Manga / Asignación Multi-Caja
-  const [colocacionForm, setColocacionForm] = useState({
-    modo: 'multicaja', // 'multicaja' | 'rango_manual' | 'lista'
-    rodeo_destino_id: initialRodeo ? String(initialRodeo.id) : '',
+  // Datos para Destino B: Asignar / Mover a Rodeo o Potrero
+  const [rodeoForm, setRodeoForm] = useState({
+    rodeo_id: initialRodeo?.id != null ? String(initialRodeo.id) : '',
+    potrero_numero: initialRodeo?.potrero_numero != null ? String(initialRodeo.potrero_numero) : '',
     categoria: 'Terneros',
-    fecha_colocacion: fechaOperacion || new Date().toISOString().slice(0, 10),
-    observaciones: '',
-    // Modo manual por rango único
     caja_origen_id: '',
-    desde: '',
-    hasta: '',
-    lista_caravanas: '',
+    fecha_colocacion: todayIso,
+    observaciones: '',
   });
 
-  // Tramos seleccionados en modo multi-caja: { [cajaId]: { seleccionada: boolean, desde: string, hasta: string, cantidad: number } }
-  const [multiCajaSelections, setMultiCajaSelections] = useState({});
+  // Datos para Destino C: Salida por Venta / Baja
+  const [bajaForm, setBajaForm] = useState({
+    motivo: 'Venta', // 'Venta' | 'Muerte' | 'Descarte'
+    fecha: todayIso,
+    comprador_destino: '',
+    dte_numero: '',
+    rodeo_id: initialRodeo?.id != null ? String(initialRodeo.id) : '',
+    categoria: 'Terneros',
+    descontar_hacienda: true,
+    observaciones: '',
+  });
 
-  // Formulario Buscador & Descarga Masiva SIGSA
-  const [sigsaSearchInput, setSigsaSearchInput] = useState('');
-  const [sigsaMassText, setSigsaMassText] = useState('');
-  const [motivoBaja, setMotivoBaja] = useState('Venta'); // 'Venta' | 'Muerte' | 'Descarte'
-  const [dteNumero, setDteNumero] = useState('');
+  // Resetear al abrir o cambiar contexto inicial
+  useEffect(() => {
+    if (!isOpen) return;
+    setStep(1);
+    setDestino(resolveInitialDestino(initialTab));
+    if (initialRodeo?.id != null) {
+      setRodeoForm((prev) => ({
+        ...prev,
+        rodeo_id: String(initialRodeo.id),
+        potrero_numero:
+          initialRodeo.potrero_numero != null ? String(initialRodeo.potrero_numero) : prev.potrero_numero,
+      }));
+      setBajaForm((prev) => ({ ...prev, rodeo_id: String(initialRodeo.id) }));
+    }
+  }, [isOpen, initialTab, initialRodeo]);
 
-  // 1. KPIs SUPERIORES DE CARAVANAS
-  const kpis = useMemo(() => {
-    let puestas = 0;
-    let sinRodeo = 0;
-    let bajas = 0;
+  // Mapa rápido de animales existentes por código de caravana
+  const animalesByCode = useMemo(() => {
+    const map = {};
+    (animales || []).forEach((a) => {
+      const key = normalizeCode(a.caravana);
+      if (key) map[key] = a;
+    });
+    return map;
+  }, [animales]);
 
-    animales.forEach((a) => {
-      const est = (a.estado_caravana || a.estado || 'En campo').toUpperCase();
-      if (est.includes('BAJA') || est.includes('VENTA') || est.includes('MUERTE')) {
-        bajas += 1;
+  // Caravanas filtradas para vista previa en chips
+  const filteredChips = useMemo(() => {
+    const q = chipSearch.trim().toUpperCase();
+    if (!q) return detectedList;
+    return detectedList.filter((c) => c.includes(q));
+  }, [detectedList, chipSearch]);
+
+  // Resumen de cruce contra animales existentes (útil para Paso 2)
+  const matchSummary = useMemo(() => {
+    let existentesActivas = 0;
+    let nuevas = 0;
+    const rodeosDetectados = {};
+    detectedList.forEach((code) => {
+      const anim = animalesByCode[code];
+      if (anim) {
+        const est = String(anim.estado_caravana || anim.estado || '').toUpperCase();
+        if (!est.includes('BAJA') && !est.includes('VENTA') && !est.includes('MUERTE')) {
+          existentesActivas++;
+        }
+        const rName = anim.rodeo || 'Sin rodeo';
+        rodeosDetectados[rName] = (rodeosDetectados[rName] || 0) + 1;
       } else {
-        puestas += 1;
-        if (!a.rodeo || a.rodeo === 'Sin asignar' || a.rodeo.trim() === '') {
-          sinRodeo += 1;
+        nuevas++;
+      }
+    });
+    return { existentesActivas, nuevas, rodeosDetectados };
+  }, [detectedList, animalesByCode]);
+
+  if (!isOpen) return null;
+
+  // Fusionar códigos nuevos sin duplicados
+  function mergeDetectedCodes(codes, replace = false) {
+    setDetectedList((prev) => {
+      const base = replace ? [] : prev;
+      const seen = new Set(base);
+      const next = [...base];
+      for (const c of codes) {
+        const clean = normalizeCode(c);
+        if (clean && !seen.has(clean)) {
+          seen.add(clean);
+          next.push(clean);
         }
       }
+      return next;
     });
+  }
 
-    let enCaja = 0;
-    cajasCaravanas.forEach((c) => {
-      enCaja += Number(c.en_stock ?? c.cantidad ?? 0);
-    });
+  function handleRemoveChip(code) {
+    setDetectedList((prev) => prev.filter((c) => c !== code));
+  }
 
-    return {
-      enCaja,
-      puestas,
-      sinRodeo,
-      bajas,
-    };
-  }, [animales, cajasCaravanas]);
+  // Modo 1A: Detectar desde texto pegado
+  function handleTextChange(val) {
+    setRawText(val);
+    const extracted = extractCaravanasFromText(val);
+    setDetectedList(extracted);
+  }
 
-  // Búsqueda instantánea de caravana individual
-  const busquedaResultado = useMemo(() => {
-    const q = sigsaSearchInput.trim().toUpperCase();
-    if (!q || q.length < 2) return null;
-
-    // Buscar coincidencia exacta o parcial en animales
-    const foundAnimal = animales.find(
-      (a) => (a.caravana || '').toUpperCase().includes(q)
-    );
-
-    // Buscar si cae dentro de algún rango de cajas en stock
-    const foundCaja = cajasCaravanas.find((c) => {
-      const d = String(c.desde || '').toUpperCase();
-      const h = String(c.hasta || '').toUpperCase();
-      return q >= d && q <= h;
-    });
-
-    return {
-      query: q,
-      animal: foundAnimal || null,
-      caja: foundCaja || null,
-    };
-  }, [sigsaSearchInput, animales, cajasCaravanas]);
-
-  // Listado filtrado de animales / caravanas
-  const animalesFiltrados = useMemo(() => {
-    const q = searchCaravana.trim().toLowerCase();
-    return animales.filter((a) => {
-      if (q && !(a.caravana || '').toLowerCase().includes(q)) return false;
-      if (filterRodeo !== 'TODOS' && (a.rodeo || '') !== filterRodeo) return false;
-      if (filterEstado !== 'TODOS') {
-        const est = (a.estado_caravana || a.estado || 'PUESTA_CAMPO').toUpperCase();
-        if (filterEstado === 'PUESTA_CAMPO' && (est.includes('BAJA') || est.includes('CAJA'))) return false;
-        if (filterEstado === 'BAJA' && !est.includes('BAJA') && !est.includes('VENTA') && !est.includes('MUERTE')) return false;
-      }
-      return true;
-    });
-  }, [animales, searchCaravana, filterRodeo, filterEstado]);
-
-  // A) ALTA CON IA (Foto de Etiqueta de Caja o Remito SENASA)
-  async function handleFileEtiquetaIA(e) {
+  // Modo 1B: Parsear archivo (.csv, .xlsx, .xls, .txt, .pdf)
+  async function handleFileUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    setAnalyzingIa(true);
+    setParsingFile(true);
+    setLastFileName(file.name);
     try {
-      notify?.('Analizando etiqueta de caja / remito oficial con Gemini IA...', 'info');
-      const data = await analizarEtiquetaCajaCaravanas(file);
+      const ext = file.name.split('.').pop().toLowerCase();
+      let extractedText = '';
 
-      if (data) {
-        setCompraForm((prev) => ({
-          ...prev,
-          caja_numero: data.caja_numero || prev.caja_numero,
-          marca: data.marca || prev.marca,
-          color_tipo: data.color_tipo || prev.color_tipo,
-          cuig: data.cuig || prev.cuig,
-          desde: data.desde || prev.desde,
-          hasta: data.hasta || prev.hasta,
-          cantidad: Number(data.cantidad) || prev.cantidad,
-          fecha_compra: data.fecha_compra || prev.fecha_compra,
-          proveedor: data.proveedor || prev.proveedor,
-          observaciones: data.observaciones || 'Importado con Gemini IA desde etiqueta',
-        }));
-        notify?.('¡Datos de la caja de caravanas extraídos con éxito!', 'success');
+      if (ext === 'csv' || ext === 'txt') {
+        extractedText = await file.text();
+      } else if (ext === 'xlsx' || ext === 'xls') {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const parts = [];
+        wb.SheetNames.forEach((sheetName) => {
+          const ws = wb.Sheets[sheetName];
+          const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          rows.forEach((row) => {
+            if (Array.isArray(row)) parts.push(row.join(' '));
+          });
+        });
+        extractedText = parts.join('\n');
+      } else if (ext === 'pdf') {
+        const pdfLib = typeof window !== 'undefined' ? window.pdfjsLib : null;
+        if (!pdfLib) {
+          throw new Error('El lector de PDF no está disponible en este navegador. Probá exportando a CSV/Excel.');
+        }
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfLib.getDocument({ data: buf }).promise;
+        const pageTexts = [];
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const page = await pdf.getPage(p);
+          const content = await page.getTextContent();
+          pageTexts.push(content.items.map((it) => it.str).join(' '));
+        }
+        extractedText = pageTexts.join('\n');
+      } else {
+        throw new Error('Formato no soportado. Usá .csv, .xlsx, .txt o .pdf.');
+      }
+
+      const codes = extractCaravanasFromText(extractedText);
+      if (codes.length === 0) {
+        notify?.(
+          'No se detectaron códigos de caravana legibles en el archivo (si es un PDF escaneado como imagen, copiá el listado o usá CSV/Excel).',
+          'warning'
+        );
+      } else {
+        mergeDetectedCodes(codes, false);
+        notify?.(`${codes.length} caravanas únicas extraídas de "${file.name}".`, 'success');
       }
     } catch (err) {
-      console.error('Error analizando etiqueta:', err);
-      notify?.(`Error con IA: ${err.message}`, 'error');
+      notify?.(`Error leyendo archivo: ${err.message}`, 'error');
     } finally {
-      setAnalyzingIa(false);
-      e.target.value = '';
+      setParsingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }
 
-  // Guardar nueva compra en Supabase (cajas_caravanas + lote) con validación estricta
-  async function handleGuardarCompra(e) {
+  // Modo 1C: Generar secuencia por rango
+  function handleGenerarRango() {
+    if (!rangoDesde.trim()) {
+      notify?.('Ingresá el número "Desde" para generar la secuencia.', 'error');
+      return;
+    }
+    const generated = expandirRangoCaravanas(rangoDesde, rangoHasta || rangoDesde, rangoPrefijo);
+    if (generated.length === 0) {
+      notify?.('Rango inválido. Verificá que "Hasta" sea mayor o igual a "Desde".', 'error');
+      return;
+    }
+    mergeDetectedCodes(generated, false);
+    notify?.(`Se agregaron ${generated.length} caravanas del rango generado.`, 'success');
+  }
+
+  // ============================================================================
+  // EJECUCIÓN ATÓMICA DEL PASO 2
+  // ============================================================================
+  async function handleConfirmarPaso2(e) {
     e.preventDefault();
-    const dStr = String(compraForm.desde || '').trim();
-    const hStr = String(compraForm.hasta || '').trim();
-    if (!dStr || !hStr) {
-      notify?.('Completá los números Desde y Hasta.', 'error');
+    if (detectedList.length === 0) {
+      notify?.('No hay caravanas seleccionadas para procesar.', 'error');
       return;
     }
 
-    // Calcular cantidad automáticamente si los rangos terminan en números
-    let cantCalc = Number(compraForm.cantidad);
-    const mD = dStr.match(/^(.*?)(\d+)$/);
-    const mH = hStr.match(/^(.*?)(\d+)$/);
-    if (mD && mH && mD[1] === mH[1]) {
-      const nD = parseInt(mD[2], 10);
-      const nH = parseInt(mH[2], 10);
-      if (!isNaN(nD) && !isNaN(nH) && nH >= nD) {
-        cantCalc = nH - nD + 1;
-      }
-    }
-    const finalCant = Math.max(1, isNaN(cantCalc) ? 50 : cantCalc);
-
-    setLoading(true);
+    setSaving(true);
     try {
-      let numCaja = parseInt(compraForm.caja_numero, 10);
-      if (isNaN(numCaja) || numCaja <= 0) {
-        const maxNum = cajasCaravanas.reduce((max, c) => Math.max(max, Number(c.caja_numero) || 0), 0);
-        numCaja = maxNum + 1;
-      }
-
-      const payload = {
-        caja_numero: numCaja,
-        marca: compraForm.marca || 'Allflex SENASA',
-        color_tipo: compraForm.color_tipo || 'Amarilla Botón / Tarjeta',
-        cuig: compraForm.cuig || 'SJ001',
-        desde: dStr,
-        hasta: hStr,
-        cantidad: finalCant,
-        en_stock: finalCant,
-        usadas: 0,
-        usadas_sin_detalle: 0,
-        fecha_compra: compraForm.fecha_compra || new Date().toISOString().slice(0, 10),
-        proveedor: compraForm.proveedor?.trim() || null,
-        observaciones: compraForm.observaciones?.trim() || null,
-      };
-
-      const { data, error } = await supabase.from('cajas_caravanas').insert(payload).select().single();
-      if (error) {
-        console.error('Error insertando en cajas_caravanas:', error);
-        throw new Error(error.message || 'Error de base de datos al guardar caja.');
-      }
-
-      notify?.(`Caja #${payload.caja_numero} (${payload.desde} a ${payload.hasta} · ${payload.cantidad} caravanas) guardada con éxito en Pañol (EN_CAJA).`, 'success');
-      await onRefresh?.();
-      setActiveTab('kpis_list');
-    } catch (err) {
-      console.error('Error guardando caja:', err);
-      notify?.(`Error al registrar caja en stock: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // B) COLOCACIÓN EN MANGA / ASIGNACIÓN A RODEO
-  async function handleGuardarColocacion(e) {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const rodeoDestino = rodeos.find((r) => String(r.id) === String(colocacionForm.rodeo_destino_id));
-      const rodeoNombre = rodeoDestino ? rodeoDestino.nombre : 'Rodeo a identificar en campo';
-      const potreroActual = rodeoDestino ? rodeoDestino.potrero_numero : null;
-
-      let caravanasColocar = [];
-
-      if (colocacionForm.modo === 'rango') {
-        const dNum = parseInt(colocacionForm.desde, 10);
-        const hNum = parseInt(colocacionForm.hasta, 10);
-        if (!isNaN(dNum) && !isNaN(hNum) && hNum >= dNum) {
-          const padLen = String(colocacionForm.desde).length;
-          for (let i = dNum; i <= hNum; i++) {
-            caravanasColocar.push(String(i).padStart(padLen, '0'));
-          }
-        } else {
-          caravanasColocar.push(String(colocacionForm.desde).trim());
-          if (colocacionForm.hasta) caravanasColocar.push(String(colocacionForm.hasta).trim());
+      // ------------------------------------------------------------------------
+      // DESTINO A: ALTA A STOCK DE CARAVANAS (cajas_caravanas)
+      // ------------------------------------------------------------------------
+      if (destino === 'alta_stock') {
+        let numCaja = parseInt(stockForm.caja_numero, 10);
+        if (Number.isNaN(numCaja) || numCaja <= 0) {
+          const maxNum = (cajasCaravanas || []).reduce(
+            (max, c) => Math.max(max, Number(c.caja_numero) || 0),
+            0
+          );
+          numCaja = maxNum + 1;
         }
-      } else {
-        caravanasColocar = colocacionForm.lista_caravanas
-          .split(/[\n,;\s]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-      }
 
-      if (caravanasColocar.length === 0) {
-        notify?.('Ingresá al menos una caravana válida para colocar.', 'error');
-        setLoading(false);
+        const payloadCaja = {
+          caja_numero: numCaja,
+          marca: stockForm.marca || 'Allflex SENASA',
+          color_tipo: stockForm.color_tipo || 'Amarilla Botón / Tarjeta',
+          cuig: stockForm.cuig || 'SJ001',
+          desde: detectedList[0],
+          hasta: detectedList[detectedList.length - 1],
+          cantidad: detectedList.length,
+          en_stock: detectedList.length,
+          usadas: 0,
+          usadas_sin_detalle: 0,
+          fecha_compra: stockForm.fecha_compra || todayIso,
+          proveedor: stockForm.proveedor?.trim() || null,
+          observaciones:
+            stockForm.observaciones?.trim() ||
+            `Alta de ${detectedList.length} caravanas disponibles (${detectedList[0]} a ${detectedList[detectedList.length - 1]})`,
+        };
+
+        const { error: errCaja } = await supabase.from('cajas_caravanas').insert(payloadCaja);
+        if (errCaja) throw errCaja;
+
+        notify?.(
+          `✓ Alta registrada: Caja #${numCaja} con ${detectedList.length} caravanas disponibles en stock.`,
+          'success'
+        );
+        await onRefresh?.({ silent: true });
+        onClose();
         return;
       }
 
-      // Preparar registros para upsert en tabla animales
-      const records = caravanasColocar.map((cNum) => ({
-        caravana: cNum,
-        rodeo: rodeoNombre,
-        categoria: colocacionForm.categoria || 'Terneros',
-        potrero_actual: potreroActual,
-        estado: 'En campo',
-        estado_caravana: 'PUESTA_CAMPO',
-        fecha_colocacion: colocacionForm.fecha_colocacion,
-        observaciones: colocacionForm.observaciones || 'Colocada en manga San José',
-      }));
-
-      // Inserción / Upsert en lotes de 100
-      for (let i = 0; i < records.length; i += 100) {
-        const chunk = records.slice(i, i + 100);
-        const { error } = await supabase.from('animales').upsert(chunk, { onConflict: 'caravana' });
-        if (error) throw error;
-      }
-
-      // Si seleccionó una caja de origen, descontar stock
-      if (colocacionForm.caja_origen_id) {
-        const cajaObj = cajasCaravanas.find((c) => String(c.id) === String(colocacionForm.caja_origen_id));
-        if (cajaObj) {
-          const stockActual = cajaObj.en_stock !== undefined && cajaObj.en_stock !== null
-            ? Number(cajaObj.en_stock)
-            : Number(cajaObj.cantidad || 0);
-          const nuevoStock = Math.max(0, stockActual - records.length);
-          const nuevasUsadas = (cajaObj.usadas || 0) + records.length;
-          await supabase
-            .from('cajas_caravanas')
-            .update({ en_stock: nuevoStock, usadas: nuevasUsadas })
-            .eq('id', cajaObj.id);
+      // ------------------------------------------------------------------------
+      // DESTINO B: ASIGNAR / MOVER A RODEO O POTRERO (animales + caja + historial)
+      // ------------------------------------------------------------------------
+      if (destino === 'asignar_rodeo') {
+        const rodeoObj = rodeos.find((r) => String(r.id) === String(rodeoForm.rodeo_id));
+        if (!rodeoObj) {
+          notify?.('Seleccioná un rodeo de destino para asignar las caravanas.', 'error');
+          setSaving(false);
+          return;
         }
+
+        const potNum =
+          rodeoForm.potrero_numero !== '' && rodeoForm.potrero_numero != null
+            ? parseInt(rodeoForm.potrero_numero, 10)
+            : rodeoObj.potrero_numero != null
+            ? parseInt(rodeoObj.potrero_numero, 10)
+            : null;
+
+        const records = detectedList.map((code) => ({
+          caravana: code,
+          rodeo: rodeoObj.nombre,
+          categoria: rodeoForm.categoria || 'Terneros',
+          potrero_actual: Number.isNaN(potNum) ? null : potNum,
+          estado: 'En campo',
+          estado_caravana: 'PUESTA_CAMPO',
+          fecha_colocacion: rodeoForm.fecha_colocacion || todayIso,
+          observaciones:
+            rodeoForm.observaciones?.trim() || `Asignada a ${rodeoObj.nombre} (${rodeoForm.fecha_colocacion || todayIso})`,
+        }));
+
+        for (let i = 0; i < records.length; i += 100) {
+          const chunk = records.slice(i, i + 100);
+          const { error: errUpsert } = await supabase
+            .from('animales')
+            .upsert(chunk, { onConflict: 'caravana' });
+          if (errUpsert) throw errUpsert;
+        }
+
+        // Descontar de caja origen si se indicó
+        if (rodeoForm.caja_origen_id) {
+          const cajaObj = (cajasCaravanas || []).find(
+            (c) => String(c.id) === String(rodeoForm.caja_origen_id)
+          );
+          if (cajaObj) {
+            const stockActual =
+              cajaObj.en_stock !== undefined && cajaObj.en_stock !== null
+                ? Number(cajaObj.en_stock)
+                : Number(cajaObj.cantidad || 0);
+            const nuevoStock = Math.max(0, stockActual - records.length);
+            const nuevasUsadas = (Number(cajaObj.usadas) || 0) + records.length;
+            await supabase
+              .from('cajas_caravanas')
+              .update({ en_stock: nuevoStock, usadas: nuevasUsadas })
+              .eq('id', cajaObj.id);
+          }
+        }
+
+        // Registrar historial en movimientos_hacienda
+        try {
+          await supabase.from('movimientos_hacienda').insert({
+            fecha: rodeoForm.fecha_colocacion || todayIso,
+            tipo_movimiento: 'Caravaneo / Asignación',
+            rodeo_id: rodeoObj.id,
+            rodeo_nombre: rodeoObj.nombre,
+            potrero_origen: null,
+            potrero_destino: Number.isNaN(potNum) ? null : potNum,
+            categoria_afectada: rodeoForm.categoria || 'Terneros',
+            cantidad_cabezas: records.length,
+            motivo_observaciones: `Asignación de ${records.length} caravanas SENASA (${detectedList.slice(0, 6).join(', ')}${detectedList.length > 6 ? '...' : ''}). ${rodeoForm.observaciones || ''}`.trim(),
+          });
+        } catch (histErr) {
+          console.warn('Historial caravaneo:', histErr);
+        }
+
+        notify?.(
+          `✓ ${records.length} caravanas asignadas al rodeo "${rodeoObj.nombre}" y registradas en historial.`,
+          'success'
+        );
+        await onRefresh?.({ silent: true });
+        onClose();
+        return;
       }
 
-      notify?.(`¡Se colocaron ${records.length} caravanas y se asignaron al rodeo "${rodeoNombre}"!`, 'success');
-      await onRefresh?.();
-      setActiveTab('kpis_list');
+      // ------------------------------------------------------------------------
+      // DESTINO C: SALIDA POR VENTA / BAJA (atómico: animales + rodeos + historial)
+      // ------------------------------------------------------------------------
+      if (destino === 'salida_baja') {
+        const estadoCaravanaFinal = bajaForm.motivo === 'Muerte' ? 'BAJA_MUERTE' : 'BAJA_VENTA';
+        const fallbackRodeo = rodeos.find((r) => String(r.id) === String(bajaForm.rodeo_id)) || null;
+        const obsTexto = [
+          bajaForm.comprador_destino ? `Destino/Comprador: ${bajaForm.comprador_destino.trim()}` : '',
+          bajaForm.dte_numero ? `DT-e: ${bajaForm.dte_numero.trim()}` : '',
+          bajaForm.observaciones?.trim() || '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
+        // 1. Marcar caravanas como Baja en tabla animales (upsert para cubrir también códigos no cargados previamente)
+        const bajaRecords = detectedList.map((code) => {
+          const prev = animalesByCode[code];
+          return {
+            caravana: code,
+            rodeo: prev?.rodeo || fallbackRodeo?.nombre || 'Sin asignar',
+            categoria: prev?.categoria || bajaForm.categoria || 'Terneros',
+            potrero_actual: prev?.potrero_actual ?? fallbackRodeo?.potrero_numero ?? null,
+            estado: 'Baja',
+            estado_caravana: estadoCaravanaFinal,
+            dte_numero: bajaForm.dte_numero?.trim() || null,
+            motivo_baja: bajaForm.motivo,
+            observaciones: obsTexto || `Baja por ${bajaForm.motivo} (${bajaForm.fecha || todayIso})`,
+          };
+        });
+
+        for (let i = 0; i < bajaRecords.length; i += 100) {
+          const chunk = bajaRecords.slice(i, i + 100);
+          const { error: errBaja } = await supabase
+            .from('animales')
+            .upsert(chunk, { onConflict: 'caravana' });
+          if (errBaja) throw errBaja;
+        }
+
+        // 2. Descontar cabezas de los rodeos afectados (si descontar_hacienda está activo)
+        const descuentosPorRodeo = {}; // { [rodeoId]: { rodeoObj, counts: { [col]: n }, total: n } }
+        if (bajaForm.descontar_hacienda) {
+          bajaRecords.forEach((rec) => {
+            const rodeoMatch =
+              rodeos.find(
+                (r) =>
+                  (r.nombre || '').trim().toUpperCase() === (rec.rodeo || '').trim().toUpperCase()
+              ) || fallbackRodeo;
+            if (!rodeoMatch) return;
+            const col = mapCategoriaToRodeoColumn(rec.categoria || bajaForm.categoria);
+            if (!descuentosPorRodeo[rodeoMatch.id]) {
+              descuentosPorRodeo[rodeoMatch.id] = { rodeoObj: rodeoMatch, counts: {}, total: 0 };
+            }
+            descuentosPorRodeo[rodeoMatch.id].counts[col] =
+              (descuentosPorRodeo[rodeoMatch.id].counts[col] || 0) + 1;
+            descuentosPorRodeo[rodeoMatch.id].total += 1;
+          });
+
+          for (const entry of Object.values(descuentosPorRodeo)) {
+            const r = entry.rodeoObj;
+            const patch = {};
+            for (const [col, qty] of Object.entries(entry.counts)) {
+              const actual = parseInt(r[col], 10) || 0;
+              patch[col] = Math.max(0, actual - qty);
+              // Si descuenta terneros y existían sexados, ajustar proporcionalmente para consistencia
+              if (col === 'terneros') {
+                const mAct = parseInt(r.terneros_machos, 10) || 0;
+                const hAct = parseInt(r.terneros_hembras, 10) || 0;
+                if (mAct + hAct > 0) {
+                  let rest = qty;
+                  const decM = Math.min(mAct, Math.ceil(rest / 2));
+                  rest -= decM;
+                  const decH = Math.min(hAct, rest);
+                  patch.terneros_machos = Math.max(0, mAct - decM);
+                  patch.terneros_hembras = Math.max(0, hAct - decH);
+                }
+              }
+            }
+            const { error: errRod } = await supabase.from('rodeos').update(patch).eq('id', r.id);
+            if (errRod) throw errRod;
+          }
+        }
+
+        // 3. Guardar historial del movimiento en movimientos_hacienda
+        const tipoMov =
+          bajaForm.motivo === 'Muerte'
+            ? 'Mortandad'
+            : bajaForm.motivo === 'Descarte'
+            ? 'Baja / Descarte'
+            : 'Venta';
+
+        const rodeosAfectadosList = Object.values(descuentosPorRodeo);
+        if (rodeosAfectadosList.length > 0) {
+          for (const entry of rodeosAfectadosList) {
+            await supabase.from('movimientos_hacienda').insert({
+              fecha: bajaForm.fecha || todayIso,
+              tipo_movimiento: tipoMov,
+              rodeo_id: entry.rodeoObj.id,
+              rodeo_nombre: entry.rodeoObj.nombre,
+              potrero_origen: entry.rodeoObj.potrero_numero
+                ? parseInt(entry.rodeoObj.potrero_numero, 10)
+                : null,
+              potrero_destino: null,
+              categoria_afectada: bajaForm.categoria || 'Mixta',
+              cantidad_cabezas: entry.total,
+              motivo_observaciones: `${obsTexto || tipoMov} · Caravanas: ${detectedList.slice(0, 8).join(', ')}${detectedList.length > 8 ? '...' : ''}`,
+            });
+          }
+        } else {
+          await supabase.from('movimientos_hacienda').insert({
+            fecha: bajaForm.fecha || todayIso,
+            tipo_movimiento: tipoMov,
+            rodeo_id: fallbackRodeo?.id || null,
+            rodeo_nombre: fallbackRodeo?.nombre || 'Establecimiento San José',
+            potrero_origen: fallbackRodeo?.potrero_numero
+              ? parseInt(fallbackRodeo.potrero_numero, 10)
+              : null,
+            potrero_destino: null,
+            categoria_afectada: bajaForm.categoria || 'Mixta',
+            cantidad_cabezas: detectedList.length,
+            motivo_observaciones: `${obsTexto || tipoMov} · Caravanas: ${detectedList.slice(0, 8).join(', ')}${detectedList.length > 8 ? '...' : ''}`,
+          });
+        }
+
+        notify?.(
+          `✓ Salida por ${bajaForm.motivo} confirmada: ${detectedList.length} caravanas dadas de baja${bajaForm.descontar_hacienda ? ' y descontadas del stock de rodeos' : ''}.`,
+          'success'
+        );
+        await onRefresh?.({ silent: true });
+        onClose();
+      }
     } catch (err) {
-      console.error('Error colocando caravanas:', err);
-      notify?.(`Error al colocar caravanas: ${err.message}`, 'error');
+      console.error('Error procesando caravanas:', err);
+      notify?.(`Error al aplicar movimiento de caravanas: ${err.message}`, 'error');
     } finally {
-      setLoading(false);
-    }
-  }
-
-  // C) PROCESAR BAJAS MASIVAS (DT-e o texto SIGSA)
-  async function handleProcesarBajasMasivas() {
-    const caravanasBaja = sigsaMassText
-      .split(/[\n,;\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    if (caravanasBaja.length === 0) {
-      notify?.('Pegá al menos una caravana para procesar la baja.', 'error');
-      return;
-    }
-
-    const okBaja = await confirmAction({
-      title: `¿Dar de baja ${caravanasBaja.length} caravanas?`,
-      description: `Motivo: ${motivoBaja} · Documento DT-e: ${dteNumero || 'S/N'}. Se actualizará su estado oficial en el padrón.`,
-      confirmText: 'Sí, registrar baja',
-      variant: 'warning',
-    });
-    if (!okBaja) {
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const estadoFinal = motivoBaja === 'Muerte' ? 'BAJA_MUERTE' : 'BAJA_VENTA';
-
-      const { error } = await supabase
-        .from('animales')
-        .update({
-          estado: 'Baja',
-          estado_caravana: estadoFinal,
-          dte_numero: dteNumero || null,
-          motivo_baja: motivoBaja,
-        })
-        .in('caravana', caravanasBaja);
-
-      if (error) throw error;
-
-      notify?.(`¡Se procesaron ${caravanasBaja.length} bajas de caravanas con éxito!`, 'success');
-      setSigsaMassText('');
-      await onRefresh?.();
-      setActiveTab('kpis_list');
-    } catch (err) {
-      console.error('Error procesando bajas masivas:', err);
-      notify?.(`Error al procesar bajas: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // C2) REGISTRAR MORTANDAD DESDE BUSCADOR INSTANTÁNEO
-  async function handleRegistrarMortandadBuscador(animal) {
-    const okMort = await confirmAction({
-      title: `¿Confirmar mortandad de caravana "${animal.caravana}"?`,
-      description: `Rodeo: ${animal.rodeo || 'General'}. La caravana se marcará como baja por mortandad en campo.`,
-      confirmText: 'Sí, confirmar mortandad',
-      variant: 'danger',
-    });
-    if (!okMort) return;
-
-    setLoading(true);
-    try {
-      const { error } = await supabase
-        .from('animales')
-        .update({
-          estado: 'Baja',
-          estado_caravana: 'BAJA_MUERTE',
-          motivo_baja: 'Mortandad en campo',
-        })
-        .eq('id', animal.id);
-
-      if (error) throw error;
-
-      notify?.(`Caravana "${animal.caravana}" dada de baja por mortandad.`, 'success');
-      setSigsaSearchInput('');
-      await onRefresh?.();
-    } catch (err) {
-      console.error('Error registrando mortandad:', err);
-      notify?.(`Error: ${err.message}`, 'error');
-    } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-[1000] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-[1100] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* CABECERA MODAL */}
-        <div className="bg-slate-900 text-white p-4 sm:p-5 border-b border-slate-800">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <Tag className="w-6 h-6" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-                    Sistema Integral SENASA / SIGSA
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-semibold hidden sm:inline">
-                    CUIG: SJ001 · San José
-                  </span>
-                </div>
-                <h3 className="text-base sm:text-lg font-black text-white mt-0.5 leading-tight">
-                  Gestión Inteligente de Caravanas
-                </h3>
+        {/* ENCABEZADO LIMPIO CON INDICADOR DE 2 PASOS */}
+        <div className="px-5 py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
+              <Tag className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-black text-slate-900 truncate">
+                Gestión de Caravanas SENASA
+              </h2>
+              <div className="flex items-center gap-2 mt-0.5 text-[11px] font-bold">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                    step === 1
+                      ? 'bg-emerald-900 text-white'
+                      : 'bg-emerald-100 text-emerald-900'
+                  }`}
+                >
+                  <span>1.</span>
+                  <span>Cargar Caravanas</span>
+                </span>
+                <ArrowRight className="w-3 h-3 text-slate-400" />
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${
+                    step === 2
+                      ? 'bg-emerald-900 text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <span>2.</span>
+                  <span>Confirmar Destino</span>
+                </span>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
 
-          {/* BARRA DE PESTAÑAS INTERNAS */}
-          <div className="flex items-center gap-2 mt-4 pt-3 border-t border-slate-800/80 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab('kpis_list')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === 'kpis_list'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Stock & Listado</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('alta_compra')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === 'alta_compra'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>+ Alta Compra (IA / Caja)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('colocacion_manga')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === 'colocacion_manga'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Asignar a Rodeo (Manga)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('buscador_sigsa')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === 'buscador_sigsa'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5 text-sky-400" />
-              <span>Buscador & DT-e / Bajas</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+            title="Cerrar asistente"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* CUERPO PRINCIPAL SEGÚN PESTAÑA */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs bg-slate-50/60">
-          {/* TARJETAS KPIS SUPERIORES (Visibles en todas las sub-vistas) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">En Caja (Pañol)</span>
-              <span className="text-lg font-black text-slate-900 tabular-nums">
-                {kpis.enCaja.toLocaleString('es-AR')}
-              </span>
-              <span className="text-[10px] text-emerald-800 font-bold block mt-0.5">Listas para colocar</span>
-            </div>
+        {/* CUERPO CON SCROLL */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* ================================================================== */}
+          {/* PASO 1: INGRESO Y DETECCIÓN FLEXIBLE                               */}
+          {/* ================================================================== */}
+          {step === 1 && (
+            <>
+              {/* Selector de los 3 métodos de carga */}
+              <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setInputMode('texto')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    inputMode === 'texto'
+                      ? 'bg-white text-emerald-900 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>Pegar Texto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('archivo')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    inputMode === 'archivo'
+                      ? 'bg-white text-emerald-900 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Subir Archivo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('rango')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    inputMode === 'rango'
+                      ? 'bg-white text-emerald-900 shadow-xs border border-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Hash className="w-3.5 h-3.5" />
+                  <span>Por Rango</span>
+                </button>
+              </div>
 
-            <div className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Puestas en Campo</span>
-              <span className="text-lg font-black text-emerald-900 tabular-nums">
-                {kpis.puestas.toLocaleString('es-AR')}
-              </span>
-              <span className="text-[10px] text-slate-500 font-semibold block mt-0.5">Identificadas activas</span>
-            </div>
-
-            <div className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Sin Asignar Rodeo</span>
-              <span className={`text-lg font-black tabular-nums ${kpis.sinRodeo > 0 ? 'text-amber-800' : 'text-slate-900'}`}>
-                {kpis.sinRodeo.toLocaleString('es-AR')}
-              </span>
-              <span className="text-[10px] text-amber-700 font-bold block mt-0.5">Pendientes de ubicar</span>
-            </div>
-
-            <div className="p-3 rounded-2xl bg-white border border-slate-200/90 shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Bajas / Vendidas</span>
-              <span className="text-lg font-black text-slate-600 tabular-nums">
-                {kpis.bajas.toLocaleString('es-AR')}
-              </span>
-              <span className="text-[10px] text-slate-600 font-semibold block mt-0.5">DT-e / Mortandad</span>
-            </div>
-          </div>
-
-          {/* VISTA 1: LISTADO & TABLA DE CARAVANAS */}
-          {activeTab === 'kpis_list' && (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                  <Search className="w-4 h-4 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Buscar por N° caravana..."
-                    value={searchCaravana}
-                    onChange={(e) => setSearchCaravana(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs"
+              {/* 1A: Pegar Texto / Listado */}
+              {inputMode === 'texto' && (
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Pegá el listado de caravanas (desde Excel, WhatsApp o planilla SENASA)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={rawText}
+                    onChange={(e) => handleTextChange(e.target.value)}
+                    placeholder="Ej: SJ001-0101, SJ001-0102, SJ001-0103&#10;o pegá una columna de Excel / mensaje de WhatsApp&#10;o un rango rápido como 1001..1025"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-3 text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
                   />
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <select
-                    value={filterRodeo}
-                    onChange={(e) => setFilterRodeo(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-xs bg-white"
-                  >
-                    <option value="TODOS">Todos los Rodeos</option>
-                    {(rodeos || []).map((r) => (
-                      <option key={r.id} value={r.nombre}>
-                        🐄 {r.nombre}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterEstado}
-                    onChange={(e) => setFilterEstado(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-xs bg-white"
-                  >
-                    <option value="TODOS">Todos los Estados</option>
-                    <option value="PUESTA_CAMPO">Puestas en Campo</option>
-                    <option value="BAJA">Bajas / Vendidas</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-80">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-700 uppercase font-bold sticky top-0 z-10">
-                    <tr>
-                      <th className="py-2.5 px-3">Caravana</th>
-                      <th className="py-2.5 px-3">Rodeo Actual</th>
-                      <th className="py-2.5 px-3">Categoría</th>
-                      <th className="py-2.5 px-3">Potrero</th>
-                      <th className="py-2.5 px-3">Estado</th>
-                      <th className="py-2.5 px-3">Fecha Coloc.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {animalesFiltrados.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-600 font-medium">
-                          No se encontraron caravanas con ese criterio de búsqueda.
-                        </td>
-                      </tr>
-                    ) : (
-                      animalesFiltrados.slice(0, 100).map((a) => (
-                        <tr key={a.id || a.caravana} className="hover:bg-slate-50/80">
-                          <td className="py-2 px-3 font-mono font-bold text-slate-900">
-                            {a.caravana}
-                          </td>
-                          <td className="py-2 px-3 font-semibold text-slate-800">
-                            {a.rodeo ? `🐄 ${a.rodeo}` : <span className="text-amber-800 font-bold">Sin asignar</span>}
-                          </td>
-                          <td className="py-2 px-3 text-slate-600">{a.categoria || 'Hacienda'}</td>
-                          <td className="py-2 px-3 text-slate-600">
-                            {a.potrero_actual ? `P#${a.potrero_actual}` : '-'}
-                          </td>
-                          <td className="py-2 px-3">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900">
-                              {a.estado_caravana || a.estado || 'En campo'}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 text-slate-500 font-mono">
-                            {a.fecha_colocacion || a.fecha_alta || '-'}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              {animalesFiltrados.length > 100 && (
-                <div className="text-[11px] text-slate-500 text-center font-medium">
-                  Mostrando las primeras 100 de {animalesFiltrados.length} caravanas. Usá el buscador para acotar.
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* VISTA 2: ALTA DE COMPRA (FOTO ETIQUETA IA / MANUAL) */}
-          {activeTab === 'alta_compra' && (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 space-y-4">
-              <div className="p-4 rounded-xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300/80 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-amber-500 text-slate-950 shadow-sm">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs sm:text-sm font-black text-slate-900">
-                      Escanear Etiqueta de Caja o Remito SENASA con IA
-                    </h4>
-                    <p className="text-[11px] text-slate-600">
-                      Subí la foto de la caja para autocompletar CUIG, rango Desde/Hasta y cantidad.
-                    </p>
-                  </div>
-                </div>
-
-                <label className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm transition active:scale-95">
-                  <Upload className="w-4 h-4 text-emerald-400" />
-                  <span>{analyzingIa ? 'Analizando con IA...' : 'Subir Foto / PDF Caja'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    onChange={handleFileEtiquetaIA}
-                    disabled={analyzingIa}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              <form onSubmit={handleGuardarCompra} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Caja N°</label>
-                    <input
-                      type="text"
-                      value={compraForm.caja_numero}
-                      onChange={(e) => setCompraForm({ ...compraForm, caja_numero: e.target.value })}
-                      placeholder="Ej: 14"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Marca / Formato</label>
-                    <input
-                      type="text"
-                      value={compraForm.marca}
-                      onChange={(e) => setCompraForm({ ...compraForm, marca: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">CUIG</label>
-                    <input
-                      type="text"
-                      value={compraForm.cuig}
-                      onChange={(e) => setCompraForm({ ...compraForm, cuig: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Cantidad Lote</label>
-                    <input
-                      type="number"
-                      required
-                      value={compraForm.cantidad}
-                      onChange={(e) => setCompraForm({ ...compraForm, cantidad: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Caravana Desde *</label>
-                    <input
-                      type="text"
-                      required
-                      value={compraForm.desde}
-                      onChange={(e) => setCompraForm({ ...compraForm, desde: e.target.value })}
-                      placeholder="Ej: 0001"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Caravana Hasta *</label>
-                    <input
-                      type="text"
-                      required
-                      value={compraForm.hasta}
-                      onChange={(e) => setCompraForm({ ...compraForm, hasta: e.target.value })}
-                      placeholder="Ej: 0100"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Fecha de Compra</label>
-                    <input
-                      type="date"
-                      value={compraForm.fecha_compra}
-                      onChange={(e) => setCompraForm({ ...compraForm, fecha_compra: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Proveedor / Remito</label>
-                    <input
-                      type="text"
-                      value={compraForm.proveedor}
-                      onChange={(e) => setCompraForm({ ...compraForm, proveedor: e.target.value })}
-                      placeholder="Ej: Villanueva / Vet. Las Flores"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-semibold text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-2">
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs flex items-center gap-2 shadow-sm transition active:scale-95"
-                  >
-                    <Plus className="w-4 h-4" />
-                    {loading ? 'Guardando...' : 'Registrar Lote en Pañol (EN_CAJA)'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* VISTA 3: COLOCACIÓN EN MANGA / ASIGNAR A RODEO (MULTI-CAJA & MULTI-RANGO) */}
-          {activeTab === 'colocacion_manga' && (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 space-y-4">
-              <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900">
-                    Colocación de Caravanas en Manga & Asignación Multi-Caja
-                  </h4>
-                  <p className="text-xs text-slate-500">
-                    Permite combinar remanentes de una caja + cajas completas + inicio de otra caja en una sola tanda, pasando a <strong>PUESTA_CAMPO</strong>.
+                  <p className="text-[11px] text-slate-500">
+                    Detecta códigos separados por comas, espacios o saltos de línea y elimina duplicados automáticamente.
                   </p>
                 </div>
+              )}
 
-                {/* Selector de modo */}
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
+              {/* 1B: Subir Archivo (.csv, .xlsx, .txt, .pdf) */}
+              {inputMode === 'archivo' && (
+                <div className="border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl p-6 text-center bg-slate-50/70 transition space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center mx-auto">
+                    <FileSpreadsheet className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-slate-900">
+                      Subí una planilla o guía SENASA
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Soporta archivos <strong>.csv</strong>, <strong>.xlsx</strong>, <strong>.txt</strong> o <strong>.pdf</strong>
+                    </p>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,.xlsx,.xls,.txt,.pdf"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
                   <button
                     type="button"
-                    onClick={() => setColocacionForm({ ...colocacionForm, modo: 'multicaja' })}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
-                      colocacionForm.modo === 'multicaja'
-                        ? 'bg-emerald-800 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
+                    disabled={parsingFile}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold inline-flex items-center gap-2 shadow-2xs transition cursor-pointer disabled:opacity-50"
                   >
-                    📦 Multi-Caja (Recomendado)
+                    <Upload className="w-4 h-4" />
+                    <span>{parsingFile ? 'Analizando archivo...' : 'Seleccionar Archivo'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setColocacionForm({ ...colocacionForm, modo: 'rango_manual' })}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
-                      colocacionForm.modo === 'rango_manual'
-                        ? 'bg-emerald-800 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Rango Manual
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setColocacionForm({ ...colocacionForm, modo: 'lista' })}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition ${
-                      colocacionForm.modo === 'lista'
-                        ? 'bg-emerald-800 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Lista Suelta
-                  </button>
+                  {lastFileName && (
+                    <div className="text-[11px] text-emerald-800 font-semibold">
+                      Último archivo leído: {lastFileName}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 1C: Cargar por Rango */}
+              {inputMode === 'rango' && (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Prefijo (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={rangoPrefijo}
+                        onChange={(e) => setRangoPrefijo(e.target.value)}
+                        placeholder="Ej: SJ001-"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Desde N° *
+                      </label>
+                      <input
+                        type="text"
+                        value={rangoDesde}
+                        onChange={(e) => setRangoDesde(e.target.value)}
+                        placeholder="Ej: 0001"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Hasta N° *
+                      </label>
+                      <input
+                        type="text"
+                        value={rangoHasta}
+                        onChange={(e) => setRangoHasta(e.target.value)}
+                        placeholder="Ej: 0100"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleGenerarRango}
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Hash className="w-3.5 h-3.5" />
+                      <span>Generar Secuencia</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* RESUMEN INMEDIATO DE DETECCIÓN */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2
+                      className={`w-4 h-4 ${
+                        detectedList.length > 0 ? 'text-emerald-600' : 'text-slate-300'
+                      }`}
+                    />
+                    <span className="text-xs font-black text-slate-900">
+                      {detectedList.length}{' '}
+                      {detectedList.length === 1
+                        ? 'caravana única detectada'
+                        : 'caravanas únicas detectadas'}
+                    </span>
+                  </div>
+
+                  {detectedList.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={chipSearch}
+                          onChange={(e) => setChipSearch(e.target.value)}
+                          placeholder="Filtrar..."
+                          className="pl-7 pr-2.5 py-1 rounded-lg border border-slate-200 text-[11px] w-32 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDetectedList([]);
+                          setRawText('');
+                        }}
+                        className="text-[11px] font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Limpiar</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {detectedList.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-3 text-center">
+                    Pegá un listado, subí un archivo o generá un rango arriba para detectar caravanas.
+                  </p>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto flex flex-wrap gap-1.5 pt-1">
+                    {filteredChips.slice(0, 150).map((code) => (
+                      <span
+                        key={code}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 text-[11px] font-mono font-bold"
+                      >
+                        <span>{code}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveChip(code)}
+                          className="text-emerald-700 hover:text-rose-600 cursor-pointer"
+                          title={`Quitar ${code}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                    {filteredChips.length > 150 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-bold">
+                        +{filteredChips.length - 150} más...
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ================================================================== */}
+          {/* PASO 2: CONFIRMACIÓN Y DESTINO SOBRE EL STOCK                      */}
+          {/* ================================================================== */}
+          {step === 2 && (
+            <form id="caravanas-step2-form" onSubmit={handleConfirmarPaso2} className="space-y-4">
+              {/* Banner resumen de lote confirmado */}
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-emerald-950">
+                  Lote confirmado:{' '}
+                  <span className="font-black text-sm">{detectedList.length} caravanas</span>{' '}
+                  <span className="text-emerald-800 font-medium">
+                    ({detectedList[0]}
+                    {detectedList.length > 1 ? ` … ${detectedList[detectedList.length - 1]}` : ''})
+                  </span>
+                </div>
+                <div className="text-[11px] font-semibold text-emerald-800">
+                  {matchSummary.existentesActivas} activas en padrón · {matchSummary.nuevas} nuevas
                 </div>
               </div>
 
-              <form onSubmit={handleGuardarColocacion} className="space-y-4">
-                {/* Rodeo Destino, Categoría y Fecha */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+              {/* Selector de las 3 acciones sobre el stock */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDestino('alta_stock')}
+                  className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                    destino === 'alta_stock'
+                      ? 'bg-emerald-50/90 border-emerald-600 ring-2 ring-emerald-500/20'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-black text-xs text-slate-900">
+                    <Package className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Alta a Stock</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    Incorporar caravanas vírgenes/disponibles al pañol.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDestino('asignar_rodeo')}
+                  className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                    destino === 'asignar_rodeo'
+                      ? 'bg-emerald-50/90 border-emerald-600 ring-2 ring-emerald-500/20'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-black text-xs text-slate-900">
+                    <Layers className="w-4 h-4 text-sky-700 shrink-0" />
+                    <span>Asignar / Mover a Rodeo</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    Vincularlas a animales activos de un rodeo o potrero.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setDestino('salida_baja')}
+                  className={`p-3.5 rounded-xl border text-left transition cursor-pointer ${
+                    destino === 'salida_baja'
+                      ? 'bg-rose-50/90 border-rose-600 ring-2 ring-rose-500/20'
+                      : 'bg-white border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-black text-xs text-slate-900">
+                    <Truck className="w-4 h-4 text-rose-700 shrink-0" />
+                    <span>Salida por Venta / Baja</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    Descuenta caravanas activas y hacienda del rodeo.
+                  </p>
+                </button>
+              </div>
+
+              {/* FORMULARIO A: ALTA A STOCK */}
+              {destino === 'alta_stock' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Rodeo Destino *</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      N° de Caja (opcional, auto)
+                    </label>
+                    <input
+                      type="number"
+                      value={stockForm.caja_numero}
+                      onChange={(e) => setStockForm({ ...stockForm, caja_numero: e.target.value })}
+                      placeholder="Automático"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Fecha de Ingreso
+                    </label>
+                    <input
+                      type="date"
+                      value={stockForm.fecha_compra}
+                      onChange={(e) => setStockForm({ ...stockForm, fecha_compra: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Marca / Tipo
+                    </label>
+                    <input
+                      type="text"
+                      value={stockForm.marca}
+                      onChange={(e) => setStockForm({ ...stockForm, marca: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Proveedor
+                    </label>
+                    <input
+                      type="text"
+                      value={stockForm.proveedor}
+                      onChange={(e) => setStockForm({ ...stockForm, proveedor: e.target.value })}
+                      placeholder="Ej: Cooperativa / Veterinaria"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Observaciones
+                    </label>
+                    <input
+                      type="text"
+                      value={stockForm.observaciones}
+                      onChange={(e) => setStockForm({ ...stockForm, observaciones: e.target.value })}
+                      placeholder="Notas de lote o factura..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* FORMULARIO B: ASIGNAR / MOVER A RODEO O POTRERO */}
+              {destino === 'asignar_rodeo' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Rodeo Destino *
+                    </label>
                     <select
-                      value={colocacionForm.rodeo_destino_id}
-                      onChange={(e) => setColocacionForm({ ...colocacionForm, rodeo_destino_id: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-black text-xs bg-white text-emerald-950"
+                      required
+                      value={rodeoForm.rodeo_id}
+                      onChange={(e) => {
+                        const rSel = rodeos.find((r) => String(r.id) === e.target.value);
+                        setRodeoForm({
+                          ...rodeoForm,
+                          rodeo_id: e.target.value,
+                          potrero_numero:
+                            rSel?.potrero_numero != null ? String(rSel.potrero_numero) : rodeoForm.potrero_numero,
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
                     >
-                      <option value="">Aplicada en campo / sin rodeo aún</option>
-                      {(rodeos || []).map((r) => (
+                      <option value="">Seleccionar rodeo...</option>
+                      {rodeos.map((r) => (
                         <option key={r.id} value={r.id}>
-                          🐂 {r.nombre} ({r.vacas || 0} vacas · P#{r.potrero_numero || 'S/N'})
+                          {r.nombre} {r.potrero_numero ? `(Potrero #${r.potrero_numero})` : ''}
                         </option>
                       ))}
                     </select>
                   </div>
-
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Categoría Animal</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Potrero
+                    </label>
                     <select
-                      value={colocacionForm.categoria}
-                      onChange={(e) => setColocacionForm({ ...colocacionForm, categoria: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs bg-white"
+                      value={rodeoForm.potrero_numero}
+                      onChange={(e) => setRodeoForm({ ...rodeoForm, potrero_numero: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
                     >
-                      <option value="Terneros">Terneros / Terneras</option>
-                      <option value="Vaquillonas">Vaquillonas Reposición</option>
-                      <option value="Vacas">Vacas</option>
-                      <option value="Toros">Toros</option>
-                      <option value="Hacienda General">Hacienda General</option>
+                      <option value="">Heredar del rodeo</option>
+                      {potreros.map((p) => (
+                        <option key={p.numero} value={p.numero}>
+                          Potrero #{p.numero} {p.nombre ? `· ${p.nombre}` : ''}
+                        </option>
+                      ))}
                     </select>
                   </div>
-
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 uppercase mb-1">Fecha de Colocación</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Categoría Animal
+                    </label>
+                    <select
+                      value={rodeoForm.categoria}
+                      onChange={(e) => setRodeoForm({ ...rodeoForm, categoria: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                    >
+                      <option value="Terneros">Terneros</option>
+                      <option value="Vacas">Vacas</option>
+                      <option value="Vaquillonas Reposición">Vaquillonas Reposición</option>
+                      <option value="Toros Padres">Toros Padres</option>
+                      <option value="Toritos">Toritos</option>
+                      <option value="Vacas CUT">Vacas CUT</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Descontar de Caja en Stock (opcional)
+                    </label>
+                    <select
+                      value={rodeoForm.caja_origen_id}
+                      onChange={(e) => setRodeoForm({ ...rodeoForm, caja_origen_id: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    >
+                      <option value="">No descontar de caja</option>
+                      {(cajasCaravanas || [])
+                        .filter((c) => Number(c.en_stock ?? c.cantidad ?? 0) > 0)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Caja #{c.caja_numero} ({c.desde}–{c.hasta} · {c.en_stock ?? c.cantidad} disp.)
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Fecha de Colocación / Movimiento
+                    </label>
                     <input
                       type="date"
-                      value={colocacionForm.fecha_colocacion}
-                      onChange={(e) => setColocacionForm({ ...colocacionForm, fecha_colocacion: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs bg-white"
-                    >
-                    </input>
+                      value={rodeoForm.fecha_colocacion}
+                      onChange={(e) => setRodeoForm({ ...rodeoForm, fecha_colocacion: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Observaciones
+                    </label>
+                    <input
+                      type="text"
+                      value={rodeoForm.observaciones}
+                      onChange={(e) => setRodeoForm({ ...rodeoForm, observaciones: e.target.value })}
+                      placeholder="Ej: Caravaneo destete en manga"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                    />
                   </div>
                 </div>
+              )}
 
-                {/* MODO MULTI-CAJA (SELECCIÓN MÚLTIPLE DE CAJAS Y RANGOS) */}
-                {colocacionForm.modo === 'multicaja' && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black text-slate-700 uppercase tracking-wider">
-                        Cajas con Stock Disponible en Pañol (Seleccioná las que usarás en la tropa)
-                      </span>
-                      {(() => {
-                        let totalSel = 0;
-                        Object.keys(multiCajaSelections).forEach((id) => {
-                          if (multiCajaSelections[id]?.seleccionada) {
-                            const exp = expandirRangoCaravanas(multiCajaSelections[id].desde, multiCajaSelections[id].hasta);
-                            totalSel += exp.length;
-                          }
-                        });
-                        return (
-                          <span className="text-xs font-black px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300">
-                            Total a colocar: {totalSel} caravanas
-                          </span>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-72 overflow-y-auto pr-1">
-                      {cajasCaravanas
-                        .filter((c) => Number(c.en_stock ?? c.cantidad ?? 0) > 0)
-                        .map((c) => {
-                          const cId = String(c.id);
-                          const isSel = Boolean(multiCajaSelections[cId]?.seleccionada);
-                          const sel = multiCajaSelections[cId] || {
-                            desde: c.desde || '',
-                            hasta: c.hasta || '',
-                          };
-                          const stockDisp = Number(c.en_stock ?? c.cantidad ?? 0);
-                          const cantEnRango = expandirRangoCaravanas(sel.desde, sel.hasta).length;
-
-                          return (
-                            <div
-                              key={c.id}
-                              className={`p-3.5 rounded-xl border transition ${
-                                isSel
-                                  ? 'bg-emerald-50/60 border-emerald-400 ring-2 ring-emerald-500/20'
-                                  : 'bg-white border-slate-200 hover:border-slate-300'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2 mb-2">
-                                <label className="flex items-center gap-2 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={isSel}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
-                                      setMultiCajaSelections((prev) => ({
-                                        ...prev,
-                                        [cId]: {
-                                          seleccionada: checked,
-                                          desde: prev[cId]?.desde || c.desde,
-                                          hasta: prev[cId]?.hasta || c.hasta,
-                                        },
-                                      }));
-                                    }}
-                                    className="rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4"
-                                  />
-                                  <span className="font-extrabold text-xs text-slate-900">
-                                    Caja #{c.caja_numero} ({c.marca || 'Durflex'})
-                                  </span>
-                                </label>
-                                <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                                  Stock: {stockDisp} cab.
-                                </span>
-                              </div>
-
-                              <div className="text-[11px] text-slate-500 mb-2">
-                                Rango caja: <span className="font-mono text-slate-700">{c.desde}</span> a <span className="font-mono text-slate-700">{c.hasta}</span>
-                              </div>
-
-                              {isSel && (
-                                <div className="space-y-1.5 pt-2 border-t border-emerald-200/60">
-                                  <div className="grid grid-cols-2 gap-2">
-                                    <div>
-                                      <label className="block text-[10px] font-bold text-emerald-950 uppercase">Desde N°</label>
-                                      <input
-                                        type="text"
-                                        value={sel.desde}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          setMultiCajaSelections((prev) => ({
-                                            ...prev,
-                                            [cId]: { ...prev[cId], desde: val },
-                                          }));
-                                        }}
-                                        className="w-full px-2 py-1 rounded border border-emerald-300 bg-white font-mono font-bold text-xs"
-                                      />
-                                    </div>
-                                    <div>
-                                      <label className="block text-[10px] font-bold text-emerald-950 uppercase">Hasta N°</label>
-                                      <input
-                                        type="text"
-                                        value={sel.hasta}
-                                        onChange={(e) => {
-                                          const val = e.target.value;
-                                          setMultiCajaSelections((prev) => ({
-                                            ...prev,
-                                            [cId]: { ...prev[cId], hasta: val },
-                                          }));
-                                        }}
-                                        className="w-full px-2 py-1 rounded border border-emerald-300 bg-white font-mono font-bold text-xs"
-                                      />
-                                    </div>
-                                  </div>
-                                  <div className="text-[10px] text-right text-emerald-800 font-semibold">
-                                    Tanda de esta caja: <strong>{cantEnRango}</strong> caravanas
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-
-                {/* MODO RANGO MANUAL */}
-                {colocacionForm.modo === 'rango_manual' && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* FORMULARIO C: SALIDA POR VENTA / BAJA */}
+              {destino === 'salida_baja' && (
+                <div className="space-y-3 bg-rose-50/40 p-4 rounded-xl border border-rose-200 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Caja Origen (Opcional)</label>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Motivo de Salida *
+                      </label>
                       <select
-                        value={colocacionForm.caja_origen_id}
-                        onChange={(e) => setColocacionForm({ ...colocacionForm, caja_origen_id: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-bold text-xs bg-white"
+                        value={bajaForm.motivo}
+                        onChange={(e) => setBajaForm({ ...bajaForm, motivo: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
                       >
-                        <option value="">Sin asociar a caja de pañol</option>
-                        {cajasCaravanas.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            Caja #{c.caja_numero} ({c.desde} a {c.hasta} · {c.en_stock !== undefined && c.en_stock !== null ? c.en_stock : (c.cantidad || 0)} en stock)
+                        <option value="Venta">Venta / Remate</option>
+                        <option value="Muerte">Mortandad</option>
+                        <option value="Descarte">Descarte / Consumo</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Fecha de Salida *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={bajaForm.fecha}
+                        onChange={(e) => setBajaForm({ ...bajaForm, fecha: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Comprador / Destino
+                      </label>
+                      <input
+                        type="text"
+                        value={bajaForm.comprador_destino}
+                        onChange={(e) => setBajaForm({ ...bajaForm, comprador_destino: e.target.value })}
+                        placeholder="Ej: Consignataria / Frigorífico"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        N° DT-e / Guía
+                      </label>
+                      <input
+                        type="text"
+                        value={bajaForm.dte_numero}
+                        onChange={(e) => setBajaForm({ ...bajaForm, dte_numero: e.target.value })}
+                        placeholder="Ej: 12345678-9"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Rodeo de Origen (para caravanas sin rodeo asignado)
+                      </label>
+                      <select
+                        value={bajaForm.rodeo_id}
+                        onChange={(e) => setBajaForm({ ...bajaForm, rodeo_id: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                      >
+                        <option value="">Detectar automáticamente desde padrón</option>
+                        {rodeos.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nombre}
                           </option>
                         ))}
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Desde Caravana *</label>
-                      <input
-                        type="text"
-                        required
-                        value={colocacionForm.desde}
-                        onChange={(e) => setColocacionForm({ ...colocacionForm, desde: e.target.value })}
-                        placeholder="Ej: 032010011048280"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">Hasta Caravana *</label>
-                      <input
-                        type="text"
-                        required
-                        value={colocacionForm.hasta}
-                        onChange={(e) => setColocacionForm({ ...colocacionForm, hasta: e.target.value })}
-                        placeholder="Ej: 032010011048299"
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-xs"
-                      />
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Categoría a Descontar
+                      </label>
+                      <select
+                        value={bajaForm.categoria}
+                        onChange={(e) => setBajaForm({ ...bajaForm, categoria: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                      >
+                        <option value="Terneros">Terneros</option>
+                        <option value="Vacas">Vacas</option>
+                        <option value="Vacas CUT">Vacas CUT</option>
+                        <option value="Vaquillonas Reposición">Vaquillonas Reposición</option>
+                        <option value="Toros Padres">Toros Padres</option>
+                        <option value="Toritos">Toritos</option>
+                      </select>
                     </div>
                   </div>
-                )}
 
-                {/* MODO LISTA DE CARAVANAS */}
-                {colocacionForm.modo === 'lista' && (
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
-                      Pegar caravanas (separadas por espacio, coma o renglón)
-                    </label>
-                    <textarea
-                      rows={3}
-                      required
-                      value={colocacionForm.lista_caravanas}
-                      onChange={(e) => setColocacionForm({ ...colocacionForm, lista_caravanas: e.target.value })}
-                      placeholder="Ej: 032010011048280, 032010011048281, 032010011048282..."
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono text-xs"
+                  <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={bajaForm.descontar_hacienda}
+                      onChange={(e) =>
+                        setBajaForm({ ...bajaForm, descontar_hacienda: e.target.checked })
+                      }
+                      className="rounded border-slate-300 text-rose-600 focus:ring-rose-500"
                     />
-                  </div>
-                )}
+                    <span className="font-bold text-slate-800">
+                      Descontar automáticamente {detectedList.length} cabezas del stock del rodeo correspondiente
+                    </span>
+                  </label>
 
-                <div className="flex justify-end pt-2">
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs flex items-center gap-2 shadow-sm transition active:scale-95 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-                    {loading ? 'Asignando en manga...' : 'Asignar Caravanas (PUESTA_CAMPO)'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* VISTA 4: BUSCADOR INSTANTÁNEO & DESCARGA MASIVA SIGSA */}
-          {activeTab === 'buscador_sigsa' && (
-            <div className="space-y-4">
-              {/* Buscador Instantáneo de Caravana Suelta */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3">
-                <h4 className="text-xs font-black uppercase text-slate-600 tracking-wider flex items-center gap-1.5">
-                  <Search className="w-4 h-4 text-emerald-700" />
-                  1. Localizador de Caravana Suelta (Animal Muerto / Extraviado)
-                </h4>
-                <div className="relative">
-                  <input
-                    type="text"
-                    placeholder="Escribí el número de caravana (ej: 0045)..."
-                    value={sigsaSearchInput}
-                    onChange={(e) => setSigsaSearchInput(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-300 font-mono font-bold text-sm"
-                  />
-                </div>
-
-                {busquedaResultado && busquedaResultado.query.length >= 2 && (
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    {busquedaResultado.animal ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="font-mono font-black text-sm text-slate-900">
-                            Caravana #{busquedaResultado.animal.caravana}
-                          </div>
-                          <div className="text-xs text-slate-600 font-semibold">
-                            Rodeo: <strong className="text-emerald-900">{busquedaResultado.animal.rodeo || 'Sin asignar'}</strong> · Potrero #{busquedaResultado.animal.potrero_actual || 'S/N'} · Estado: {busquedaResultado.animal.estado_caravana || busquedaResultado.animal.estado}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRegistrarMortandadBuscador(busquedaResultado.animal)}
-                          disabled={loading}
-                          className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xs transition active:scale-95"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Registrar Mortandad (-1 cab.)
-                        </button>
-                      </div>
-                    ) : busquedaResultado.caja ? (
-                      <div className="text-xs text-slate-700 font-medium">
-                        La caravana <strong>{busquedaResultado.query}</strong> pertenece a la <strong>Caja #{busquedaResultado.caja.caja_numero}</strong> (Rango: {busquedaResultado.caja.desde} a {busquedaResultado.caja.hasta}) y aún figura como <strong>EN_CAJA</strong> (sin colocar en animal).
-                      </div>
-                    ) : (
-                      <div className="text-xs text-slate-600 font-medium">
-                        No se encontró ningún animal ni caja registrada con la caravana "{busquedaResultado.query}".
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Descarga Masiva SIGSA / DT-e */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 space-y-3">
-                <div className="flex items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-xs font-black uppercase text-slate-600 tracking-wider flex items-center gap-1.5">
-                      <FileText className="w-4 h-4 text-emerald-700" />
-                      2. Descarga Masiva de Caravanas (DT-e / Ventas / Mortandad Masiva)
-                    </h4>
-                    <p className="text-[11px] text-slate-500">
-                      Pegá las caravanas exportadas de SIGSA o subí el PDF de DT-e para darlas de baja del stock en campo.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">N° de DT-e / Remito</label>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Observaciones
+                    </label>
                     <input
                       type="text"
-                      value={dteNumero}
-                      onChange={(e) => setDteNumero(e.target.value)}
-                      placeholder="Ej: 26-004-0012845"
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-semibold text-xs"
+                      value={bajaForm.observaciones}
+                      onChange={(e) => setBajaForm({ ...bajaForm, observaciones: e.target.value })}
+                      placeholder="Detalle adicional del movimiento..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                     />
                   </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Motivo de Baja</label>
-                    <select
-                      value={motivoBaja}
-                      onChange={(e) => setMotivoBaja(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-bold text-xs bg-white"
-                    >
-                      <option value="Venta">Salida por Venta / Frigorífico</option>
-                      <option value="Muerte">Mortandad / Baja Sanitaria</option>
-                      <option value="Descarte">Descarte / Reemplazo de Caravana</option>
-                    </select>
-                  </div>
                 </div>
+              )}
+            </form>
+          )}
+        </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                    Listado de Caravanas a dar de baja (Pegar texto libre)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={sigsaMassText}
-                    onChange={(e) => setSigsaMassText(e.target.value)}
-                    placeholder="Pegá aquí el texto de SIGSA (ej: 0012 0014 0015 o 0020, 0021, 0022)..."
-                    className="w-full p-3 rounded-xl border border-slate-300 font-mono text-xs"
-                  />
-                </div>
-
-                <div className="flex justify-end pt-1">
-                  <button
-                    type="button"
-                    onClick={handleProcesarBajasMasivas}
-                    disabled={loading || !sigsaMassText.trim()}
-                    className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-extrabold text-xs flex items-center gap-2 shadow-sm transition active:scale-95"
-                  >
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    {loading ? 'Procesando Bajas...' : 'Dar de Baja Caravanas Seleccionadas'}
-                  </button>
-                </div>
-              </div>
-            </div>
+        {/* FOOTER FIJO CON ACCIÓN PRIMARIA ÚNICA */}
+        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
+          {step === 1 ? (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={detectedList.length === 0}
+                onClick={() => setStep(2)}
+                className="px-5 py-2.5 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-black inline-flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span>Continuar al Paso 2 ({detectedList.length})</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setStep(1)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Volver al Paso 1</span>
+              </button>
+              <button
+                type="submit"
+                form="caravanas-step2-form"
+                disabled={saving}
+                className={`px-5 py-2.5 rounded-xl text-white text-xs font-black inline-flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 ${
+                  destino === 'salida_baja'
+                    ? 'bg-rose-700 hover:bg-rose-800'
+                    : 'bg-[#14532d] hover:bg-[#0f4023]'
+                }`}
+              >
+                <Check className="w-4 h-4" />
+                <span>
+                  {saving
+                    ? 'Procesando...'
+                    : destino === 'alta_stock'
+                    ? `Confirmar Alta (${detectedList.length})`
+                    : destino === 'asignar_rodeo'
+                    ? `Asignar a Rodeo (${detectedList.length})`
+                    : `Confirmar Salida / Baja (${detectedList.length})`}
+                </span>
+              </button>
+            </>
           )}
         </div>
       </div>
