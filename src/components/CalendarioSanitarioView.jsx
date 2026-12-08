@@ -32,6 +32,7 @@ import {
   ClipboardList,
   Tags,
   ArrowRight,
+  Printer,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -164,6 +165,7 @@ export default function CalendarioSanitarioView({
   const [modalEventDetail, setModalEventDetail] = useState(null);
   const [modalWeekProveedores, setModalWeekProveedores] = useState(null); // { weekLabel, items: [...] }
   const [editingEvento, setEditingEvento] = useState(null);
+  const [editingTareaCal, setEditingTareaCal] = useState(null);
 
   // Formulario nuevo evento
   const [newEvento, setNewEvento] = useState({
@@ -241,6 +243,7 @@ export default function CalendarioSanitarioView({
       list.push({
         id: ev.id ? `san_${ev.id}` : `san_cron_${ev.orden || idx}`,
         originalId: ev.id || null,
+        originTable: 'eventos_sanitarios',
         orden: ev.orden || idx + 1,
         source: isTarea ? 'tarea' : 'sanidad',
         categoryGroup,
@@ -272,6 +275,7 @@ export default function CalendarioSanitarioView({
         list.push({
           id: `siembra_${s.id}`,
           originalId: s.id,
+          originTable: 'labores_siembras',
           source: 'siembra',
           categoryGroup: 'siembras',
           colorCategory: 'cyan',
@@ -300,6 +304,7 @@ export default function CalendarioSanitarioView({
         list.push({
           id: `tarea_${t.id}`,
           originalId: t.id,
+          originTable: 'tareas_campo',
           source: 'tarea',
           categoryGroup: 'tareas',
           colorCategory: 'purple',
@@ -330,11 +335,13 @@ export default function CalendarioSanitarioView({
         let esSemanaORango = false;
         let labelRango = '';
 
-        if (p.modalidad_fecha === 'dia') {
+        const isRecibido = p.estado === 'Recibido';
+
+        if (isRecibido || p.modalidad_fecha === 'dia') {
           fechaInicio = dStr;
           fechaFin = dStr;
           esSemanaORango = false;
-          labelRango = formatFechaAR(dStr);
+          labelRango = isRecibido ? `Recibido el ${formatFechaAR(dStr)}` : formatFechaAR(dStr);
         } else if (p.semana_fin) {
           fechaInicio = dStr;
           fechaFin = p.semana_fin;
@@ -349,11 +356,10 @@ export default function CalendarioSanitarioView({
           labelRango = r.label;
         }
 
-        const isRecibido = p.estado === 'Recibido';
-
         list.push({
           id: `prov_${p.id}`,
           originalId: p.id,
+          originTable: 'proveedores_esperados',
           source: 'proveedor',
           categoryGroup: 'proveedores',
           colorCategory: 'orange',
@@ -738,20 +744,47 @@ export default function CalendarioSanitarioView({
   async function handleToggleRealizado(item) {
     if (item.source === 'proveedor') {
       const nextEstado = item.realizado ? 'Esperando' : 'Recibido';
+      const fechaReal = fechaOperacion || new Date().toISOString().slice(0, 10);
+      const updatePayload =
+        nextEstado === 'Recibido'
+          ? {
+              estado: 'Recibido',
+              semana_estimada: fechaReal,
+              semana_fin: null,
+              notas: (() => {
+                const prevNotas = (item.raw?.notas || '').trim();
+                const tag = `Recibido el ${formatFechaAR(fechaReal)}`;
+                return prevNotas.includes(tag) ? prevNotas : [prevNotas, tag].filter(Boolean).join(' · ');
+              })(),
+              updated_at: new Date().toISOString(),
+            }
+          : {
+              estado: 'Esperando',
+              updated_at: new Date().toISOString(),
+            };
       try {
         const { error } = await supabase
           .from('proveedores_esperados')
-          .update({ estado: nextEstado, updated_at: new Date().toISOString() })
+          .update(updatePayload)
           .eq('id', item.originalId);
         if (error) throw error;
-        notify?.(`Entrega/servicio de "${item.producto}" marcado como ${nextEstado}.`, 'success');
+        setLocalProveedores((prev) =>
+          prev.map((p) => (p.id === item.originalId ? { ...p, ...updatePayload } : p))
+        );
+        notify?.(
+          nextEstado === 'Recibido'
+            ? `"${item.producto}" marcado como Recibido (${formatFechaAR(fechaReal)}).`
+            : `Entrega/servicio de "${item.producto}" reabierto como Esperando.`,
+          'success'
+        );
         if (modalEventDetail && modalEventDetail.id === item.id) {
           setModalEventDetail({
             ...modalEventDetail,
+            date: nextEstado === 'Recibido' ? fechaReal : modalEventDetail.date,
             realizado: nextEstado === 'Recibido',
             categoria: nextEstado,
             dosis: nextEstado,
-            raw: { ...modalEventDetail.raw, estado: nextEstado },
+            raw: { ...modalEventDetail.raw, ...updatePayload },
           });
         }
         if (modalWeekProveedores && Array.isArray(modalWeekProveedores.items)) {
@@ -764,20 +797,55 @@ export default function CalendarioSanitarioView({
                     realizado: nextEstado === 'Recibido',
                     categoria: nextEstado,
                     dosis: nextEstado,
-                    raw: { ...(p.raw || {}), estado: nextEstado },
+                    raw: { ...(p.raw || {}), ...updatePayload },
                   }
                 : p
             ),
           });
         }
-        onRefresh?.();
+        await onRefresh?.({ silent: true });
       } catch (err) {
         notify?.('Error actualizando proveedor: ' + err.message, 'error');
       }
       return;
     }
 
-    if (item.source !== 'sanidad') {
+    if (item.originTable === 'tareas_campo') {
+      if (item.originalId == null) return;
+      const nextComp = !item.realizado;
+      const fechaReal = fechaOperacion || new Date().toISOString().slice(0, 10);
+      try {
+        const { error } = await supabase
+          .from('tareas_campo')
+          .update({
+            completada: nextComp,
+            estado: nextComp ? 'completada' : 'pendiente',
+            fecha_completada: nextComp ? fechaReal : null,
+          })
+          .eq('id', item.originalId);
+        if (error) throw error;
+        notify?.(
+          nextComp
+            ? `✓ Tarea "${item.title}" marcada como realizada.`
+            : `Tarea "${item.title}" reabierta como pendiente.`,
+          'success'
+        );
+        if (modalEventDetail && modalEventDetail.id === item.id) {
+          setModalEventDetail((prev) => ({
+            ...prev,
+            realizado: nextComp,
+            dosis: nextComp ? 'completada' : 'pendiente',
+            raw: { ...(prev.raw || {}), completada: nextComp, estado: nextComp ? 'completada' : 'pendiente' },
+          }));
+        }
+        await onRefresh?.();
+      } catch (err) {
+        notify?.(`Error actualizando tarea: ${err.message}`, 'error');
+      }
+      return;
+    }
+
+    if (item.originTable !== 'eventos_sanitarios' && item.source !== 'sanidad') {
       notify?.('Para modificar este evento, accedé al módulo correspondiente.', 'info');
       return;
     }
@@ -871,7 +939,10 @@ export default function CalendarioSanitarioView({
 
   async function handleSaveEditEvento(e) {
     e.preventDefault();
-    if (!editingEvento) return;
+    if (!editingEvento || editingEvento.id == null) {
+      notify?.('No se encontró el ID único del evento a actualizar.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       const { error } = await supabase
@@ -896,6 +967,51 @@ export default function CalendarioSanitarioView({
       await onRefresh?.();
     } catch (err) {
       notify?.(`Error al actualizar protocolo: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Guardar Edición de Tarea de Campo directamente desde el Calendario (UPDATE estricto por id)
+  async function handleSaveEditTareaCal(e) {
+    e.preventDefault();
+    if (!editingTareaCal || editingTareaCal.id == null) {
+      notify?.('No se encontró el ID único de la tarea a actualizar.', 'error');
+      return;
+    }
+    if (!editingTareaCal.titulo?.trim()) {
+      notify?.('El título de la tarea no puede estar vacío.', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const est = editingTareaCal.estado || (editingTareaCal.completada ? 'completada' : 'pendiente');
+      const isComp = est === 'completada';
+      const payload = {
+        titulo: editingTareaCal.titulo.trim(),
+        categoria: editingTareaCal.categoria || 'General',
+        potrero_numero: editingTareaCal.potrero_numero ? parseInt(editingTareaCal.potrero_numero, 10) : null,
+        prioridad: editingTareaCal.prioridad || 'Media',
+        fecha_limite: editingTareaCal.fecha_limite || null,
+        responsable: editingTareaCal.responsable?.trim() || null,
+        observaciones: editingTareaCal.observaciones?.trim() || null,
+        estado: est,
+        completada: isComp,
+        fecha_completada: isComp
+          ? editingTareaCal.fecha_completada || fechaOperacion || new Date().toISOString().slice(0, 10)
+          : null,
+      };
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update(payload)
+        .eq('id', editingTareaCal.id);
+      if (error) throw error;
+      notify?.(`Tarea "${payload.titulo}" actualizada correctamente.`, 'success');
+      setEditingTareaCal(null);
+      setModalEventDetail(null);
+      await onRefresh?.();
+    } catch (err) {
+      notify?.(`Error al actualizar tarea: ${err.message}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -1137,8 +1253,125 @@ export default function CalendarioSanitarioView({
     }
   }
 
+  // Imprimir Calendario limpio (@media print)
+  function handlePrintCalendario() {
+    if (typeof window === 'undefined') return;
+    document.body.classList.add('printing-calendario');
+    const cleanup = () => {
+      document.body.classList.remove('printing-calendario');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1500);
+    }, 60);
+  }
+
+  // Eventos ordenados para la vista imprimible del mes seleccionado (incluye entregas de proveedores del mes)
+  const eventosImprimiblesMes = useMemo(() => {
+    const padMonth = String(currentMonth + 1).padStart(2, '0');
+    const prefix = `${currentYear}-${padMonth}`;
+    const list = allAgendaEvents.filter((ev) => {
+      if (ev.date && ev.date.startsWith(prefix)) return true;
+      if (ev.fechaFin && ev.fechaFin.startsWith(prefix)) return true;
+      return false;
+    });
+    return [...list].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  }, [allAgendaEvents, currentYear, currentMonth]);
+
   return (
     <div className="space-y-6">
+      {/* ========================================================================= */}
+      {/* HOJA IMPRIMIBLE DEDICADA DEL CALENDARIO (@media print)                    */}
+      {/* ========================================================================= */}
+      <div className="calendario-print-sheet bg-white text-slate-900">
+        <div className="flex items-center justify-between border-b-2 border-emerald-900 pb-3 mb-4">
+          <div className="flex items-center gap-3">
+            <img
+              src="/logo-san-jose.png"
+              alt="Estancia San José"
+              className="w-11 h-11 object-contain"
+            />
+            <div>
+              <h1 className="text-lg font-black text-emerald-950 uppercase tracking-tight">
+                Estancia San José — Agenda Operativa
+              </h1>
+              <p className="text-xs text-slate-600 font-semibold">
+                Agroganadera Rincón del Sur S.A. · Las Flores, Buenos Aires
+              </p>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-base font-black text-slate-900 uppercase">
+              {MESES[currentMonth]} {currentYear}
+            </div>
+            <div className="text-[11px] text-slate-500 font-medium">
+              Impreso el {formatFechaAR(new Date().toISOString().slice(0, 10))} · {eventosImprimiblesMes.length} actividades
+            </div>
+          </div>
+        </div>
+
+        {eventosImprimiblesMes.length === 0 ? (
+          <div className="p-8 text-center border border-slate-300 rounded-xl text-sm text-slate-600">
+            No hay actividades registradas para {MESES[currentMonth]} {currentYear} con las capas seleccionadas.
+          </div>
+        ) : (
+          <table className="w-full text-xs border border-slate-300">
+            <thead>
+              <tr className="bg-emerald-950 text-white text-left">
+                <th className="py-2 px-2.5 font-bold border-r border-emerald-800 w-28">Fecha / Semana</th>
+                <th className="py-2 px-2.5 font-bold border-r border-emerald-800 w-32">Módulo</th>
+                <th className="py-2 px-2.5 font-bold border-r border-emerald-800">Actividad / Tarea</th>
+                <th className="py-2 px-2.5 font-bold border-r border-emerald-800 w-36">Lote / Rodeo</th>
+                <th className="py-2 px-2.5 font-bold border-r border-emerald-800 w-36">Responsable / Prov.</th>
+                <th className="py-2 px-2.5 font-bold w-24 text-center">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {eventosImprimiblesMes.map((ev) => (
+                <tr key={`print-${ev.id}`} className="even:bg-slate-50/70">
+                  <td className="py-2 px-2.5 font-bold text-slate-800 border-r border-slate-200 whitespace-nowrap">
+                    {ev.esSemanaORango && ev.labelRango ? ev.labelRango : formatFechaAR(ev.date)}
+                  </td>
+                  <td className="py-2 px-2.5 font-semibold text-slate-700 border-r border-slate-200">
+                    {ev.badge}
+                  </td>
+                  <td className="py-2 px-2.5 border-r border-slate-200">
+                    <div className="font-bold text-slate-900">{ev.title}</div>
+                    {ev.observaciones && (
+                      <div className="text-[10px] text-slate-600 mt-0.5">{ev.observaciones}</div>
+                    )}
+                  </td>
+                  <td className="py-2 px-2.5 text-slate-700 border-r border-slate-200">
+                    {ev.rodeo || 'General'}
+                  </td>
+                  <td className="py-2 px-2.5 text-slate-700 border-r border-slate-200">
+                    {ev.producto || 'Personal de Campo'}
+                  </td>
+                  <td className="py-2 px-2.5 text-center font-bold">
+                    {ev.realizado ? (
+                      <span className="text-emerald-800">
+                        {ev.source === 'proveedor' ? '✓ Recibido' : '✓ Realizado'}
+                      </span>
+                    ) : (
+                      <span className="text-amber-800">Pendiente</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+
+        <div className="mt-4 pt-2 border-t border-slate-300 flex items-center justify-between text-[10px] text-slate-500">
+          <span>Estancia San José · Planificación Sanitaria, Agrícola, Tareas y Logística</span>
+          <span>Observaciones de campo: ________________________________________________</span>
+        </div>
+      </div>
+
+      {/* CONTENIDO INTERACTIVO EN PANTALLA (oculto al imprimir el calendario) */}
+      <div className="calendario-screen-ui space-y-6">
       {/* ========================================================================= */}
       {/* 1. CABECERA PRINCIPAL CON SELECTOR DE 3 MODOS Y ACCIONES EJECUTIVAS      */}
       {/* ========================================================================= */}
@@ -1212,11 +1445,23 @@ export default function CalendarioSanitarioView({
             </button>
           </div>
 
-          {/* Botón Exportar PDF */}
+          {/* Botón Imprimir Calendario (@media print limpio) */}
+          <button
+            type="button"
+            onClick={handlePrintCalendario}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-2xs active:scale-95"
+            title="Imprimir vista limpia del calendario del mes seleccionado"
+          >
+            <Printer className="w-4 h-4 text-emerald-700" />
+            <span className="hidden sm:inline">Imprimir Calendario</span>
+            <span className="sm:hidden">Imprimir</span>
+          </button>
+
+          {/* Botón Exportar Hoja de Manga PDF */}
           <button
             type="button"
             onClick={handleExportHojaMangaPDF}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-xs active:scale-95"
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-2xs active:scale-95"
             title="Exportar Hoja de Manga para imprimir y anotar en el corral"
           >
             <FileDown className="w-4 h-4 text-amber-600" />
@@ -2957,25 +3202,46 @@ export default function CalendarioSanitarioView({
                     <span>Abrir en Siembras →</span>
                   </button>
                 </div>
-              ) : modalEventDetail.source === 'tarea' ? (
+              ) : modalEventDetail.originTable === 'tareas_campo' ? (
                 <div className="flex flex-wrap items-center justify-between w-full gap-2">
-                  <span className="text-[11px] text-purple-800 font-medium flex items-center gap-1">
-                    <ClipboardList className="w-3.5 h-3.5" /> Sincronizado desde Tareas
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTareaCal({ ...(modalEventDetail.raw || {}) });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 text-purple-700" />
+                      <span>Editar Tarea</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tId = modalEventDetail.originalId;
+                        setModalEventDetail(null);
+                        onNavigate?.('tareas', {
+                          tareaId: tId,
+                          action: 'edit',
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      <span>Ver en Cuaderno →</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const tId = modalEventDetail.originalId;
-                      setModalEventDetail(null);
-                      onNavigate?.('tareas', {
-                        tareaId: tId,
-                        action: 'edit',
-                      });
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                    onClick={() => handleToggleRealizado(modalEventDetail)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer ${
+                      modalEventDetail.realizado
+                        ? 'bg-white hover:bg-slate-50 text-amber-800 border border-slate-300'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
                   >
-                    <ClipboardList className="w-4 h-4" />
-                    <span>Abrir en Tareas →</span>
+                    <Check className="w-4 h-4" />
+                    <span>{modalEventDetail.realizado ? 'Reabrir Pendiente' : '✓ Marcar Realizada'}</span>
                   </button>
                 </div>
               ) : modalEventDetail.source === 'proveedor' ? (
@@ -3549,6 +3815,140 @@ export default function CalendarioSanitarioView({
           </form>
         </div>
       )}
+      {/* MODAL EDITAR TAREA DE CAMPO DIRECTAMENTE DESDE CALENDARIO (UPDATE POR ID ÚNICO) */}
+      {editingTareaCal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditingTareaCal(null)}
+        >
+          <form
+            onSubmit={handleSaveEditTareaCal}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-purple-100 text-purple-800">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-black text-slate-900">Editar Tarea de Campo</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTareaCal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Título de la Tarea *</label>
+                <input
+                  type="text"
+                  required
+                  value={editingTareaCal.titulo || ''}
+                  onChange={(e) => setEditingTareaCal({ ...editingTareaCal, titulo: e.target.value })}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Fecha Límite</label>
+                  <input
+                    type="date"
+                    value={editingTareaCal.fecha_limite || ''}
+                    onChange={(e) => setEditingTareaCal({ ...editingTareaCal, fecha_limite: e.target.value })}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Potrero / Lote</label>
+                  <select
+                    value={editingTareaCal.potrero_numero ?? ''}
+                    onChange={(e) =>
+                      setEditingTareaCal({
+                        ...editingTareaCal,
+                        potrero_numero: e.target.value ? parseInt(e.target.value, 10) : null,
+                      })
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="">General / Todo el campo</option>
+                    {potreros.map((p) => (
+                      <option key={p.numero} value={p.numero}>
+                        Potrero #{p.numero} {p.nombre ? `· ${p.nombre}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Responsable</label>
+                  <input
+                    type="text"
+                    value={editingTareaCal.responsable || ''}
+                    onChange={(e) => setEditingTareaCal({ ...editingTareaCal, responsable: e.target.value })}
+                    placeholder="Ej: Personal de Campo"
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Estado</label>
+                  <select
+                    value={editingTareaCal.estado || (editingTareaCal.completada ? 'completada' : 'pendiente')}
+                    onChange={(e) =>
+                      setEditingTareaCal({
+                        ...editingTareaCal,
+                        estado: e.target.value,
+                        completada: e.target.value === 'completada',
+                      })
+                    }
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="pendiente">Pendiente</option>
+                    <option value="en_curso">En Curso</option>
+                    <option value="completada">Completada</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Observaciones</label>
+                <textarea
+                  rows={2}
+                  value={editingTareaCal.observaciones || ''}
+                  onChange={(e) => setEditingTareaCal({ ...editingTareaCal, observaciones: e.target.value })}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setEditingTareaCal(null)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Check className="w-4 h-4" />
+                <span>Guardar Cambios</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      </div>
     </div>
   );
 }

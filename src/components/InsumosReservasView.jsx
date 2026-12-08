@@ -132,6 +132,7 @@ export default function InsumosReservasView({
   insumos: rawInsumos = [],
   stockInsumos = [],
   movimientosInsumos = [],
+  proveedoresEsperados: propProveedoresEsperados = [],
   maquinaria = [],
   rodeos = [],
   potreros = [],
@@ -169,8 +170,13 @@ export default function InsumosReservasView({
     }
   }, [navContext, onClearNavContext]);
 
-  // Proveedores y servicios esperados
-  const [proveedoresEsperados, setProveedoresEsperados] = useState([]);
+  // Proveedores y servicios esperados (sincronizado con fuente única de verdad en App.jsx)
+  const [proveedoresEsperados, setProveedoresEsperados] = useState(propProveedoresEsperados || []);
+  React.useEffect(() => {
+    if (Array.isArray(propProveedoresEsperados) && propProveedoresEsperados.length > 0) {
+      setProveedoresEsperados(propProveedoresEsperados);
+    }
+  }, [propProveedoresEsperados]);
   const [loadingProveedores, setLoadingProveedores] = useState(false);
   const [showNewProveedorModal, setShowNewProveedorModal] = useState(false);
   const [editingProveedor, setEditingProveedor] = useState(null);
@@ -327,13 +333,23 @@ export default function InsumosReservasView({
         fFin = null;
       }
 
+      const esRecibido = proveedorForm.estado === 'Recibido';
+      const fechaHoy = fechaOperacion || new Date().toISOString().slice(0, 10);
+      const fechaEfectiva = esRecibido ? (fInicio || fechaHoy) : (fInicio || fechaHoy);
+      const notaBase = proveedorForm.notas?.trim() || '';
+      const notaRecibido = esRecibido ? `Recibido el ${formatFechaAR(fechaEfectiva)}` : '';
+      const notasFinales =
+        esRecibido && !notaBase.includes('Recibido el')
+          ? [notaBase, notaRecibido].filter(Boolean).join(' · ')
+          : notaBase || null;
+
       const payload = {
         proveedor_o_rubro: proveedorForm.proveedor_o_rubro?.trim() || 'Servicio',
         indicaciones: proveedorForm.indicaciones?.trim() || null,
-        semana_estimada: fInicio || new Date().toISOString().slice(0, 10),
-        semana_fin: fFin,
+        semana_estimada: fechaEfectiva,
+        semana_fin: esRecibido ? null : fFin,
         estado: proveedorForm.estado || 'Esperando',
-        notas: proveedorForm.notas?.trim() || null,
+        notas: notasFinales,
         updated_at: new Date().toISOString(),
       };
 
@@ -343,16 +359,17 @@ export default function InsumosReservasView({
           .update(payload)
           .eq('id', editingProveedor.id);
         if (error) throw error;
-        notify?.('Llegada de proveedor/servicio actualizada.', 'success');
+        notify?.('Llegada de proveedor/servicio actualizada y sincronizada con Agenda.', 'success');
       } else {
         const { error } = await supabase.from('proveedores_esperados').insert(payload);
         if (error) throw error;
-        notify?.('Proveedor o servicio agendado con éxito.', 'success');
+        notify?.('Proveedor o servicio agendado y sincronizado con Calendario.', 'success');
       }
 
       setShowNewProveedorModal(false);
       setEditingProveedor(null);
       await loadProveedoresEsperados();
+      await onRefresh?.({ silent: true });
     } catch (err) {
       notify?.('Error guardando proveedor esperado: ' + err.message, 'error');
     } finally {
@@ -374,21 +391,42 @@ export default function InsumosReservasView({
       if (error) throw error;
       notify?.('Registro eliminado.', 'success');
       await loadProveedoresEsperados();
+      await onRefresh?.({ silent: true });
     } catch (err) {
       notify?.('Error al eliminar: ' + err.message, 'error');
     }
   }
 
-  // Marcar rápido proveedor/servicio como Recibido
+  // Marcar rápido proveedor/servicio como Recibido (actualiza fecha real y sincroniza inmediatamente con Agenda)
   async function handleMarcarProveedorRecibido(prov) {
     try {
+      const fechaReal = fechaOperacion || new Date().toISOString().slice(0, 10);
+      const notaRecepcion = `Recibido el ${formatFechaAR(fechaReal)}`;
+      const notasPrevias = (prov.notas || '').trim();
+      const notasActualizadas = notasPrevias.includes(notaRecepcion)
+        ? notasPrevias
+        : [notasPrevias, notaRecepcion].filter(Boolean).join(' · ');
+
+      const updateFields = {
+        estado: 'Recibido',
+        semana_estimada: fechaReal,
+        semana_fin: null,
+        notas: notasActualizadas,
+        updated_at: new Date().toISOString(),
+      };
+
       const { error } = await supabase
         .from('proveedores_esperados')
-        .update({ estado: 'Recibido', updated_at: new Date().toISOString() })
+        .update(updateFields)
         .eq('id', prov.id);
       if (error) throw error;
-      notify?.(`Llegada de "${prov.proveedor_o_rubro}" marcada como Recibido.`, 'success');
-      await loadProveedoresEsperados();
+
+      // Actualización inmediata del estado local + refresco global de Agenda/Calendario
+      setProveedoresEsperados((prev) =>
+        prev.map((item) => (item.id === prov.id ? { ...item, ...updateFields } : item))
+      );
+      notify?.(`"${prov.proveedor_o_rubro}" marcado como Recibido (${formatFechaAR(fechaReal)}) y sincronizado en Agenda.`, 'success');
+      await onRefresh?.({ silent: true });
     } catch (err) {
       notify?.('Error actualizando estado: ' + err.message, 'error');
     }

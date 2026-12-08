@@ -147,7 +147,7 @@ export default function TareasCampoView({
         setFilterCategoria('TODAS');
         setFilterPrioridad('TODAS');
         setFilterHorizonte('TODAS');
-        setEditingTarea(found);
+        setEditingTarea({ ...found });
         setTimeout(() => {
           const el = document.getElementById(`tarea-item-${found.id}`);
           if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -244,7 +244,7 @@ export default function TareasCampoView({
     });
   }, [tareas, filterEstado, filterCategoria, filterPrioridad, filterHorizonte]);
 
-  // Agregar Tarea
+  // Agregar Tarea (blindado: si por algún motivo form trae id, actualiza por id en vez de duplicar)
   async function handleAddTarea(e) {
     e.preventDefault();
     if (!form.titulo.trim()) {
@@ -262,15 +262,25 @@ export default function TareasCampoView({
         fecha_limite: form.fecha_limite || null,
         responsable: form.responsable.trim() || null,
         observaciones: form.observaciones.trim() || null,
-        estado: 'pendiente',
-        completada: false,
-        avances: [],
       };
 
-      const { error } = await supabase.from('tareas_campo').insert(payload);
-      if (error) throw error;
-
-      notify?.('Tarea creada exitosamente.', 'success');
+      if (form.id) {
+        const { error } = await supabase
+          .from('tareas_campo')
+          .update(payload)
+          .eq('id', form.id);
+        if (error) throw error;
+        notify?.(`Tarea "${payload.titulo}" actualizada correctamente.`, 'success');
+      } else {
+        const { error } = await supabase.from('tareas_campo').insert({
+          ...payload,
+          estado: 'pendiente',
+          completada: false,
+          avances: [],
+        });
+        if (error) throw error;
+        notify?.('Tarea creada exitosamente.', 'success');
+      }
       setForm({
         titulo: '',
         categoria: 'Aguadas',
@@ -403,10 +413,14 @@ export default function TareasCampoView({
     }
   }
 
-  // Guardar Edición de Tarea
+  // Guardar Edición de Tarea (siempre UPDATE estricto por id único, nunca INSERT ni clave por título)
   async function handleSaveEditTarea(e) {
     e.preventDefault();
-    if (!editingTarea || !editingTarea.titulo?.trim()) {
+    if (!editingTarea || editingTarea.id == null) {
+      notify?.('No se pudo identificar el ID único de la tarea a editar.', 'error');
+      return;
+    }
+    if (!editingTarea.titulo?.trim()) {
       notify?.('El título de la tarea no puede estar vacío.', 'error');
       return;
     }
@@ -1948,7 +1962,7 @@ export default function TareasCampoView({
 
                         <button
                           type="button"
-                          onClick={() => setEditingTarea(t)}
+                          onClick={() => setEditingTarea({ ...t })}
                           className="p-1.5 rounded-xl text-slate-400 hover:text-emerald-900 hover:bg-emerald-50 transition cursor-pointer"
                           title="Editar tarea"
                         >
