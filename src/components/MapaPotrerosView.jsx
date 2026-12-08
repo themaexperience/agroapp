@@ -1494,9 +1494,7 @@ export default function MapaPotrerosView({
   // BLOQUE 1 — Pintura de Fondo de Potreros (selección única):
   // 'contornos' | 'semaforo' | 'pasturas' | 'ambientes'
   const [mapViewMode, setMapViewMode] = useState('semaforo');
-  const [floatingPanelOpen, setFloatingPanelOpen] = useState(
-    () => typeof window !== 'undefined' ? window.innerWidth >= 768 : false
-  );
+  const [floatingPanelOpen, setFloatingPanelOpen] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
 
   const [activeSubTab, setActiveSubTab] = useState('potreros'); // 'potreros' | 'infraestructura' | 'alertas_caminos'
@@ -1509,22 +1507,22 @@ export default function MapaPotrerosView({
   const [potSearchTerm, setPotSearchTerm] = useState('');
   const [potFilterEstado, setPotFilterEstado] = useState('TODOS'); // 'TODOS' | 'CON_HACIENDA' | 'LIBRES'
 
-  // BLOQUE 2 — Capas Superpuestas Independientes con Filtro Jerárquico
+  // BLOQUE 2 — Capas Superpuestas Independientes (Infraestructura apagada por defecto para vista satelital limpia)
   const [layersVisible, setLayersVisible] = useState({
     potreros: true,
     potreros_numeros: true,
     rodeos_labels: true,
     etiquetas_marcadores: true,
-    molinos: true,
-    tanques_bebidas: true,
-    corrales_mangas: true,
-    tranqueras: true,
-    montes_sombra: true,
+    molinos: false,
+    tanques_bebidas: false,
+    corrales_mangas: false,
+    tranqueras: false,
+    montes_sombra: false,
     casco_edificaciones: false,
     mangrullo: false,
     paneles_solares: false,
     caminos: false,
-    alambres_electricos: true,
+    alambres_electricos: false,
     alertas: true,
   });
 
@@ -2985,7 +2983,8 @@ export default function MapaPotrerosView({
           const sem = getSemaforoColor(estadoEfectivoP, carga, cabezas, recepEfectiva);
           strokeColor = isSelected ? '#ffffff' : sem.stroke;
           fillColor = sem.fill;
-          fillOpacity = isSelected ? 0.65 : (cabezas === 0 ? 0.22 : 0.45);
+          fillOpacity = isSelected ? 0.36 : 0.22;
+          weight = isSelected ? 3 : 2;
           if (cabezas > 0 && !layersVisible.rodeos_labels) {
             subLabelHtml = `<div style="color:#fef08a;font-size:10px">${carga} cab/ha</div>`;
           }
@@ -3028,43 +3027,22 @@ export default function MapaPotrerosView({
               }
             }
 
-            const showNames = Boolean(layersVisible.etiquetas_marcadores ?? true);
-            const effectiveDensity = !showNames
-              ? 'compacto'
-              : (currentZoom <= 13 ? 'intermedio' : 'detallado');
-
-            let labelHtml = '';
-            if (effectiveDensity === 'compacto') {
-              labelHtml = `
-                <div class="potrero-label-box label-compact" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.92);border:1.5px solid ${isResourceMode ? labelBorder : 'rgba(255,255,255,0.5)'};color:#ffffff;border-radius:9999px;padding:2px 7px;box-shadow:0 2px 6px rgba(0,0,0,0.65);white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;user-select:none;">
-                  <span style="font-size:11px;font-weight:900;color:#ffffff;line-height:1;letter-spacing:-0.2px;">${displayName}</span>
+            // Etiqueta compacta de 1 línea semitransparente para potreros en descanso
+            const haCompact = ha > 0 ? `${Math.round(ha)} ha` : '';
+            const labelHtml = isResourceMode
+              ? `
+                <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.74);backdrop-filter:blur(2px);border:1px solid ${labelBorder};color:#f8fafc;border-radius:9999px;padding:2px 7px;box-shadow:0 1px 4px rgba(0,0,0,0.45);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;user-select:none;">
+                  <span style="font-size:10.5px;font-weight:800;color:#ffffff;line-height:1;">P${numCode}</span>
+                  <span style="color:#94a3b8;font-weight:700;">·</span>
+                  <span style="color:${labelColor};font-weight:700;font-size:10px;line-height:1;">${recursoLabel}</span>
+                </div>
+              `
+              : `
+                <div class="potrero-label-box label-compact" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.68);backdrop-filter:blur(2px);border:1px solid rgba(255,255,255,0.28);color:#e2e8f0;border-radius:9999px;padding:2px 7px;box-shadow:0 1px 4px rgba(0,0,0,0.4);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;user-select:none;">
+                  <span style="font-size:10.5px;font-weight:800;color:#f8fafc;line-height:1;letter-spacing:-0.1px;">P${numCode}</span>
+                  ${haCompact ? `<span style="color:#94a3b8;font-weight:700;font-size:9.5px;">·</span><span style="font-size:9.5px;font-weight:600;color:#cbd5e1;line-height:1;">${haCompact}</span>` : ''}
                 </div>
               `;
-            } else if (effectiveDensity === 'intermedio') {
-              labelHtml = `
-                <div class="potrero-label-box label-intermediate" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.90);border:1.5px solid ${isResourceMode ? labelBorder : 'rgba(255,255,255,0.45)'};color:#ffffff;border-radius:8px;padding:2.5px 8px;box-shadow:0 2px 7px rgba(0,0,0,0.6);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;user-select:none;">
-                  <span style="font-size:11px;font-weight:900;color:#ffffff;line-height:1;">${displayName}</span>
-                  <span style="color:#10b981;font-weight:900;">·</span>
-                  <span style="font-size:10px;font-weight:700;color:#cbd5e1;line-height:1;">${ha > 0 ? Number(ha.toFixed(1)) + ' ha' : ''}</span>
-                </div>
-              `;
-            } else {
-              labelHtml = isResourceMode
-                ? `
-                  <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.92);border:1.5px solid ${labelBorder};color:#ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.65);white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;user-select:none;">
-                    <span style="font-size:11px;font-weight:900;color:#ffffff;line-height:1.2;">${displayName}</span>
-                    <span style="color:#10b981;font-weight:900;margin:0 3px">·</span>
-                    <span style="color:${labelColor};font-weight:800;font-size:10.5px;">${recursoLabel}</span>
-                    ${!recInfo.esParcial ? `<span style="color:#cbd5e1;font-size:9.5px;font-weight:700;margin-left:3px">(${ha} ha)</span>` : ''}
-                  </div>
-                `
-                : `
-                  <div class="potrero-label-box" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.88);border:1px solid rgba(255,255,255,0.45);color:#ffffff;border-radius:6px;padding:2px 6px;box-shadow:0 2px 6px rgba(0,0,0,0.6);white-space:nowrap;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;user-select:none;">
-                    <span style="font-size:11.5px;font-weight:900;color:#ffffff;line-height:1;text-shadow:0 1px 3px rgba(0,0,0,0.85)">${displayName}</span>
-                    <span style="font-size:9.5px;font-weight:700;color:#cbd5e1;line-height:1;margin-top:2px">${ha} ha</span>
-                  </div>
-                `;
-            }
 
             const labelIcon = L.divIcon({
               className: 'potrero-clean-label-marker',
@@ -3088,6 +3066,7 @@ export default function MapaPotrerosView({
             {
               style: () => ({
                 color: strokeColor,
+                opacity: 0.85,
                 weight,
                 dashArray: isSchematic ? '5, 5' : null,
                 fillColor,
@@ -3320,51 +3299,15 @@ export default function MapaPotrerosView({
           ? (isPasturasMode ? '#059669' : '#0284c7')
           : borderPerm;
 
-        let rodeoBadgeHtml = '';
-        if (effectiveDensity === 'compacto') {
-          rodeoBadgeHtml = `
-            <div class="rodeo-badge-box rodeo-compact" style="pointer-events:auto;transform:translate(-50%, -50%);background:rgba(15,23,42,0.95);border:1.5px solid ${badgeBorder};box-shadow:0 2px 7px rgba(0,0,0,0.65);cursor:pointer;white-space:nowrap;border-radius:9999px;padding:2px 7px;display:inline-flex;align-items:center;justify-content:center;user-select:none;" title="${displayName}: ${cabezas} cabezas (${nombresRodeo})">
-              <span style="font-size:11px;font-weight:900;color:#ffffff;line-height:1;">${displayName}</span>
-              <span style="color:#10b981;font-weight:900;margin:0 3px">·</span>
-              <span style="color:#fef08a;font-weight:900;font-size:11px;line-height:1;">${cabezas}</span>
-            </div>
-          `;
-        } else if (effectiveDensity === 'intermedio') {
-          rodeoBadgeHtml = `
-            <div class="rodeo-badge-box rodeo-intermediate" style="pointer-events:auto;transform:translate(-50%, -50%);background:rgba(15,23,42,0.95);border:1.5px solid ${badgeBorder};box-shadow:0 3px 8px rgba(0,0,0,0.65);cursor:pointer;white-space:nowrap;border-radius:9999px;padding:2.5px 8px;display:inline-flex;align-items:center;justify-content:center;user-select:none;" title="${displayName}: ${cabezas} cabezas (${nombresRodeo})">
-              <span style="font-size:11px;font-weight:900;color:#ffffff;line-height:1.2;">${displayName}</span>
-              <span style="color:#10b981;font-weight:900;margin:0 3px">·</span>
-              <span style="color:#fef08a;font-weight:800;font-size:10.5px;">${cabezas} cab.</span>
-            </div>
-          `;
-        } else {
-          rodeoBadgeHtml = `
-            <div class="rodeo-badge-box rodeo-detailed" style="${
-              isResourceMode
-                ? 'width:auto;max-width:240px;padding:2.5px 8px;border-radius:8px;'
-                : 'width:115px;max-width:115px;padding:2.5px 6px;border-radius:8px;'
-            }background:rgba(15,23,42,0.95);border:1.5px solid ${badgeBorder};box-shadow:0 3px 8px rgba(0,0,0,0.65);cursor:pointer;text-align:center;user-select:none;pointer-events:auto;transform:translate(-50%, -50%);transition:transform 0.15s ease;box-sizing:border-box;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;">
-              <!-- Línea 1 -->
-              <div style="font-size:11px;font-weight:900;color:#ffffff;line-height:1.2;white-space:nowrap;letter-spacing:-0.2px;display:flex;align-items:center;justify-content:center;">
-                <span>${displayName}</span>
-                <span style="color:#10b981;font-weight:900;margin:0 3px">·</span>
-                <span style="color:#fef08a;font-weight:800">${cabezas} cab.</span>
-                ${
-                  isResourceMode && recursoLabel
-                    ? `
-                  <span style="color:#10b981;font-weight:900;margin:0 3px">·</span>
-                  <span style="color:${recursoColor};font-weight:800;font-size:10.5px">${recursoLabel}</span>
-                `
-                    : ''
-                }
-              </div>
-              <!-- Línea 2 -->
-              <div class="rodeo-sub-label" style="font-size:9.5px;font-weight:700;color:#cbd5e1;line-height:1.2;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:${isResourceMode ? '220px' : '105px'};letter-spacing:-0.1px;" title="${nombresRodeo}${diasTag} · ${ha} ha">
-                ${nombresRodeo}${diasTag} · ${ha} ha
-              </div>
-            </div>
-          `;
-        }
+        // Píldora compacta de 1 línea semitransparente con indicador de estado (detalle completo en hover/clic)
+        const rodeoBadgeHtml = `
+          <div class="rodeo-badge-box rodeo-compact" style="pointer-events:auto;transform:translate(-50%, -50%);background:rgba(15,23,42,0.78);backdrop-filter:blur(2px);border:1px solid rgba(255,255,255,0.32);box-shadow:0 2px 6px rgba(0,0,0,0.5);cursor:pointer;white-space:nowrap;border-radius:9999px;padding:2.5px 8px;display:inline-flex;align-items:center;gap:5px;user-select:none;" title="${displayName}: ${cabezas} cab. (${nombresRodeo}) · ${ha} ha">
+            <span style="width:7px;height:7px;border-radius:9999px;background:${badgeBorder};box-shadow:0 0 0 1.5px rgba(255,255,255,0.35);flex-shrink:0;"></span>
+            <span style="font-size:11px;font-weight:800;color:#ffffff;line-height:1;">P${numCode}</span>
+            <span style="color:#94a3b8;font-weight:700;font-size:10px;">·</span>
+            <span style="color:#fef08a;font-weight:800;font-size:10.5px;line-height:1;">${cabezas} cab.</span>
+          </div>
+        `;
 
         const rodeoIcon = L.divIcon({
           className: 'rodeo-floating-badge',
@@ -5635,10 +5578,11 @@ async function handleSaveSidePanel(e) {
                 <button
                   type="button"
                   onClick={() => setFloatingPanelOpen(true)}
-                  className="pointer-events-auto px-3.5 py-2 rounded-xl bg-slate-900/95 hover:bg-slate-800 text-white text-xs font-extrabold border border-slate-700 shadow-lg flex items-center gap-2 self-end"
+                  className="pointer-events-auto px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white text-xs font-extrabold border border-slate-700 shadow-lg flex items-center gap-1.5 self-end cursor-pointer transition"
+                  title="Desplegar capas y modos de mapa"
                 >
-                  <Layers className="w-4 h-4 text-emerald-400" />
-                  Capas y Vista
+                  <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Capas</span>
                 </button>
               ) : (
                 <div className="pointer-events-auto bg-slate-900/95 backdrop-blur-md text-white rounded-2xl border border-slate-700 shadow-2xl p-3.5 w-64 max-h-[calc(100%-12px)] flex flex-col overflow-hidden text-xs">

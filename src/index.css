@@ -53,15 +53,15 @@ body,
 
 /* Badge visible y nítido para etiquetas de potreros (P1, P5, etc.) */
 .potrero-label-box {
-  background: rgba(15, 23, 42, 0.9) !important;
-  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  background: rgba(15, 23, 42, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.3) !important;
   color: #ffffff !important;
-  font-weight: 900 !important;
-  font-size: 11px !important;
-  line-height: 1.2 !important;
-  border-radius: 8px !important;
-  padding: 2px 6px !important;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6) !important;
+  font-weight: 800 !important;
+  font-size: 10.5px !important;
+  line-height: 1.15 !important;
+  border-radius: 9999px !important;
+  padding: 2px 7px !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45) !important;
   white-space: nowrap !important;
   width: auto !important;
   min-width: unset !important;
