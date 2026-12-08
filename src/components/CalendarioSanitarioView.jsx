@@ -269,8 +269,12 @@ export default function CalendarioSanitarioView({
         if (!s.fecha) return;
         const potreroHa = potreros.find((p) => p.numero === s.potrero_numero)?.hectareas || 0;
         const ha = Number(s.ha_sembradas || s.hectareas) || potreroHa || 0;
+        const estLower = String(s.estado || '').toLowerCase();
         const isPastoreoOrDone =
-          s.estado === 'En Pastoreo' || s.estado === 'Cosechado' || s.estado === 'Sembrado';
+          estLower.includes('pastor') ||
+          estLower.includes('cosech') ||
+          estLower.includes('emerg') ||
+          estLower.includes('sembrad');
 
         list.push({
           id: `siembra_${s.id}`,
