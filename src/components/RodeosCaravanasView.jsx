@@ -76,6 +76,12 @@ import PotreroCard from './PotreroCard.jsx';
 import NumericInput from './NumericInput';
 import { inferirRolProtocolo, ROLES_PROTOCOLO } from '../lib/geminiService';
 import { aplicarMovimientoRodeos, CATEGORIAS_PASE } from '../utils/rodeoMovimientos';
+import {
+  parseParicionMeta,
+  serializeParicionMeta,
+  stripParicionMeta,
+  calcRodeoEV,
+} from '../utils/rodeoHelpers';
 
 const CATEGORIAS_GANADO = [
   'Vaca / Sin categoría',
@@ -474,6 +480,7 @@ export default function RodeosCaravanasView({
   const [compraModal, setCompraModal] = useState(null);
   const [nacimientoModal, setNacimientoModal] = useState(null);
   const [bajaModal, setBajaModal] = useState(null);
+  const [cerrarParicionModal, setCerrarParicionModal] = useState(null);
 
   // Filtros de la tabla de movimientos y ordenamiento
   const [filterMovTipo, setFilterMovTipo] = useState('TODOS');
@@ -885,9 +892,10 @@ export default function RodeosCaravanasView({
   );
 
   // KPIs Reproductivos y de Eficiencia Ganadera calculados automáticamente en vivo
+  // Separa el avance/cierre de parición de campaña (nacidos_campana / vientres_base)
+  // del stock operativo diario (terneros_al_pie, EV totales y Carga EV/ha).
   const kpisReproductivosRodeos = useMemo(() => {
     const totalVacas = totalesRodeos.vacas || 0;
-    const totalTerneros = totalesRodeos.terneros || 0;
     const totalTorosPadres = totalesRodeos.toros_padres || 0;
     const totalToritos = totalesRodeos.toritos || 0;
 
@@ -898,8 +906,62 @@ export default function RodeosCaravanasView({
     const vientresPrenados = Math.round(vientresEnServicio * 0.90);
     const pctPrenez = vientresEnServicio > 0 ? ((vientresPrenados / vientresEnServicio) * 100).toFixed(1) : '0.0';
 
-    // 2. % Parición / Al Pie: Terneros totales / Vacas en cría
-    const pctParicionAlPie = totalVacas > 0 ? ((totalTerneros / totalVacas) * 100).toFixed(1) : '0.0';
+    // 2. Separación Parición de Campaña vs. Stock Operativo (EV totales y Carga EV/ha)
+    let evTotales = 0;
+    const potrerosConHaciendaIds = new Set();
+    let nacidosEnCurso = 0;
+    let vientresBaseEnCurso = 0;
+    let rodeosEnParicionCount = 0;
+    let rodeosCerradosCount = 0;
+    let cierrePonderadoNum = 0;
+    let cierrePonderadoDen = 0;
+    let campanaReferencia = '26/27';
+
+    rodeosRender.forEach((r) => {
+      const edit = editedRodeos[r.id] || r;
+      evTotales += calcRodeoEV(edit);
+      if (edit.potrero_numero != null && edit.potrero_numero !== '') {
+        potrerosConHaciendaIds.add(String(edit.potrero_numero));
+      }
+
+      const par = parseParicionMeta(edit);
+      if (par.esCria) {
+        if (par.esCerrada) {
+          rodeosCerradosCount += 1;
+          if (par.cierre_pct != null) {
+            const peso = par.vientres_base > 0 ? par.vientres_base : 1;
+            cierrePonderadoNum += par.cierre_pct * peso;
+            cierrePonderadoDen += peso;
+          }
+          if (par.campana) campanaReferencia = par.campana;
+        } else {
+          rodeosEnParicionCount += 1;
+          nacidosEnCurso += par.nacidos_campana;
+          vientresBaseEnCurso += par.vientres_base;
+          if (par.campana) campanaReferencia = par.campana;
+        }
+      }
+    });
+
+    evTotales = Math.round(evTotales * 10) / 10;
+    let haOcupadas = 0;
+    potrerosConHaciendaIds.forEach((pNum) => {
+      const pObj = potreros.find((p) => String(p.numero) === pNum);
+      if (pObj) {
+        haOcupadas += parseFloat(String(pObj.hectareas || 0).replace(',', '.')) || 0;
+      }
+    });
+    const cargaGlobalEvHa = haOcupadas > 0 ? (evTotales / haOcupadas).toFixed(2) : '0.00';
+
+    const hayParicionActiva = rodeosEnParicionCount > 0;
+    const pctParicionEnCurso =
+      vientresBaseEnCurso > 0
+        ? ((nacidosEnCurso / vientresBaseEnCurso) * 100).toFixed(1)
+        : '0.0';
+    const pctParicionCerrada =
+      cierrePonderadoDen > 0
+        ? (cierrePonderadoNum / cierrePonderadoDen).toFixed(1)
+        : null;
 
     // 3. Relación Toro / Vientre: Toros Padres en servicio / Vientres en servicio * 100
     const pctTorosVientre = vientresEnServicio > 0 ? ((totalTorosPadres / vientresEnServicio) * 100).toFixed(1) : '0.0';
@@ -928,7 +990,17 @@ export default function RodeosCaravanasView({
       vientresEnServicio,
       vientresPrenados,
       pctPrenez,
-      pctParicionAlPie,
+      hayParicionActiva,
+      rodeosEnParicionCount,
+      rodeosCerradosCount,
+      nacidosEnCurso,
+      vientresBaseEnCurso,
+      pctParicionEnCurso,
+      pctParicionCerrada,
+      campanaReferencia,
+      evTotales,
+      haOcupadas: Math.round(haOcupadas),
+      cargaGlobalEvHa,
       pctTorosVientre,
       vacasPorToro,
       totalTorosPadres,
@@ -936,7 +1008,7 @@ export default function RodeosCaravanasView({
       ccPromedio,
       rodeosBajaCc,
     };
-  }, [totalesRodeos, rodeosRender, editedRodeos]);
+  }, [totalesRodeos, rodeosRender, editedRodeos, potreros]);
 
 
   // Pool General de Toros: Toros asignados en servicio en rodeos vs. Disponibles libres
@@ -1675,35 +1747,42 @@ export default function RodeosCaravanasView({
     }
   }
 
-  // Abrir modal de notas de un rodeo
+  // Abrir modal de notas de un rodeo (ocultando metadata técnica de parición)
   function openNotasModal(rodeo) {
     if (!rodeo) return;
     const currentEdit = editedRodeos[rodeo.id] || rodeo;
+    const rawNote =
+      currentEdit.observaciones ||
+      rodeo.observaciones ||
+      currentEdit.estado_observaciones ||
+      rodeo.estado_observaciones ||
+      '';
     setNotasRodeoModal({
       id: rodeo.id,
       nombre: currentEdit.nombre || rodeo.nombre || 'Rodeo',
-      observaciones:
-        currentEdit.observaciones ||
-        rodeo.observaciones ||
-        currentEdit.estado_observaciones ||
-        rodeo.estado_observaciones ||
-        '',
+      observaciones: stripParicionMeta(rawNote),
     });
   }
 
-  // Guardar notas u observaciones de un rodeo (Producción Supabase y Modo Sandbox)
+  // Guardar notas u observaciones de un rodeo (preservando metadata de parición en estado_observaciones)
   async function handleSaveNotasRodeo(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (!notasRodeoModal) return;
 
     const { id, nombre, observaciones } = notasRodeoModal;
-    const cleanObs = observaciones?.trim() || null;
+    const cleanObs = stripParicionMeta(observaciones || '') || null;
+    const existingRodeo = editedRodeos[id] || rodeos.find((r) => r.id === id);
+    const existingRawEstObs = existingRodeo?.estado_observaciones || '';
+    const hasParicionTag = existingRawEstObs.includes('[PARICION:');
+    const finalEstadoObs = hasParicionTag
+      ? serializeParicionMeta(cleanObs || '', parseParicionMeta(existingRodeo))
+      : cleanObs;
 
     setSaving(true);
     try {
       const payload = {
         observaciones: cleanObs,
-        estado_observaciones: cleanObs,
+        estado_observaciones: finalEstadoObs,
         fecha_actualizacion: new Date().toISOString().slice(0, 10),
         updated_at: new Date().toISOString(),
       };
@@ -2448,12 +2527,26 @@ export default function RodeosCaravanasView({
         const currM = parseInt(rodeo.terneros_machos, 10) || 0;
         const currH = parseInt(rodeo.terneros_hembras, 10) || 0;
 
+        // Separación de campaña: actualiza stock físico (terneros_al_pie) Y acumulador nacidos_campana
+        const par = parseParicionMeta(rodeo);
+        const nextParicionMeta = {
+          ...par,
+          estado_paricion: 'En Parición',
+          vientres_base: par.vientres_base > 0 ? par.vientres_base : (parseInt(rodeo.vacas, 10) || 0),
+          nacidos_campana: par.nacidos_campana + totalNum,
+        };
+        const updatedEstadoObs = serializeParicionMeta(
+          rodeo.estado_observaciones || '',
+          nextParicionMeta
+        );
+
         const { error: errUpdRodeo } = await supabase
           .from('rodeos')
           .update({
             terneros: currT + totalNum,
             terneros_machos: currM + mNum,
             terneros_hembras: currH + hNum,
+            estado_observaciones: updatedEstadoObs,
             updated_at: new Date().toISOString(),
             fecha_actualizacion: fecha || new Date().toISOString().slice(0, 10),
           })
@@ -2485,6 +2578,140 @@ export default function RodeosCaravanasView({
       await onRefresh();
     } catch (err) {
       notify(`Error registrando ${tipo}: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Abrir modal para Cerrar Parición y congelar resultado de campaña
+  function openCerrarParicionModal(rodeo) {
+    if (!rodeo) return;
+    const current = editedRodeos[rodeo.id] || rodeo;
+    const par = parseParicionMeta(current);
+    setCerrarParicionModal({
+      rodeo: current,
+      campana: par.campana || '26/27',
+      vientres_base: par.vientres_base || (parseInt(current.vacas, 10) || 0),
+      nacidos_campana: par.nacidos_campana,
+      fecha_cierre: fechaOperacion || new Date().toISOString().slice(0, 10),
+    });
+  }
+
+  // Confirmar Cierre de Parición: congela % definitivo y pasa el rodeo a Modo Operativo
+  async function handleConfirmCerrarParicion(e) {
+    e.preventDefault();
+    if (!cerrarParicionModal) return;
+    const { rodeo, campana, vientres_base, nacidos_campana, fecha_cierre } = cerrarParicionModal;
+    const vBase = Math.max(1, parseInt(vientres_base, 10) || 0);
+    const nacidos = Math.max(0, parseInt(nacidos_campana, 10) || 0);
+    const pctCongelado = Math.round((nacidos / vBase) * 1000) / 10;
+
+    setSaving(true);
+    try {
+      const prevPar = parseParicionMeta(rodeo);
+      const nuevoRegistroHist = {
+        campana: campana || '26/27',
+        nacidos,
+        vientres_base: vBase,
+        pct: pctCongelado,
+        fecha_cierre: fecha_cierre || new Date().toISOString().slice(0, 10),
+      };
+      const historialActualizado = [
+        ...(prevPar.historial || []).filter((h) => h.campana !== nuevoRegistroHist.campana),
+        nuevoRegistroHist,
+      ];
+
+      const nextMeta = {
+        estado_paricion: 'Parición Cerrada',
+        campana: nuevoRegistroHist.campana,
+        vientres_base: vBase,
+        nacidos_campana: nacidos,
+        cierre_pct: pctCongelado,
+        cierre_fecha: nuevoRegistroHist.fecha_cierre,
+        historial: historialActualizado,
+      };
+
+      const updatedEstadoObs = serializeParicionMeta(rodeo.estado_observaciones || '', nextMeta);
+
+      const { error } = await supabase
+        .from('rodeos')
+        .update({
+          estado_observaciones: updatedEstadoObs,
+          updated_at: new Date().toISOString(),
+          fecha_actualizacion: nuevoRegistroHist.fecha_cierre,
+        })
+        .eq('id', rodeo.id);
+      if (error) throw error;
+
+      // Registrar hito en bitácora de movimientos
+      try {
+        await supabase.from('movimientos_hacienda').insert({
+          fecha: nuevoRegistroHist.fecha_cierre,
+          tipo_movimiento: 'Cierre de Parición',
+          rodeo_id: rodeo.id,
+          rodeo_nombre: rodeo.nombre,
+          potrero_origen:
+            rodeo.potrero_numero !== '' && rodeo.potrero_numero != null
+              ? parseInt(rodeo.potrero_numero, 10)
+              : null,
+          potrero_destino: null,
+          categoria_afectada: 'Parición Campaña',
+          cantidad_cabezas: nacidos,
+          motivo_observaciones: `Cierre Parición ${nuevoRegistroHist.campana}: ${pctCongelado.toLocaleString('es-AR')}% (${nacidos} nacidos / ${vBase} vientres base). Rodeo pasado a Modo Operativo.`,
+        });
+      } catch (movErr) {
+        console.warn('Registro movimiento cierre parición:', movErr);
+      }
+
+      notify(
+        `✓ Parición ${nuevoRegistroHist.campana} cerrada para "${rodeo.nombre}": ${pctCongelado.toLocaleString('es-AR')}% congelado.`,
+        'success'
+      );
+      setCerrarParicionModal(null);
+      await onRefresh();
+    } catch (err) {
+      notify(`Error cerrando parición: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Iniciar nueva temporada de parición en un rodeo previamente cerrado
+  async function handleReabrirParicion(rodeo) {
+    if (!rodeo) return;
+    const current = editedRodeos[rodeo.id] || rodeo;
+    const prevPar = parseParicionMeta(current);
+    const vacasBase = parseInt(current.vacas, 10) || prevPar.vientres_base || 0;
+
+    const ok = await confirmAction({
+      title: `¿Iniciar nueva parición en "${current.nombre}"?`,
+      description: `Se conservará el cierre histórico (${prevPar.campana}: ${prevPar.cierre_pct ?? '-'}%) y se activará el contador "En Parición" con base ${vacasBase} vientres.`,
+      confirmText: 'Iniciar Parición',
+      variant: 'default',
+    });
+    if (!ok) return;
+
+    setSaving(true);
+    try {
+      const nextMeta = {
+        ...prevPar,
+        estado_paricion: 'En Parición',
+        vientres_base: vacasBase,
+        nacidos_campana: 0,
+      };
+      const updatedEstadoObs = serializeParicionMeta(current.estado_observaciones || '', nextMeta);
+      const { error } = await supabase
+        .from('rodeos')
+        .update({
+          estado_observaciones: updatedEstadoObs,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', current.id);
+      if (error) throw error;
+      notify(`Rodeo "${current.nombre}" activado en modo En Parición.`, 'success');
+      await onRefresh();
+    } catch (err) {
+      notify(`Error iniciando parición: ${err.message}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -4761,6 +4988,153 @@ export default function RodeosCaravanasView({
       {/* ==================================================================== */}
       {/* MODAL 3: REGISTRAR NACIMIENTO / DESTETE                              */}
       {/* ==================================================================== */}
+      {/* MODAL: CERRAR PARICIÓN (CONGELAR RESULTADO DE CAMPAÑA) */}
+      {cerrarParicionModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !saving && setCerrarParicionModal(null)}
+        >
+          <form
+            onSubmit={handleConfirmCerrarParicion}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  Cerrar Parición · {cerrarParicionModal.rodeo?.nombre}
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Congela el resultado definitivo de la campaña y pasa el rodeo a Modo Operativo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCerrarParicionModal(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Campaña *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={cerrarParicionModal.campana}
+                    onChange={(e) =>
+                      setCerrarParicionModal({ ...cerrarParicionModal, campana: e.target.value })
+                    }
+                    placeholder="Ej. 26/27"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Fecha de Cierre *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={cerrarParicionModal.fecha_cierre}
+                    onChange={(e) =>
+                      setCerrarParicionModal({
+                        ...cerrarParicionModal,
+                        fecha_cierre: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Nacidos en Campaña *
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={cerrarParicionModal.nacidos_campana}
+                    onChange={(e) =>
+                      setCerrarParicionModal({
+                        ...cerrarParicionModal,
+                        nacidos_campana: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-black text-right tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Vientres Base *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={cerrarParicionModal.vientres_base}
+                    onChange={(e) =>
+                      setCerrarParicionModal({
+                        ...cerrarParicionModal,
+                        vientres_base: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-black text-right tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {(() => {
+                const vBase = Math.max(1, parseInt(cerrarParicionModal.vientres_base, 10) || 0);
+                const nac = Math.max(0, parseInt(cerrarParicionModal.nacidos_campana, 10) || 0);
+                const pct = ((nac / vBase) * 100).toFixed(1);
+                return (
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
+                      Resultado Definitivo a Congelar (Parición {cerrarParicionModal.campana})
+                    </div>
+                    <div className="text-2xl font-black text-emerald-950 mt-0.5 tabular-nums">
+                      {pct}%
+                    </div>
+                    <div className="text-[11px] text-emerald-800 mt-0.5">
+                      Este valor quedará fijo en el historial y no cambiará cuando se desteten, trasladen o vendan terneros.
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setCerrarParicionModal(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                <span>{saving ? 'Cerrando...' : 'Confirmar Cierre de Parición'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {nacimientoModal && (
         <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-amber-600 shadow-2xl max-w-lg w-full overflow-hidden">
@@ -5634,25 +6008,58 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
 
-              {/* 2. % Parición / Al Pie */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
-                <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                    % Parición / Al Pie
+              {/* 2. Parición de Campaña (En Curso) vs. Vista Operativa (EV Totales & Carga EV/ha) */}
+              {kpisReproductivosRodeos.hayParicionActiva ? (
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 flex items-center justify-between gap-1">
+                      <span>Avance Parición ({kpisReproductivosRodeos.campanaReferencia})</span>
+                      <span className="px-1.5 py-0.2 rounded-full bg-teal-100 text-teal-900 text-[9px] font-black">
+                        En Parición
+                      </span>
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-sky-900 mt-1 tabular-nums">
+                      {kpisReproductivosRodeos.pctParicionEnCurso}%
+                    </div>
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-sky-900 mt-1 tabular-nums">
-                    {kpisReproductivosRodeos.pctParicionAlPie}%
+                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1">
+                    <span title="Acumulado de campaña (no baja con destetes ni ventas)">
+                      Nacidos: <strong>{kpisReproductivosRodeos.nacidosEnCurso}</strong> / {kpisReproductivosRodeos.vientresBaseEnCurso}
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-800 tabular-nums">
+                      {kpisReproductivosRodeos.evTotales} EV
+                    </span>
                   </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between">
-                  <span>
-                    Terneros: <strong>{totalesRodeos.terneros}</strong>
-                  </span>
-                  <span className="text-[10px] font-semibold text-slate-500">
-                    {totalesRodeos.terneros_machos}M · {totalesRodeos.terneros_hembras}H
-                  </span>
+              ) : (
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center justify-between gap-1">
+                      <span>Carga Operativa (EV/ha)</span>
+                      <span className="px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold">
+                        Operativo
+                      </span>
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-1 tabular-nums">
+                      {kpisReproductivosRodeos.cargaGlobalEvHa}{' '}
+                      <span className="text-xs font-bold text-slate-500">EV/ha</span>
+                    </div>
+                  </div>
+                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1">
+                    <span>
+                      <strong>{kpisReproductivosRodeos.evTotales} EV</strong> ({kpisReproductivosRodeos.haOcupadas} ha)
+                    </span>
+                    {kpisReproductivosRodeos.pctParicionCerrada && (
+                      <span
+                        className="text-[10px] font-bold text-slate-600 bg-slate-200/70 px-1.5 py-0.2 rounded"
+                        title="Resultado congelado de cierre de parición (inalterable ante ventas o destetes)"
+                      >
+                        Cierre {kpisReproductivosRodeos.campanaReferencia}: {kpisReproductivosRodeos.pctParicionCerrada}%
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* 3. Relación Toro / Vientre */}
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
@@ -5815,8 +6222,8 @@ export default function RodeosCaravanasView({
                                 <span>{countCaravanas}</span>
                               </button>
 
-                              {/* Indicador discreto si tiene notas registradas (abre modal de notas) */}
-                              {(edit.observaciones || edit.estado_observaciones) && (
+                              {/* Indicador discreto si tiene notas humanas registradas (abre modal de notas) */}
+                              {(stripParicionMeta(edit.observaciones || '') || stripParicionMeta(edit.estado_observaciones || '')) && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -5824,7 +6231,7 @@ export default function RodeosCaravanasView({
                                     openNotasModal(edit);
                                   }}
                                   className="p-1 rounded-md text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 transition cursor-pointer shrink-0 inline-flex items-center justify-center"
-                                  title={`Notas de ${edit.nombre}: ${edit.observaciones || edit.estado_observaciones}`}
+                                  title={`Notas de ${edit.nombre}: ${stripParicionMeta(edit.observaciones || edit.estado_observaciones || '')}`}
                                 >
                                   <FileText className="w-3 h-3 text-amber-800" />
                                 </button>
@@ -5970,42 +6377,72 @@ export default function RodeosCaravanasView({
                           </div>
                         </td>
 
-                        {/* 4. Terneros Unificados (Tot · M / H) */}
-                        <td className="p-1.5 bg-emerald-50/40 border-x border-emerald-100 text-center align-middle min-w-[160px] max-w-[175px]">
+                        {/* 4. Terneros al Pie (Stock Operativo) + Estado de Parición de Campaña */}
+                        <td className="p-1.5 bg-emerald-50/40 border-x border-emerald-100 text-center align-middle min-w-[170px] max-w-[195px]">
                           {(() => {
-                            const cantVacas = parseInt(edit.vacas, 10) || 0;
                             const cantM = parseInt(edit.terneros_machos, 10) || 0;
                             const cantH = parseInt(edit.terneros_hembras, 10) || 0;
                             const isSexed = cantM + cantH > 0;
                             const cantTerneros = isSexed ? cantM + cantH : (parseInt(edit.terneros, 10) || 0);
-                            const pctAlPie = cantVacas > 0 ? Math.round((cantTerneros / cantVacas) * 100) : null;
+                            const par = parseParicionMeta(edit);
+                            const evRodeo = calcRodeoEV(edit);
+                            const potObjEv = edit.potrero_numero
+                              ? potreros.find((p) => String(p.numero) === String(edit.potrero_numero))
+                              : null;
+                            const haEv = potObjEv
+                              ? parseFloat(String(potObjEv.hectareas || 0).replace(',', '.')) || 0
+                              : 0;
+                            const cargaEvHa = haEv > 0 ? (evRodeo / haEv).toFixed(2) : null;
 
                             return (
-                              <div className="flex flex-col items-center justify-center py-1">
+                              <div className="flex flex-col items-center justify-center py-1 gap-0.5">
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-sm font-black text-emerald-950 tabular-nums">
                                     {cantTerneros}
                                   </span>
                                   <span className="text-[9px] font-bold text-emerald-800 uppercase">
-                                    Terneros
+                                    Al pie
                                   </span>
-                                  {pctAlPie != null && (
+                                  <span className="text-[10px] text-slate-500 font-semibold">
+                                    (<span className="text-sky-800 font-bold">{cantM}M</span>·
+                                    <span className="text-rose-800 font-bold">{cantH}H</span>)
+                                  </span>
+                                </div>
+
+                                <div className="text-[10px] font-bold text-slate-600 tabular-nums">
+                                  {evRodeo} EV{cargaEvHa ? ` · ${cargaEvHa} EV/ha` : ''}
+                                </div>
+
+                                {par.esCria && !par.esCerrada && (
+                                  <div className="flex items-center gap-1 mt-0.5 flex-wrap justify-center">
                                     <span
-                                      className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold border ${
-                                        pctAlPie >= 80
-                                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                          : 'bg-amber-100 text-amber-900 border-amber-300'
-                                      }`}
+                                      className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-teal-100 text-teal-900 border border-teal-300 tabular-nums"
+                                      title={`Avance campaña ${par.campana}: ${par.nacidos_campana} nacidos / ${par.vientres_base} vientres base (independiente de destetes o ventas)`}
                                     >
-                                      {pctAlPie}%
+                                      Parición: {par.avance_pct != null ? `${par.avance_pct}%` : '0%'} ({par.nacidos_campana}/{par.vientres_base})
                                     </span>
-                                  )}
-                                </div>
-                                <div className="text-[10px] text-slate-500 font-semibold mt-0.5">
-                                  <span className="text-sky-800 font-bold">{cantM} M</span>
-                                  <span className="mx-1 text-slate-300">·</span>
-                                  <span className="text-rose-800 font-bold">{cantH} H</span>
-                                </div>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openCerrarParicionModal(edit);
+                                      }}
+                                      className="px-1.5 py-0.2 rounded-md text-[9px] font-black bg-slate-800 hover:bg-slate-900 text-white transition cursor-pointer"
+                                      title="Cerrar parición y congelar porcentaje definitivo de campaña"
+                                    >
+                                      Cerrar Parición
+                                    </button>
+                                  </div>
+                                )}
+
+                                {par.esCria && par.esCerrada && par.cierre_pct != null && (
+                                  <span
+                                    className="px-1.5 py-0.2 rounded-md text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums mt-0.5"
+                                    title={`Cierre congelado el ${par.cierre_fecha ? formatFechaAR(par.cierre_fecha) : '-'} (${par.nacidos_campana} nac. / ${par.vientres_base} vientres). Inalterable ante destetes o ventas.`}
+                                  >
+                                    Cierre Parición {par.campana}: {par.cierre_pct.toLocaleString('es-AR')}%
+                                  </span>
+                                )}
                               </div>
                             );
                           })()}
@@ -6225,7 +6662,9 @@ export default function RodeosCaravanasView({
                 const cantH = parseInt(edit.terneros_hembras, 10) || 0;
                 const isSexed = cantM + cantH > 0;
                 const cantTerneros = isSexed ? cantM + cantH : (parseInt(edit.terneros, 10) || 0);
-                const pctAlPie = cantVacas > 0 ? Math.round((cantTerneros / cantVacas) * 100) : null;
+                const par = parseParicionMeta(edit);
+                const evRodeo = calcRodeoEV(edit);
+                const cargaEvHa = haRaw > 0 ? (evRodeo / haRaw).toFixed(2) : null;
                 const cantPadres = parseInt(edit.toros_padres, 10) || 0;
                 const cantToritos = parseInt(edit.toritos, 10) || 0;
                 const totalToros = cantPadres + cantToritos;
@@ -6269,7 +6708,7 @@ export default function RodeosCaravanasView({
                           </button>
 
                           {/* Indicador discreto de notas en móvil */}
-                          {(edit.observaciones || edit.estado_observaciones) && (
+                          {(stripParicionMeta(edit.observaciones || '') || stripParicionMeta(edit.estado_observaciones || '')) && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -6277,7 +6716,7 @@ export default function RodeosCaravanasView({
                                 openNotasModal(edit);
                               }}
                               className="p-1 rounded-md text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 transition cursor-pointer shrink-0 inline-flex items-center justify-center"
-                              title={`Notas de ${edit.nombre}: ${edit.observaciones || edit.estado_observaciones}`}
+                              title={`Notas de ${edit.nombre}: ${stripParicionMeta(edit.observaciones || edit.estado_observaciones || '')}`}
                             >
                               <FileText className="w-3 h-3 text-amber-800" />
                             </button>
@@ -6287,6 +6726,28 @@ export default function RodeosCaravanasView({
                           <span className="text-[10px] font-bold text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
                             {edit.rol_protocolo || inferirRolProtocolo(edit)}
                           </span>
+                          {par.esCria && !par.esCerrada && (
+                            <>
+                              <span className="text-[10px] font-extrabold text-teal-900 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 tabular-nums">
+                                Parición: {par.avance_pct != null ? `${par.avance_pct}%` : '0%'} ({par.nacidos_campana}/{par.vientres_base})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openCerrarParicionModal(edit);
+                                }}
+                                className="text-[10px] font-black text-white bg-slate-800 hover:bg-slate-900 px-2 py-0.5 rounded cursor-pointer"
+                              >
+                                Cerrar Parición
+                              </button>
+                            </>
+                          )}
+                          {par.esCria && par.esCerrada && par.cierre_pct != null && (
+                            <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 tabular-nums">
+                              Cierre Parición {par.campana}: {par.cierre_pct.toLocaleString('es-AR')}%
+                            </span>
+                          )}
                           {edit.manejo_iatf && (
                             <span className="text-[10px] font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
                               🧬 IATF
@@ -6300,7 +6761,7 @@ export default function RodeosCaravanasView({
                         </div>
                       </div>
 
-                      {/* Total Cabezas, carga y botón Modo Edición */}
+                      {/* Total Cabezas, EV totales, Carga (EV/ha) y botón Modo Edición */}
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
@@ -6314,11 +6775,9 @@ export default function RodeosCaravanasView({
                           <div className="font-black text-base text-slate-900 tabular-nums leading-none">
                             {rowTotal} <span className="text-[10px] text-slate-500 font-bold">cab.</span>
                           </div>
-                          {cargaInstantanea && (
-                            <div className="text-[10px] font-bold text-emerald-800 mt-0.5">
-                              {cargaInstantanea} cab/ha
-                            </div>
-                          )}
+                          <div className="text-[10px] font-bold text-emerald-800 mt-0.5 tabular-nums">
+                            {evRodeo} EV{cargaEvHa ? ` · ${cargaEvHa} EV/ha` : ''}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -6360,23 +6819,15 @@ export default function RodeosCaravanasView({
                         <div className="text-[9px] font-extrabold uppercase text-slate-500 mt-0.5">Vacas</div>
                       </div>
 
-                      {/* Terneros Total Destacado */}
+                      {/* Terneros al Pie (Stock físico operativo) */}
                       <div className="bg-emerald-50/80 p-2.5 rounded-xl border border-emerald-200 text-center flex flex-col items-center justify-center">
                         <div className="flex items-center justify-center gap-1">
                           <span className="text-base font-black text-emerald-950 tabular-nums">
                             {cantTerneros}
                           </span>
-                          {pctAlPie != null && (
-                            <span
-                              className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded-full border ${
-                                pctAlPie >= 80
-                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                  : 'bg-amber-100 text-amber-900 border-amber-300'
-                              }`}
-                            >
-                              {pctAlPie}%
-                            </span>
-                          )}
+                          <span className="text-[9px] font-extrabold uppercase text-emerald-800">
+                            Al pie
+                          </span>
                         </div>
                         <div className="text-[9px] font-extrabold uppercase text-emerald-900 mt-0.5">
                           Terneros ({cantM} M · {cantH} H)
@@ -6665,6 +7116,52 @@ export default function RodeosCaravanasView({
                       <div className="text-[10px] font-medium text-slate-500">IATF, entore y repaso de toros</div>
                     </div>
                   </button>
+
+                  {/* Cerrar Parición / Iniciar Nueva Parición */}
+                  {(() => {
+                    const parMenu = parseParicionMeta(actionMenuState.rodeo);
+                    if (!parMenu.esCria) return null;
+                    if (!parMenu.esCerrada) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r = actionMenuState.rodeo;
+                            setActionMenuState(null);
+                            openCerrarParicionModal(r);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-950 flex items-start gap-2 transition text-left cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-slate-900 leading-tight">Cerrar Parición</div>
+                            <div className="text-[10px] font-medium text-slate-500">
+                              Congelar % de campaña y pasar a Modo Operativo
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const r = actionMenuState.rodeo;
+                          setActionMenuState(null);
+                          handleReabrirParicion(r);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-950 flex items-start gap-2 transition text-left cursor-pointer"
+                      >
+                        <Baby className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-bold text-slate-900 leading-tight">Iniciar Nueva Parición</div>
+                          <div className="text-[10px] font-medium text-slate-500">
+                            Cierre previo {parMenu.campana}: {parMenu.cierre_pct ?? '-'}%
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })()}
 
                   {/* Notas del Rodeo */}
                   <button
