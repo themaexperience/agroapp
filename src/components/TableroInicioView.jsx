@@ -113,7 +113,7 @@ export default function TableroInicioView({
   const [nuevaLluvia, setNuevaLluvia] = useState({
     fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
     milimetros: '',
-    pluviometro: 'Casco Principal',
+    pluviometro: 'Casco',
     observaciones: '',
   });
   const [showHistorialLluviasModal, setShowHistorialLluviasModal] = useState(false);
@@ -121,7 +121,7 @@ export default function TableroInicioView({
   const [editingLluviaForm, setEditingLluviaForm] = useState({
     fecha: '',
     milimetros: '',
-    pluviometro: 'Casco Principal',
+    pluviometro: 'Casco',
     observaciones: '',
   });
   const [savingHistorialLluvia, setSavingHistorialLluvia] = useState(false);
@@ -403,17 +403,17 @@ export default function TableroInicioView({
       const { error } = await supabase.from('registros_lluvias').insert({
         fecha: nuevaLluvia.fecha || fechaOperacion || new Date().toISOString().slice(0, 10),
         milimetros: mm,
-        pluviometro: nuevaLluvia.pluviometro || 'Casco Principal',
+        pluviometro: 'Casco',
         observaciones: nuevaLluvia.observaciones?.trim() || null,
         campana: '2026/2027',
       });
       if (error) throw error;
-      notify?.(`¡Lluvia de ${mm} mm registrada en Supabase!`, 'success');
+      notify?.(`¡Lluvia de ${mm} mm registrada (Casco)!`, 'success');
       setShowNuevaLluviaModal(false);
       setNuevaLluvia({
         fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
         milimetros: '',
-        pluviometro: 'Casco Principal',
+        pluviometro: 'Casco',
         observaciones: '',
       });
       await onRefresh?.();
@@ -437,7 +437,7 @@ export default function TableroInicioView({
         .update({
           fecha: editingLluviaForm.fecha,
           milimetros: mm,
-          pluviometro: editingLluviaForm.pluviometro || 'Casco Principal',
+          pluviometro: editingLluviaForm.pluviometro || 'Casco',
           observaciones: editingLluviaForm.observaciones?.trim() || null,
         })
         .eq('id', id);
@@ -2554,15 +2554,18 @@ export default function TableroInicioView({
       {showNuevaLluviaModal && (
         <div className="fixed inset-0 z-[9999] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-blue-600 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CloudRain className="w-5 h-5 text-blue-400" />
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <CloudRain className="w-5 h-5 text-blue-400 shrink-0" />
                 <h3 className="text-sm font-extrabold">Anotar Registro de Lluvia</h3>
+                <span className="px-2 py-0.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-[10px] font-bold text-blue-200">
+                  Medición: Casco
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNuevaLluviaModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white"
+                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2589,40 +2592,22 @@ export default function TableroInicioView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Fecha *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={nuevaLluvia.fecha}
-                    onChange={(e) => setNuevaLluvia({ ...nuevaLluvia, fecha: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Pluviómetro
-                  </label>
-                  <select
-                    value={nuevaLluvia.pluviometro}
-                    onChange={(e) => setNuevaLluvia({ ...nuevaLluvia, pluviometro: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  >
-                    <option value="Casco Principal">Casco Principal</option>
-                    <option value="Puesto El Silencio">Puesto El Silencio</option>
-                    <option value="Manga Central">Manga Central</option>
-                    <option value="Potrero 8">Potrero 8</option>
-                    <option value="Potrero 26">Potrero 26</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Fecha *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={nuevaLluvia.fecha}
+                  onChange={(e) => setNuevaLluvia({ ...nuevaLluvia, fecha: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Observaciones
+                  Observaciones (opcional)
                 </label>
                 <input
                   type="text"
@@ -2730,17 +2715,9 @@ export default function TableroInicioView({
                             />
                             <span className="text-[10px] text-slate-500 font-bold">mm</span>
                           </div>
-                          <select
-                            className="col-span-3 px-2 py-1 rounded border border-blue-400 text-xs bg-white"
-                            value={editingLluviaForm.pluviometro}
-                            onChange={(e) => setEditingLluviaForm({ ...editingLluviaForm, pluviometro: e.target.value })}
-                          >
-                            <option value="Casco Principal">Casco Principal</option>
-                            <option value="Puesto El Silencio">Puesto El Silencio</option>
-                            <option value="Manga Central">Manga Central</option>
-                            <option value="Potrero 8">Potrero 8</option>
-                            <option value="Potrero 26">Potrero 26</option>
-                          </select>
+                          <span className="col-span-3 px-2 py-1 rounded bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 text-center">
+                            Casco
+                          </span>
                           <input
                             type="text"
                             placeholder="Obs..."
