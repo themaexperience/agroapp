@@ -1780,7 +1780,6 @@ export default function RodeosCaravanasView({
         observaciones: observaciones?.trim() || null,
         estado_observaciones: observaciones?.trim() || null,
         fecha_actualizacion: new Date().toISOString().slice(0, 10),
-        updated_at: new Date().toISOString(),
       };
 
       // 1. Guardar en Supabase
@@ -1875,7 +1874,6 @@ export default function RodeosCaravanasView({
         observaciones: cleanObs,
         estado_observaciones: finalEstadoObs,
         fecha_actualizacion: new Date().toISOString().slice(0, 10),
-        updated_at: new Date().toISOString(),
       };
 
       // 1. Guardar en Supabase
@@ -2411,7 +2409,6 @@ export default function RodeosCaravanasView({
 
       const rodeoUpdate = {
         [catKey]: nuevoValor,
-        updated_at: new Date().toISOString(),
         fecha_actualizacion: fecha || new Date().toISOString().slice(0, 10),
       };
       if (catKey === 'terneros_machos') {
@@ -2532,7 +2529,6 @@ export default function RodeosCaravanasView({
         .from('rodeos')
         .update({
           [catKey]: nuevoValor,
-          updated_at: new Date().toISOString(),
           fecha_actualizacion: fecha || new Date().toISOString().slice(0, 10),
         })
         .eq('id', rodeo.id);
@@ -2638,7 +2634,6 @@ export default function RodeosCaravanasView({
             terneros_machos: currM + mNum,
             terneros_hembras: currH + hNum,
             estado_observaciones: updatedEstadoObs,
-            updated_at: new Date().toISOString(),
             fecha_actualizacion: fecha || new Date().toISOString().slice(0, 10),
           })
           .eq('id', rodeo.id);
@@ -2674,135 +2669,193 @@ export default function RodeosCaravanasView({
     }
   }
 
-  // Abrir modal para Cerrar Parición y congelar resultado de campaña
-  function openCerrarParicionModal(rodeo) {
-    if (!rodeo) return;
-    const current = editedRodeos[rodeo.id] || rodeo;
-    const par = parseParicionMeta(current);
+  // Abrir modal único de Cierre General de Parición (todos los rodeos de cría a la vez)
+  function openCerrarParicionGeneralModal(mode = 'cerrar') {
+    const criaRows = rodeosRender
+      .map((r) => {
+        const current = editedRodeos[r.id] || r;
+        const par = parseParicionMeta(current);
+        if (!par.esCria) return null;
+        return {
+          rodeo_id: current.id,
+          nombre: current.nombre,
+          vientres_base: par.vientres_base || toNonNegInt(current.vacas, 0),
+          nacidos_campana: par.nacidos_campana,
+          estado_observaciones: current.estado_observaciones || '',
+          paricionMeta: par,
+        };
+      })
+      .filter(Boolean);
+
+    if (criaRows.length === 0) {
+      notify('No hay rodeos de cría activos para cerrar parición.', 'warning');
+      return;
+    }
+
     setCerrarParicionModal({
-      rodeo: current,
-      campana: par.campana || '26/27',
-      vientres_base: par.vientres_base || (parseInt(current.vacas, 10) || 0),
-      nacidos_campana: par.nacidos_campana,
+      mode, // 'cerrar' | 'ver'
+      campana: kpisReproductivosRodeos.campanaReferencia || '26/27',
       fecha_cierre: fechaOperacion || new Date().toISOString().slice(0, 10),
+      rows: criaRows,
     });
   }
 
-  // Confirmar Cierre de Parición: congela % definitivo y pasa el rodeo a Modo Operativo
-  async function handleConfirmCerrarParicion(e) {
+  // Confirmar Cierre General de Campaña: congela todos los rodeos de cría a la vez
+  async function handleConfirmCerrarParicionGeneral(e) {
     e.preventDefault();
-    if (!cerrarParicionModal) return;
-    const { rodeo, campana, vientres_base, nacidos_campana, fecha_cierre } = cerrarParicionModal;
-    const vBase = Math.max(1, parseInt(vientres_base, 10) || 0);
-    const nacidos = Math.max(0, parseInt(nacidos_campana, 10) || 0);
-    const pctCongelado = Math.round((nacidos / vBase) * 1000) / 10;
+    if (!cerrarParicionModal || !Array.isArray(cerrarParicionModal.rows)) return;
+    const { campana, fecha_cierre, rows } = cerrarParicionModal;
+    const campanaClean = String(campana || '26/27').trim() || '26/27';
+    const fechaClean = fecha_cierre || new Date().toISOString().slice(0, 10);
 
     setSaving(true);
     try {
-      const prevPar = parseParicionMeta(rodeo);
-      const nuevoRegistroHist = {
-        campana: campana || '26/27',
-        nacidos,
-        vientres_base: vBase,
-        pct: pctCongelado,
-        fecha_cierre: fecha_cierre || new Date().toISOString().slice(0, 10),
-      };
-      const historialActualizado = [
-        ...(prevPar.historial || []).filter((h) => h.campana !== nuevoRegistroHist.campana),
-        nuevoRegistroHist,
-      ];
+      let totalNacidosCampo = 0;
+      let totalVientresCampo = 0;
+      const detalleSnapshot = [];
 
-      const nextMeta = {
-        estado_paricion: 'Parición Cerrada',
-        campana: nuevoRegistroHist.campana,
-        vientres_base: vBase,
-        nacidos_campana: nacidos,
-        cierre_pct: pctCongelado,
-        cierre_fecha: nuevoRegistroHist.fecha_cierre,
-        historial: historialActualizado,
-      };
+      for (const row of rows) {
+        const vBase = Math.max(1, toNonNegInt(row.vientres_base, 0));
+        const nacidos = toNonNegInt(row.nacidos_campana, 0);
+        const pct = Math.round((nacidos / vBase) * 1000) / 10;
+        totalNacidosCampo += nacidos;
+        totalVientresCampo += vBase;
+        detalleSnapshot.push({
+          rodeo_id: row.rodeo_id,
+          nombre: row.nombre,
+          vientres_base: vBase,
+          nacidos_campana: nacidos,
+          pct,
+        });
 
-      const updatedEstadoObs = serializeParicionMeta(rodeo.estado_observaciones || '', nextMeta);
+        const prevPar = row.paricionMeta || {};
+        const nuevoReg = {
+          campana: campanaClean,
+          nacidos,
+          vientres_base: vBase,
+          pct,
+          fecha_cierre: fechaClean,
+        };
+        const historialActualizado = [
+          ...(prevPar.historial || []).filter((h) => h.campana !== campanaClean),
+          nuevoReg,
+        ];
 
-      const { error } = await supabase
-        .from('rodeos')
-        .update({
-          estado_observaciones: updatedEstadoObs,
-          updated_at: new Date().toISOString(),
-          fecha_actualizacion: nuevoRegistroHist.fecha_cierre,
-        })
-        .eq('id', rodeo.id);
-      if (error) throw error;
+        const nextMeta = {
+          estado_paricion: 'Parición Cerrada',
+          campana: campanaClean,
+          vientres_base: vBase,
+          nacidos_campana: nacidos,
+          cierre_pct: pct,
+          cierre_fecha: fechaClean,
+          historial: historialActualizado,
+        };
 
-      // Registrar hito en bitácora de movimientos
+        const updatedEstadoObs = serializeParicionMeta(row.estado_observaciones || '', nextMeta);
+
+        const { error } = await supabase
+          .from('rodeos')
+          .update({
+            estado_observaciones: updatedEstadoObs,
+            fecha_actualizacion: fechaClean,
+          })
+          .eq('id', row.rodeo_id);
+        if (error) throw error;
+      }
+
+      const pctGeneral =
+        totalVientresCampo > 0
+          ? Math.round((totalNacidosCampo / totalVientresCampo) * 1000) / 10
+          : 0;
+
+      // Persistir snapshot histórico de cierre de campaña en localStorage
+      try {
+        const rawHist = localStorage.getItem('san_jose_cierre_paricion_campanas');
+        const listHist = rawHist ? JSON.parse(rawHist) : [];
+        const nextHist = [
+          ...(Array.isArray(listHist) ? listHist.filter((c) => c.campana !== campanaClean) : []),
+          {
+            campana: campanaClean,
+            fecha_cierre: fechaClean,
+            total_vientres: totalVientresCampo,
+            total_nacidos: totalNacidosCampo,
+            pct_general: pctGeneral,
+            rodeos: detalleSnapshot,
+          },
+        ];
+        localStorage.setItem('san_jose_cierre_paricion_campanas', JSON.stringify(nextHist));
+      } catch (lsErr) {
+        console.warn('No se pudo guardar snapshot de parición en localStorage:', lsErr);
+      }
+
+      // Registrar hito único en movimientos_hacienda
       try {
         await supabase.from('movimientos_hacienda').insert({
-          fecha: nuevoRegistroHist.fecha_cierre,
+          fecha: fechaClean,
           tipo_movimiento: 'Cierre de Parición',
-          rodeo_id: rodeo.id,
-          rodeo_nombre: rodeo.nombre,
-          potrero_origen:
-            rodeo.potrero_numero !== '' && rodeo.potrero_numero != null
-              ? parseInt(rodeo.potrero_numero, 10)
-              : null,
+          rodeo_id: null,
+          rodeo_nombre: `Campaña ${campanaClean} (General)`,
+          potrero_origen: null,
           potrero_destino: null,
           categoria_afectada: 'Parición Campaña',
-          cantidad_cabezas: nacidos,
-          motivo_observaciones: `Cierre Parición ${nuevoRegistroHist.campana}: ${pctCongelado.toLocaleString('es-AR')}% (${nacidos} nacidos / ${vBase} vientres base). Rodeo pasado a Modo Operativo.`,
+          cantidad_cabezas: totalNacidosCampo,
+          motivo_observaciones: `Cierre General Parición ${campanaClean}: ${pctGeneral.toLocaleString('es-AR')}% (${totalNacidosCampo} nacidos / ${totalVientresCampo} vientres base en ${rows.length} rodeos). Vista pasada a Modo Operativo.`,
         });
       } catch (movErr) {
-        console.warn('Registro movimiento cierre parición:', movErr);
+        console.warn('Registro movimiento cierre general parición:', movErr);
       }
 
       notify(
-        `✓ Parición ${nuevoRegistroHist.campana} cerrada para "${rodeo.nombre}": ${pctCongelado.toLocaleString('es-AR')}% congelado.`,
+        `✓ Campaña ${campanaClean} cerrada: ${pctGeneral.toLocaleString('es-AR')}% congelado (${totalNacidosCampo}/${totalVientresCampo}). Vista pasada a Modo Operativo.`,
         'success'
       );
       setCerrarParicionModal(null);
       await onRefresh();
     } catch (err) {
-      notify(`Error cerrando parición: ${err.message}`, 'error');
+      notify(`Error cerrando campaña de parición: ${err.message}`, 'error');
     } finally {
       setSaving(false);
     }
   }
 
-  // Iniciar nueva temporada de parición en un rodeo previamente cerrado
-  async function handleReabrirParicion(rodeo) {
-    if (!rodeo) return;
-    const current = editedRodeos[rodeo.id] || rodeo;
-    const prevPar = parseParicionMeta(current);
-    const vacasBase = parseInt(current.vacas, 10) || prevPar.vientres_base || 0;
-
+  // Reabrir / iniciar nueva campaña de parición para los rodeos de cría
+  async function handleReabrirParicionGeneral() {
     const ok = await confirmAction({
-      title: `¿Iniciar nueva parición en "${current.nombre}"?`,
-      description: `Se conservará el cierre histórico (${prevPar.campana}: ${prevPar.cierre_pct ?? '-'}%) y se activará el contador "En Parición" con base ${vacasBase} vientres.`,
-      confirmText: 'Iniciar Parición',
+      title: '¿Reabrir / iniciar nueva campaña de parición?',
+      description:
+        'Se conservará el historial del cierre anterior y se volverá a habilitar el seguimiento de avance de parición en los rodeos de cría.',
+      confirmText: 'Sí, abrir campaña',
       variant: 'default',
     });
     if (!ok) return;
 
     setSaving(true);
     try {
-      const nextMeta = {
-        ...prevPar,
-        estado_paricion: 'En Parición',
-        vientres_base: vacasBase,
-        nacidos_campana: 0,
-      };
-      const updatedEstadoObs = serializeParicionMeta(current.estado_observaciones || '', nextMeta);
-      const { error } = await supabase
-        .from('rodeos')
-        .update({
-          estado_observaciones: updatedEstadoObs,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', current.id);
-      if (error) throw error;
-      notify(`Rodeo "${current.nombre}" activado en modo En Parición.`, 'success');
+      const today = fechaOperacion || new Date().toISOString().slice(0, 10);
+      for (const r of rodeosRender) {
+        const current = editedRodeos[r.id] || r;
+        const par = parseParicionMeta(current);
+        if (!par.esCria) continue;
+        const nextMeta = {
+          ...par,
+          estado_paricion: 'En Parición',
+          vientres_base: toNonNegInt(current.vacas, 0) || par.vientres_base,
+        };
+        const updatedEstadoObs = serializeParicionMeta(current.estado_observaciones || '', nextMeta);
+        const { error } = await supabase
+          .from('rodeos')
+          .update({
+            estado_observaciones: updatedEstadoObs,
+            fecha_actualizacion: today,
+          })
+          .eq('id', current.id);
+        if (error) throw error;
+      }
+      notify('Campaña de parición reabierta en los rodeos de cría.', 'success');
+      setCerrarParicionModal(null);
       await onRefresh();
     } catch (err) {
-      notify(`Error iniciando parición: ${err.message}`, 'error');
+      notify(`Error reabriendo parición: ${err.message}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -2844,7 +2897,6 @@ export default function RodeosCaravanasView({
         .from('rodeos')
         .update({
           [catKey]: nuevoValor,
-          updated_at: new Date().toISOString(),
           fecha_actualizacion: fecha || new Date().toISOString().slice(0, 10),
         })
         .eq('id', rodeo.id);
@@ -2904,7 +2956,6 @@ export default function RodeosCaravanasView({
       if (rodeo && deltaReversion !== 0) {
         const rodeoUpdate = {
           [fieldKey]: stockProyectadoCat,
-          updated_at: new Date().toISOString(),
           fecha_actualizacion: new Date().toISOString().slice(0, 10),
         };
 
@@ -5080,152 +5131,232 @@ export default function RodeosCaravanasView({
       {/* ==================================================================== */}
       {/* MODAL 3: REGISTRAR NACIMIENTO / DESTETE                              */}
       {/* ==================================================================== */}
-      {/* MODAL: CERRAR PARICIÓN (CONGELAR RESULTADO DE CAMPAÑA) */}
-      {cerrarParicionModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => !saving && setCerrarParicionModal(null)}
-        >
-          <form
-            onSubmit={handleConfirmCerrarParicion}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+      {/* MODAL ÚNICO: CIERRE GENERAL DE PARICIÓN DE CAMPAÑA */}
+      {cerrarParicionModal && (() => {
+        const isViewOnly = cerrarParicionModal.mode === 'ver';
+        const rows = cerrarParicionModal.rows || [];
+        const totalVientres = rows.reduce((acc, r) => acc + toNonNegInt(r.vientres_base, 0), 0);
+        const totalNacidos = rows.reduce((acc, r) => acc + toNonNegInt(r.nacidos_campana, 0), 0);
+        const pctGeneral =
+          totalVientres > 0 ? ((totalNacidos / totalVientres) * 100).toFixed(1) : '0.0';
+
+        const updateRowField = (idx, field, val) => {
+          setCerrarParicionModal((prev) => {
+            if (!prev) return prev;
+            const nextRows = prev.rows.map((row, i) =>
+              i === idx ? { ...row, [field]: val } : row
+            );
+            return { ...prev, rows: nextRows };
+          });
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+            onClick={() => !saving && setCerrarParicionModal(null)}
           >
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-black flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  Cerrar Parición · {cerrarParicionModal.rodeo?.nombre}
-                </h3>
-                <p className="text-[11px] text-slate-300 mt-0.5">
-                  Congela el resultado definitivo de la campaña y pasa el rodeo a Modo Operativo.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCerrarParicionModal(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+            <form
+              onSubmit={handleConfirmCerrarParicionGeneral}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Campaña *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={cerrarParicionModal.campana}
-                    onChange={(e) =>
-                      setCerrarParicionModal({ ...cerrarParicionModal, campana: e.target.value })
-                    }
-                    placeholder="Ej. 26/27"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
-                  />
+                  <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    {isViewOnly
+                      ? `Cierre Histórico de Parición · Campaña ${cerrarParicionModal.campana}`
+                      : 'Cierre General de Parición de Campaña'}
+                  </h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    {isViewOnly
+                      ? 'Resultado definitivo congelado (inalterable ante destetes, traslados o ventas).'
+                      : 'Confirmá los vientres base y nacidos por rodeo para congelar la campaña y pasar a Modo Operativo.'}
+                  </p>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Fecha de Cierre *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={cerrarParicionModal.fecha_cierre}
-                    onChange={(e) =>
-                      setCerrarParicionModal({
-                        ...cerrarParicionModal,
-                        fecha_cierre: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setCerrarParicionModal(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Nacidos en Campaña *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    required
-                    value={cerrarParicionModal.nacidos_campana}
-                    onChange={(e) =>
-                      setCerrarParicionModal({
-                        ...cerrarParicionModal,
-                        nacidos_campana: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-black text-right tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Vientres Base *
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={cerrarParicionModal.vientres_base}
-                    onChange={(e) =>
-                      setCerrarParicionModal({
-                        ...cerrarParicionModal,
-                        vientres_base: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-black text-right tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {(() => {
-                const vBase = Math.max(1, parseInt(cerrarParicionModal.vientres_base, 10) || 0);
-                const nac = Math.max(0, parseInt(cerrarParicionModal.nacidos_campana, 10) || 0);
-                const pct = ((nac / vBase) * 100).toFixed(1);
-                return (
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+              <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+                {/* Total General del Campo arriba */}
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
                     <div className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
-                      Resultado Definitivo a Congelar (Parición {cerrarParicionModal.campana})
+                      Total General del Campo (Campaña {cerrarParicionModal.campana})
                     </div>
-                    <div className="text-2xl font-black text-emerald-950 mt-0.5 tabular-nums">
-                      {pct}%
-                    </div>
-                    <div className="text-[11px] text-emerald-800 mt-0.5">
-                      Este valor quedará fijo en el historial y no cambiará cuando se desteten, trasladen o vendan terneros.
+                    <div className="text-xs text-emerald-900 font-semibold mt-0.5 tabular-nums">
+                      <strong>{totalNacidos.toLocaleString('es-AR')}</strong> nacidos sobre{' '}
+                      <strong>{totalVientres.toLocaleString('es-AR')}</strong> vientres base ({rows.length} rodeos de cría)
                     </div>
                   </div>
-                );
-              })()}
-            </div>
+                  <div className="text-right">
+                    <div className="text-2xl font-black text-emerald-950 tabular-nums leading-none">
+                      {pctGeneral}%
+                    </div>
+                    <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                      % Parición General
+                    </div>
+                  </div>
+                </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setCerrarParicionModal(null)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{saving ? 'Cerrando...' : 'Confirmar Cierre de Parición'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                {/* Campaña y Fecha de cierre */}
+                {!isViewOnly && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Campaña *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={cerrarParicionModal.campana}
+                        onChange={(e) =>
+                          setCerrarParicionModal({
+                            ...cerrarParicionModal,
+                            campana: e.target.value,
+                          })
+                        }
+                        placeholder="Ej. 26/27"
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Fecha de Cierre *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={cerrarParicionModal.fecha_cierre}
+                        onChange={(e) =>
+                          setCerrarParicionModal({
+                            ...cerrarParicionModal,
+                            fecha_cierre: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-semibold"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Tabla editable unificada de todos los rodeos de cría */}
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3">Rodeo</th>
+                        <th className="py-2.5 px-3 text-right w-28">Vientres Base</th>
+                        <th className="py-2.5 px-3 text-right w-28">Nacidos</th>
+                        <th className="py-2.5 px-3 text-right w-24">% Parición</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {rows.map((row, idx) => {
+                        const vBase = toNonNegInt(row.vientres_base, 0);
+                        const nac = toNonNegInt(row.nacidos_campana, 0);
+                        const pctRow = vBase > 0 ? ((nac / vBase) * 100).toFixed(1) : '0.0';
+                        return (
+                          <tr key={row.rodeo_id} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 font-extrabold text-slate-900">
+                              {row.nombre}
+                            </td>
+                            <td className="py-1.5 px-3 text-right">
+                              {isViewOnly ? (
+                                <span className="font-bold tabular-nums">{vBase}</span>
+                              ) : (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={row.vientres_base}
+                                  onChange={(e) =>
+                                    updateRowField(idx, 'vientres_base', e.target.value)
+                                  }
+                                  className="w-24 px-2 py-1 rounded-lg border border-slate-300 bg-white text-right font-bold tabular-nums"
+                                />
+                              )}
+                            </td>
+                            <td className="py-1.5 px-3 text-right">
+                              {isViewOnly ? (
+                                <span className="font-bold tabular-nums">{nac}</span>
+                              ) : (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={row.nacidos_campana}
+                                  onChange={(e) =>
+                                    updateRowField(idx, 'nacidos_campana', e.target.value)
+                                  }
+                                  className="w-24 px-2 py-1 rounded-lg border border-slate-300 bg-white text-right font-bold tabular-nums"
+                                />
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right font-black text-emerald-900 tabular-nums">
+                              {pctRow}%
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                {isViewOnly ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleReabrirParicionGeneral}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Reabrir / Nueva Campaña
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCerrarParicionModal(null)}
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black cursor-pointer"
+                    >
+                      Cerrar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[11px] text-slate-500">
+                      Este cierre quedará congelado en el historial.
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setCerrarParicionModal(null)}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{saving ? 'Cerrando...' : 'Confirmar Cierre de Campaña'}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {nacimientoModal && (
         <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
@@ -6100,15 +6231,20 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
 
-              {/* 2. Parición de Campaña (En Curso) vs. Vista Operativa (EV Totales & Carga EV/ha) */}
+              {/* 2. Parición de Campaña (En Curso con único botón Cerrar Parición) vs. Modo Operativo (EV/ha + cierre histórico) */}
               {kpisReproductivosRodeos.hayParicionActiva ? (
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
                   <div>
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 flex items-center justify-between gap-1">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 flex items-center justify-between gap-1.5">
                       <span>Avance Parición ({kpisReproductivosRodeos.campanaReferencia})</span>
-                      <span className="px-1.5 py-0.2 rounded-full bg-teal-100 text-teal-900 text-[9px] font-black">
-                        En Parición
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openCerrarParicionGeneralModal('cerrar')}
+                        className="px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[9.5px] font-black transition cursor-pointer shrink-0"
+                        title="Cerrar campaña de parición de todos los rodeos de cría y pasar a Modo Operativo"
+                      >
+                        Cerrar Parición
+                      </button>
                     </div>
                     <div className="text-xl sm:text-2xl font-black text-sky-900 mt-1 tabular-nums">
                       {kpisReproductivosRodeos.pctParicionEnCurso}%
@@ -6137,17 +6273,19 @@ export default function RodeosCaravanasView({
                       <span className="text-xs font-bold text-slate-500">EV/ha</span>
                     </div>
                   </div>
-                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1">
+                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
                     <span>
                       <strong>{kpisReproductivosRodeos.evTotales} EV</strong> ({kpisReproductivosRodeos.haOcupadas} ha)
                     </span>
                     {kpisReproductivosRodeos.pctParicionCerrada && (
-                      <span
-                        className="text-[10px] font-bold text-slate-600 bg-slate-200/70 px-1.5 py-0.2 rounded"
-                        title="Resultado congelado de cierre de parición (inalterable ante ventas o destetes)"
+                      <button
+                        type="button"
+                        onClick={() => openCerrarParicionGeneralModal('ver')}
+                        className="text-[10px] font-bold text-slate-700 bg-slate-200/80 hover:bg-slate-300/80 px-1.5 py-0.5 rounded transition cursor-pointer"
+                        title="Consultar detalle del cierre histórico o reabrir nueva campaña"
                       >
-                        Cierre {kpisReproductivosRodeos.campanaReferencia}: {kpisReproductivosRodeos.pctParicionCerrada}%
-                      </span>
+                        Campaña {kpisReproductivosRodeos.campanaReferencia} cerrada: {kpisReproductivosRodeos.pctParicionCerrada}%
+                      </button>
                     )}
                   </div>
                 </div>
@@ -6469,14 +6607,17 @@ export default function RodeosCaravanasView({
                           </div>
                         </td>
 
-                        {/* 4. Terneros al Pie (Stock Operativo) + Estado de Parición de Campaña */}
-                        <td className="p-1.5 bg-emerald-50/40 border-x border-emerald-100 text-center align-middle min-w-[170px] max-w-[195px]">
+                        {/* 4. Terneros al Pie (Stock Operativo) + EV y Carga */}
+                        <td className="p-1.5 bg-emerald-50/40 border-x border-emerald-100 text-center align-middle min-w-[160px] max-w-[180px]">
                           {(() => {
-                            const cantM = parseInt(edit.terneros_machos, 10) || 0;
-                            const cantH = parseInt(edit.terneros_hembras, 10) || 0;
-                            const isSexed = cantM + cantH > 0;
-                            const cantTerneros = isSexed ? cantM + cantH : (parseInt(edit.terneros, 10) || 0);
-                            const par = parseParicionMeta(edit);
+                            const cantM = toNonNegInt(edit.terneros_machos, 0);
+                            const cantH = toNonNegInt(edit.terneros_hembras, 0);
+                            const hasSexed =
+                              edit.terneros_machos !== undefined &&
+                              edit.terneros_machos !== null &&
+                              edit.terneros_hembras !== undefined &&
+                              edit.terneros_hembras !== null;
+                            const cantTerneros = hasSexed ? cantM + cantH : toNonNegInt(edit.terneros, 0);
                             const evRodeo = calcRodeoEV(edit);
                             const potObjEv = edit.potrero_numero
                               ? potreros.find((p) => String(p.numero) === String(edit.potrero_numero))
@@ -6504,37 +6645,6 @@ export default function RodeosCaravanasView({
                                 <div className="text-[10px] font-bold text-slate-600 tabular-nums">
                                   {evRodeo} EV{cargaEvHa ? ` · ${cargaEvHa} EV/ha` : ''}
                                 </div>
-
-                                {par.esCria && !par.esCerrada && (
-                                  <div className="flex items-center gap-1 mt-0.5 flex-wrap justify-center">
-                                    <span
-                                      className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-teal-100 text-teal-900 border border-teal-300 tabular-nums"
-                                      title={`Avance campaña ${par.campana}: ${par.nacidos_campana} nacidos / ${par.vientres_base} vientres base (independiente de destetes o ventas)`}
-                                    >
-                                      Parición: {par.avance_pct != null ? `${par.avance_pct}%` : '0%'} ({par.nacidos_campana}/{par.vientres_base})
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openCerrarParicionModal(edit);
-                                      }}
-                                      className="px-1.5 py-0.2 rounded-md text-[9px] font-black bg-slate-800 hover:bg-slate-900 text-white transition cursor-pointer"
-                                      title="Cerrar parición y congelar porcentaje definitivo de campaña"
-                                    >
-                                      Cerrar Parición
-                                    </button>
-                                  </div>
-                                )}
-
-                                {par.esCria && par.esCerrada && par.cierre_pct != null && (
-                                  <span
-                                    className="px-1.5 py-0.2 rounded-md text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums mt-0.5"
-                                    title={`Cierre congelado el ${par.cierre_fecha ? formatFechaAR(par.cierre_fecha) : '-'} (${par.nacidos_campana} nac. / ${par.vientres_base} vientres). Inalterable ante destetes o ventas.`}
-                                  >
-                                    Cierre Parición {par.campana}: {par.cierre_pct.toLocaleString('es-AR')}%
-                                  </span>
-                                )}
                               </div>
                             );
                           })()}
@@ -6818,28 +6928,6 @@ export default function RodeosCaravanasView({
                           <span className="text-[10px] font-bold text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200">
                             {edit.rol_protocolo || inferirRolProtocolo(edit)}
                           </span>
-                          {par.esCria && !par.esCerrada && (
-                            <>
-                              <span className="text-[10px] font-extrabold text-teal-900 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-200 tabular-nums">
-                                Parición: {par.avance_pct != null ? `${par.avance_pct}%` : '0%'} ({par.nacidos_campana}/{par.vientres_base})
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openCerrarParicionModal(edit);
-                                }}
-                                className="text-[10px] font-black text-white bg-slate-800 hover:bg-slate-900 px-2 py-0.5 rounded cursor-pointer"
-                              >
-                                Cerrar Parición
-                              </button>
-                            </>
-                          )}
-                          {par.esCria && par.esCerrada && par.cierre_pct != null && (
-                            <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 tabular-nums">
-                              Cierre Parición {par.campana}: {par.cierre_pct.toLocaleString('es-AR')}%
-                            </span>
-                          )}
                           {edit.manejo_iatf && (
                             <span className="text-[10px] font-bold text-purple-800 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
                               🧬 IATF
@@ -7208,52 +7296,6 @@ export default function RodeosCaravanasView({
                       <div className="text-[10px] font-medium text-slate-500">IATF, entore y repaso de toros</div>
                     </div>
                   </button>
-
-                  {/* Cerrar Parición / Iniciar Nueva Parición */}
-                  {(() => {
-                    const parMenu = parseParicionMeta(actionMenuState.rodeo);
-                    if (!parMenu.esCria) return null;
-                    if (!parMenu.esCerrada) {
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const r = actionMenuState.rodeo;
-                            setActionMenuState(null);
-                            openCerrarParicionModal(r);
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-950 flex items-start gap-2 transition text-left cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-bold text-slate-900 leading-tight">Cerrar Parición</div>
-                            <div className="text-[10px] font-medium text-slate-500">
-                              Congelar % de campaña y pasar a Modo Operativo
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    }
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const r = actionMenuState.rodeo;
-                          setActionMenuState(null);
-                          handleReabrirParicion(r);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-teal-50 hover:text-teal-950 flex items-start gap-2 transition text-left cursor-pointer"
-                      >
-                        <Baby className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-bold text-slate-900 leading-tight">Iniciar Nueva Parición</div>
-                          <div className="text-[10px] font-medium text-slate-500">
-                            Cierre previo {parMenu.campana}: {parMenu.cierre_pct ?? '-'}%
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })()}
 
                   {/* Notas del Rodeo */}
                   <button
