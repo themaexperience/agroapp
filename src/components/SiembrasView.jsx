@@ -36,6 +36,7 @@ import {
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
+import SmartComboSelect from './SmartComboSelect.jsx';
 
 const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
 
@@ -2015,12 +2016,6 @@ export default function SiembrasView({
                     </button>
                   </div>
 
-                  <datalist id="labores-preset-list">
-                    {LABORES_PRESET.map((l) => (
-                      <option key={l} value={l} />
-                    ))}
-                  </datalist>
-
                   {form.laboreos.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
                       Sin laboreos cargados. Tocá &quot;Agregar Labor&quot; para registrar pasadas (Disqueada, Rolo picador, Siembra, Pulverización, etc.).
@@ -2048,15 +2043,12 @@ export default function SiembrasView({
                           {form.laboreos.map((lb, idx) => (
                             <tr key={lb._key || idx}>
                               <td className="py-1.5 pr-1.5">
-                                <input
-                                  type="text"
-                                  list="labores-preset-list"
+                                <SmartComboSelect
+                                  size="sm"
                                   value={lb.labor}
-                                  onChange={(e) =>
-                                    handleUpdateLaborRow(idx, 'labor', e.target.value)
-                                  }
+                                  onChange={(v) => handleUpdateLaborRow(idx, 'labor', v)}
                                   placeholder="Elegir o escribir labor..."
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                                  options={LABORES_PRESET}
                                 />
                               </td>
                               <td className="py-1.5 px-1.5">

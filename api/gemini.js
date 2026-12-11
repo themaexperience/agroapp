@@ -273,8 +273,8 @@ export default async function handler(req, res) {
   }
 
   // 9. Ejecución con Google Gemini (Cadena Flash Resiliente + Auto-descubrimiento ante HTTP 404)
-  const requestedModel = payload.model || 'gemini-3.5-flash-lite';
-  const fallbackModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const requestedModel = payload.model || 'gemini-2.5-flash';
+  const fallbackModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.5-flash-lite'];
   const models = [requestedModel, ...fallbackModels].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );

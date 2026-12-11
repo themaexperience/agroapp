@@ -2931,6 +2931,7 @@ export default function App() {
           gastos={gastosCampo}
           ventas={ventasHacienda}
           laboresSiembras={laboresSiembras}
+          eventosSanitarios={eventosSanitarios}
           fechaOperacion={fechaOperacion}
           dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}

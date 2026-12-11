@@ -19,6 +19,7 @@ import {
 import { supabase } from '../lib/supabase';
 import GeminiRecetaModal from './GeminiRecetaModal.jsx';
 import { confirmAction } from './ConfirmDialog.jsx';
+import SmartComboSelect from './SmartComboSelect.jsx';
 
 const TAREAS_AGRICOLAS = [
   'Siembra Directa',
@@ -914,19 +915,12 @@ export default function SiembrasCostosView({
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   Cultivo / Pastura / Recurso *
                 </label>
-                <input
-                  type="text"
-                  list="cultivos-sugeridos"
+                <SmartComboSelect
                   value={form.cultivo_variedad}
-                  onChange={(e) => setForm({ ...form, cultivo_variedad: e.target.value })}
+                  onChange={(v) => setForm({ ...form, cultivo_variedad: v })}
                   placeholder="Ej: Festuca + Trébol Blanco + Lotus"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
+                  options={CULTIVOS_SUGERIDOS}
                 />
-                <datalist id="cultivos-sugeridos">
-                  {CULTIVOS_SUGERIDOS.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="lg:col-span-3">

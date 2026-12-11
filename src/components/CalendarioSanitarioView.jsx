@@ -52,6 +52,7 @@ import {
 import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog';
 import TareaQuickViewModal from './TareaQuickViewModal.jsx';
+import SmartComboSelect from './SmartComboSelect.jsx';
 
 const MESES = [
   'Enero',
@@ -3623,20 +3624,12 @@ export default function CalendarioSanitarioView({
                 <label className="text-[11px] font-semibold text-slate-700 block mb-1">
                   Rodeo a Aplicar
                 </label>
-                <input
-                  type="text"
-                  list="rodeos-list-modal"
+                <SmartComboSelect
                   placeholder="Todos los rodeos de cría"
                   value={newEvento.rodeo_aplicado}
-                  onChange={(e) => setNewEvento({ ...newEvento, rodeo_aplicado: e.target.value })}
-                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-500"
+                  onChange={(v) => setNewEvento({ ...newEvento, rodeo_aplicado: v })}
+                  options={['Todos los rodeos de cría', ...rodeos.map((r) => r.nombre)]}
                 />
-                <datalist id="rodeos-list-modal">
-                  <option value="Todos los rodeos de cría" />
-                  {rodeos.map((r) => (
-                    <option key={r.id} value={r.nombre} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="sm:col-span-2">

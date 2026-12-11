@@ -35,6 +35,7 @@ import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, valuarStockInsumosUsd } from '.
 import GeminiPlanillaGasoilModal from './GeminiPlanillaGasoilModal';
 import { analizarMedicamentoVeterinarioIA } from '../lib/geminiService';
 import { confirmAction } from './ConfirmDialog';
+import SmartComboSelect from './SmartComboSelect.jsx';
 
 export const CATEGORIAS_INSUMOS = [
   'Combustible',
@@ -2884,26 +2885,23 @@ export default function InsumosReservasView({
                 <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
                   Proveedor o Rubro *
                 </label>
-                <input
-                  type="text"
+                <SmartComboSelect
                   required
-                  list="rubros-sugeridos"
                   value={proveedorForm.proveedor_o_rubro}
-                  onChange={(e) => setProveedorForm({ ...proveedorForm, proveedor_o_rubro: e.target.value })}
+                  onChange={(v) => setProveedorForm({ ...proveedorForm, proveedor_o_rubro: v })}
                   placeholder="Ej: Piedra / Tosca, Postes, Alambre, Sanidad, Ración..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  options={[
+                    'Piedra / Tosca para Callejón',
+                    'Postes y Varillas (Alambrado)',
+                    'Rollos de Alambre y Aisladores',
+                    'Gasoil / Combustible YPF',
+                    'Medicamentos / Sanidad Veterinaria',
+                    'Semillas / Fertilizantes',
+                    'Ración / Suplementación',
+                    'Servicio de Molinero / Aguadas',
+                    'Servicio de Tractorista / Picado',
+                  ]}
                 />
-                <datalist id="rubros-sugeridos">
-                  <option value="Piedra / Tosca para Callejón" />
-                  <option value="Postes y Varillas (Alambrado)" />
-                  <option value="Rollos de Alambre y Aisladores" />
-                  <option value="Gasoil / Combustible YPF" />
-                  <option value="Medicamentos / Sanidad Veterinaria" />
-                  <option value="Semillas / Fertilizantes" />
-                  <option value="Ración / Suplementación" />
-                  <option value="Servicio de Molinero / Aguadas" />
-                  <option value="Servicio de Tractorista / Picado" />
-                </datalist>
               </div>
 
               {/* Modalidad de Fecha: Por Semana o Rango / Día puntual */}

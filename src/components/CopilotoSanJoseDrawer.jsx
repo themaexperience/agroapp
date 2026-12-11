@@ -880,6 +880,7 @@ export default function CopilotoSanJoseDrawer({
   gastos = [],
   ventas = [],
   laboresSiembras = [],
+  eventosSanitarios = [],
   fechaOperacion,
   dolarRef = DEFAULT_DOLAR_VENTA,
   dolarModoManual = false,
@@ -1386,6 +1387,7 @@ FORMATO OBLIGATORIO DE RESPUESTA:
       ventas,
       gastos,
       laboresSiembras,
+      eventosSanitarios,
       cuadernoVet,
       movimientosPactados,
       fechaOperacion,
@@ -1410,7 +1412,7 @@ FORMATO OBLIGATORIO DE RESPUESTA:
           })),
         },
         context: liveContext,
-        model: 'gemini-3.5-flash-lite',
+        model: 'gemini-2.5-flash',
       });
 
       // 4) Guardar respuesta de la IA en Supabase
@@ -2545,6 +2547,7 @@ DATOS EN VIVO DE ESTABLECIMIENTO SAN JOSÉ:
       const res = await callGeminiApi({
         prompt,
         systemPrompt,
+        model: 'gemini-2.5-flash',
         responseJson: true,
       });
 

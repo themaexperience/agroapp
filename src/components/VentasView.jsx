@@ -43,6 +43,10 @@ import {
   calcularMetricasVentas,
   validarCoherenciaLiquidacion,
 } from '../utils/valuationEngine';
+import {
+  parsePastedCaravanas,
+  buildRodeoDescuentoPatch,
+} from '../utils/caravanasHelper';
 import LiquidacionDetalleModal from './LiquidacionDetalleModal.jsx';
 import { confirmAction } from './ConfirmDialog';
 
@@ -145,9 +149,10 @@ export default function VentasView({
     cantidad_cabezas: '',
     kilos_totales: '',
     precio_kg: '',
-    gastos_comercializacion_ars: '0',
+    gastos_comercializacion_pct: '0',
     tipo_cambio: dolarRef || 1600,
-    descontar_stock: true,
+    descontar_stock: false,
+    caravanas_vendidas: '',
     observaciones: '',
   });
 
@@ -234,6 +239,18 @@ export default function VentasView({
       dolarRef,
     ]
   );
+
+  const manualCaravanasDetectadas = useMemo(
+    () => parsePastedCaravanas(manualForm.caravanas_vendidas),
+    [manualForm.caravanas_vendidas]
+  );
+
+  const manualGastosComArs = useMemo(() => {
+    const kg = Number(manualForm.kilos_totales) || 0;
+    const precio = Number(manualForm.precio_kg) || 0;
+    const pct = Number(manualForm.gastos_comercializacion_pct) || 0;
+    return Math.round(kg * precio * (pct / 100) * 100) / 100;
+  }, [manualForm.kilos_totales, manualForm.precio_kg, manualForm.gastos_comercializacion_pct]);
 
   // Eliminar liquidación con confirmación protegida
   async function handleDeleteVenta(venta) {
@@ -731,7 +748,7 @@ export default function VentasView({
     const cab = Number(manualForm.cantidad_cabezas) || 0;
     const kg = Number(manualForm.kilos_totales) || 0;
     const precio = Number(manualForm.precio_kg) || 0;
-    const gastos = Number(manualForm.gastos_comercializacion_ars) || 0;
+    const gastosPct = Math.max(0, Number(manualForm.gastos_comercializacion_pct) || 0);
     const tc = Number(manualForm.tipo_cambio) || dolarRef || 1600;
 
     if (cab <= 0 || kg <= 0 || precio <= 0) {
@@ -741,6 +758,7 @@ export default function VentasView({
     if (!confirmarEscrituraEjercicioCerrado(manualForm.fecha)) return;
 
     const bruto = kg * precio;
+    const gastos = Math.round(bruto * (gastosPct / 100) * 100) / 100;
     const neto = Math.max(0, bruto - gastos);
     const netoUsd = Math.round((neto / tc) * 100) / 100;
     const montoIva = Math.round(bruto * 0.105 * 100) / 100;
@@ -777,8 +795,107 @@ export default function VentasView({
 
       if (errVenta) throw errVenta;
 
-      // Descuento de stock si aplica (único movimiento vinculado al rodeo de origen)
-      if (manualForm.descontar_stock && manualForm.rodeo_nombre && cab > 0) {
+      // 1. Generar asiento de egreso en Finanzas si hay gastos de comercialización (%)
+      if (gastos > 0) {
+        const tcVentaGasto = resolveDolarVenta(tc);
+        const gastoUsd = tcVentaGasto > 0 ? Math.round((gastos / tcVentaGasto) * 100) / 100 : 0;
+        const { error: errGasto } = await supabase.from('gastos_campo').insert({
+          fecha: manualForm.fecha,
+          rubro: 'Comercialización / Ventas',
+          concepto: `Gastos comercialización (${gastosPct}%) — ${payload.comprador}`,
+          proveedor: payload.comprador,
+          comprobante: `Liq. #${inserted.id}`,
+          moneda_carga: 'ARS',
+          tipo_cambio: tcVentaGasto,
+          monto_original: Math.round(gastos * 100) / 100,
+          monto_ars: Math.round(gastos * 100) / 100,
+          monto_usd: gastoUsd,
+          rodeo_nombre: manualForm.rodeo_nombre || null,
+          estado_pago: 'Pagado',
+          observaciones: `Asiento automático vinculado a Liquidación #${inserted.id} (${cab} cab., ${kg} kg).`,
+        });
+        if (errGasto) {
+          console.warn('Aviso: no se pudo generar asiento de comercialización en gastos_campo:', errGasto.message);
+        }
+      }
+
+      // 2. Trazabilidad de Caravanas vendidas (si se ingresaron)
+      const caravanasList = parsePastedCaravanas(manualForm.caravanas_vendidas);
+      let descuentoPorCaravanasAplicado = false;
+
+      if (caravanasList.length > 0) {
+        const animalesByCode = new Map(
+          (animales || []).map((a) => [String(a.caravana || '').trim().toUpperCase(), a])
+        );
+        const rodeoCounts = new Map();
+
+        const caravanasRecords = caravanasList.map((code) => {
+          const prev = animalesByCode.get(code);
+          const rodeoPrev = prev?.rodeo && prev.rodeo !== 'Sin asignar' ? prev.rodeo : '';
+          const rodeoVinculado = rodeoPrev || manualForm.rodeo_nombre || '';
+
+          if (manualForm.descontar_stock && rodeoVinculado) {
+            rodeoCounts.set(rodeoVinculado, (rodeoCounts.get(rodeoVinculado) || 0) + 1);
+          }
+
+          return {
+            caravana: code,
+            marca: prev?.marca || 'Allflex SENASA',
+            categoria: prev?.categoria || manualForm.categoria || 'Sin asignar',
+            rodeo: rodeoVinculado || 'Sin asignar',
+            potrero_actual: prev?.potrero_actual ?? null,
+            estado: 'Vendida',
+            estado_caravana: 'BAJA_VENTA',
+            fecha_colocacion: prev?.fecha_colocacion || manualForm.fecha,
+            fecha_salida: manualForm.fecha,
+            motivo_salida: 'Venta / Liquidación',
+            observaciones: `Venta a ${payload.comprador} · Liq. #${inserted.id}`,
+          };
+        });
+
+        for (let i = 0; i < caravanasRecords.length; i += 100) {
+          const chunk = caravanasRecords.slice(i, i + 100);
+          const { error: errCar } = await supabase
+            .from('animales')
+            .upsert(chunk, { onConflict: 'caravana' });
+          if (errCar) throw errCar;
+        }
+
+        // Si está tildado descontar del stock y hay caravanas vinculadas a rodeos, descontar esas cabezas
+        if (manualForm.descontar_stock && rodeoCounts.size > 0) {
+          descuentoPorCaravanasAplicado = true;
+          for (const [rNombre, cantDescontar] of rodeoCounts.entries()) {
+            const rodeoObj = rodeos.find((r) => r.nombre === rNombre);
+            if (!rodeoObj) continue;
+
+            await supabase.from('movimientos_hacienda').insert({
+              fecha: manualForm.fecha,
+              tipo_movimiento: 'Venta',
+              rodeo_id: rodeoObj.id,
+              rodeo_nombre: rodeoObj.nombre,
+              potrero_origen: rodeoObj.potrero_numero ? parseInt(rodeoObj.potrero_numero, 10) : null,
+              potrero_destino: null,
+              categoria_afectada: manualForm.categoria,
+              cantidad_cabezas: cantDescontar,
+              motivo_observaciones: `Venta a ${payload.comprador} · ${cantDescontar} caravana(s) (Liq. #${inserted.id})`,
+            });
+
+            const { patch } = buildRodeoDescuentoPatch(rodeoObj, cantDescontar);
+            if (Object.keys(patch).length > 0) {
+              await supabase
+                .from('rodeos')
+                .update({
+                  ...patch,
+                  fecha_actualizacion: manualForm.fecha || new Date().toISOString().slice(0, 10),
+                })
+                .eq('id', rodeoObj.id);
+            }
+          }
+        }
+      }
+
+      // 3. Descuento de stock si aplica por rodeo seleccionado (cuando no se descontó ya por caravanas)
+      if (!descuentoPorCaravanasAplicado && manualForm.descontar_stock && manualForm.rodeo_nombre && cab > 0) {
         const rodeoObj = rodeos.find((r) => r.nombre === manualForm.rodeo_nombre);
         if (rodeoObj) {
           await supabase.from('movimientos_hacienda').insert({
@@ -857,7 +974,12 @@ export default function VentasView({
         metadata: { id: inserted.id, cabezas: cab, neto_ars: payload.ingreso_neto_ars },
       });
 
-      notify?.(`Venta de ${cab} cabezas registrada con éxito.`, 'success');
+      notify?.(
+        caravanasList.length > 0
+          ? `Venta de ${cab} cabezas y ${caravanasList.length} caravana(s) marcadas como Vendida registradas con éxito.`
+          : `Venta de ${cab} cabezas registrada con éxito.`,
+        'success'
+      );
       setShowManualForm(false);
       setManualForm({
         fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
@@ -867,9 +989,10 @@ export default function VentasView({
         cantidad_cabezas: '',
         kilos_totales: '',
         precio_kg: '',
-        gastos_comercializacion_ars: '0',
+        gastos_comercializacion_pct: '0',
         tipo_cambio: dolarRef || 1600,
-        descontar_stock: true,
+        descontar_stock: false,
+        caravanas_vendidas: '',
         observaciones: '',
       });
       await onRefresh?.();
@@ -1175,17 +1298,43 @@ export default function VentasView({
 
             <div>
               <label className="block text-[11px] font-black uppercase text-slate-600 mb-1">
-                Gastos Comercializ. ($)
+                Gastos Comercializ. (%)
+                {manualGastosComArs > 0 && (
+                  <span className="ml-1.5 font-semibold normal-case text-slate-500">
+                    (${Math.round(manualGastosComArs).toLocaleString('es-AR')})
+                  </span>
+                )}
               </label>
               <NumericInput
                 placeholder="0"
-                value={manualForm.gastos_comercializacion_ars}
-                onChange={(val) => setManualForm({ ...manualForm, gastos_comercializacion_ars: val })}
+                value={manualForm.gastos_comercializacion_pct}
+                onChange={(val) => setManualForm({ ...manualForm, gastos_comercializacion_pct: val })}
                 allowDecimals={true}
                 maxDecimals={2}
                 className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 font-bold text-xs text-right text-rose-700"
               />
             </div>
+          </div>
+
+          {/* Trazabilidad opcional de Caravanas Vendidas */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-[11px] font-black uppercase text-slate-600">
+                Caravanas vendidas / salidas (opcional)
+              </label>
+              {manualCaravanasDetectadas.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  {manualCaravanasDetectadas.length} caravana{manualCaravanasDetectadas.length === 1 ? '' : 's'} detectada{manualCaravanasDetectadas.length === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Pegar números de caravana separados por coma, espacio o salto de línea (ej: 032010011002250, 032010011002251 o rango 032010011002250..032010011002260)..."
+              value={manualForm.caravanas_vendidas}
+              onChange={(e) => setManualForm({ ...manualForm, caravanas_vendidas: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono text-xs bg-white focus:outline-none focus:border-emerald-600"
+            />
           </div>
 
           {!manualCoherencia.valido && (
@@ -1339,7 +1488,7 @@ export default function VentasView({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-3 min-w-[200px] max-w-sm">
+                      <td className="py-3 px-3 min-w-[160px] max-w-xs">
                         <div className="font-extrabold text-slate-900 text-xs leading-snug">
                           {consolidarCategoriasVenta(v.categoria, v.renglones || v.renglones_json)}
                         </div>
@@ -1348,14 +1497,14 @@ export default function VentasView({
                           <span>{v.rodeo_nombre ? `Rodeo: ${v.rodeo_nombre}` : 'Sin rodeo asignado'}</span>
                         </div>
                       </td>
-                      <td className="py-3 px-3 text-center">
-                        <span className="px-2 py-0.5 rounded-full text-xs font-black bg-slate-100 text-slate-800">
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-full text-xs font-black bg-slate-100 text-slate-800 whitespace-nowrap">
                           {cab} cab.
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="font-bold text-slate-900">{kg > 0 ? `${kg.toLocaleString('es-AR')} kg` : '—'}</div>
-                        <div className="text-[10px] text-slate-600 font-medium">
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="font-bold text-slate-900 whitespace-nowrap">{kg > 0 ? `${kg.toLocaleString('es-AR')} kg` : '—'}</div>
+                        <div className="text-[10px] text-slate-600 font-medium whitespace-nowrap">
                           {cab > 0 && kg > 0 ? `${(kg / cab).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg/cab` : 'Al bulto'}
                         </div>
                       </td>
@@ -1364,7 +1513,7 @@ export default function VentasView({
                           ? `$${Number(v.precio_kg).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                           : '—'}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono font-bold text-sky-800">
+                      <td className="py-3 px-3 text-right font-mono font-semibold text-slate-600 whitespace-nowrap">
                         ${Math.round(ivaDeb).toLocaleString('es-AR')}
                       </td>
                       <td className="py-3 px-3 text-right font-mono font-black text-slate-900 whitespace-nowrap">
@@ -1450,27 +1599,27 @@ export default function VentasView({
               )}
             </tbody>
             {filteredVentas.length > 0 && (
-              <tfoot className="bg-slate-900 text-white font-extrabold text-xs">
+              <tfoot className="bg-slate-100 border-t-2 border-slate-300 text-slate-900 font-semibold text-xs">
                 <tr>
-                  <td colSpan={3} className="py-3 px-3 text-left">
+                  <td colSpan={3} className="py-3 px-3 text-left font-bold text-slate-900">
                     TOTAL ({filteredVentas.length} LIQUIDACIONES)
                   </td>
-                  <td className="py-3 px-3 text-center text-emerald-300 font-black">
+                  <td className="py-3 px-3 text-center text-slate-900 font-black whitespace-nowrap">
                     {stats.cabezas.toLocaleString('es-AR')} cab.
                   </td>
-                  <td className="py-3 px-3 text-right text-sky-300 font-black">
+                  <td className="py-3 px-3 text-right text-slate-900 font-black whitespace-nowrap">
                     {Math.round(stats.kilos).toLocaleString('es-AR')} kg
                   </td>
-                  <td className="py-3 px-3 text-right text-amber-300 font-mono font-bold whitespace-nowrap">
+                  <td className="py-3 px-3 text-right text-slate-800 font-mono font-bold whitespace-nowrap">
                     ${stats.promKgArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/kg
                   </td>
-                  <td className="py-3 px-3 text-right text-sky-300">
+                  <td className="py-3 px-3 text-right text-slate-600 font-mono whitespace-nowrap">
                     ${Math.round(stats.ivaDebito || 0).toLocaleString('es-AR')}
                   </td>
-                  <td className="py-3 px-3 text-right text-white font-black whitespace-nowrap">
+                  <td className="py-3 px-3 text-right text-slate-900 font-black whitespace-nowrap">
                     ${Math.round(stats.netoArs).toLocaleString('es-AR')}
                   </td>
-                  <td className="py-3 px-3 text-right text-emerald-300 font-black whitespace-nowrap">
+                  <td className="py-3 px-3 text-right text-emerald-800 font-black whitespace-nowrap">
                     USD ${Math.round(stats.netoUsd).toLocaleString('es-AR')}
                   </td>
                   <td className="py-3 px-3"></td>

@@ -14,6 +14,15 @@ import {
   guardarPresupuestoEnCatalogo,
 } from '../utils/preciosRefHelper.js';
 import * as XLSX from 'xlsx';
+import {
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+  valuarRodeo,
+  getMagPricesUSD,
+} from '../utils/valuationEngine.js';
+import { parseTareaMeta } from '../utils/dateHelper.js';
 
 export {
   isPdfFile,
@@ -25,10 +34,10 @@ export {
   guardarPresupuestoEnCatalogo,
 };
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-export const GEMINI_PRO_MODEL = 'gemini-3.5-flash-lite';
-export const GEMINI_LITE_FALLBACK_MODEL = 'gemini-2.5-flash';
-export const RESILIENT_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_PRO_MODEL = 'gemini-2.5-flash';
+export const GEMINI_LITE_FALLBACK_MODEL = 'gemini-2.0-flash';
+export const RESILIENT_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.5-flash-lite'];
 export const PREFERRED_FLASH_MODELS = RESILIENT_MODELS;
 
 /**
@@ -417,7 +426,7 @@ export async function callGeminiApi({
   }
 
   const cleanApiKey = apiKey ? apiKey.trim() : '';
-  const fallbackList = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const fallbackList = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.5-flash-lite'];
   const modelsToTry = [model || DEFAULT_GEMINI_MODEL, ...fallbackList].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );
@@ -4929,9 +4938,11 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
     tareas = [],
     lluvias = [],
     insumos = [],
+    maquinaria = [],
     ventas = [],
     gastos = [],
     laboresSiembras = [],
+    eventosSanitarios = [],
     movimientosPactados = [],
     fechaOperacion,
     moduloActivo = 'general',
@@ -4944,6 +4955,7 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
 
   const preciosHaciendaActuales = preciosHacienda || getPreciosHaciendaRef();
   const hoyStr = fechaOperacion || new Date().toISOString().slice(0, 10);
+  const tcVenta = resolveDolarVenta(dolarRef);
 
   // 1. TOTALES POR RODEO (compacto)
   const cantidadRodeosActivos = (rodeos || []).length;
@@ -5010,13 +5022,24 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
     )
     .join('\n');
 
-  // 4. PRÓXIMOS VENCIMIENTOS DE AGENDA (tareas pendientes + órdenes pendientes + insumos vencidos/por vencer)
+  // 4. PRÓXIMOS VENCIMIENTOS DE AGENDA Y CALENDARIO SANITARIO
   const tareasPendientes = (tareas || [])
-    .filter((t) => !t.completada)
+    .filter((t) => !t.completada && t.estado !== 'completada' && t.estado !== 'Completada')
     .sort((a, b) => String(a.fecha_limite || '9999').localeCompare(String(b.fecha_limite || '9999')))
-    .slice(0, ultraCompact ? 4 : 8);
+    .slice(0, ultraCompact ? 5 : 10);
   const detalleAgenda = tareasPendientes
-    .map((t) => `• ${t.fecha_limite || 'S/F'}: ${t.titulo || t.descripcion || 'Tarea'}`)
+    .map((t) => {
+      const m = parseTareaMeta(t);
+      return `• ${t.fecha_limite || 'S/F'} [${m.tipo_registro} · ${m.ambito_ejecucion}]: ${t.titulo || t.descripcion || 'Tarea'}${t.responsable ? ` (Resp: ${t.responsable})` : ''}`;
+    })
+    .join('\n');
+
+  const sanidadPendiente = (eventosSanitarios || [])
+    .filter((ev) => !ev.completado && String(ev.estado || '').toLowerCase() !== 'completado')
+    .sort((a, b) => String(a.fecha_programada || a.fecha || '9999').localeCompare(String(b.fecha_programada || b.fecha || '9999')))
+    .slice(0, ultraCompact ? 4 : 8);
+  const detalleSanidad = sanidadPendiente
+    .map((ev) => `• ${ev.fecha_programada || ev.fecha || 'S/F'}: ${ev.titulo || ev.tarea || ev.tratamiento || 'Evento Sanitario'}${ev.rodeo_aplicado ? ` (${ev.rodeo_aplicado})` : ''}`)
     .join('\n');
 
   const movsPendientes = (movimientosPactados || [])
@@ -5040,10 +5063,15 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
     return diff > 0 && diff <= 60;
   });
 
-  // 5. FINANZAS RESUMIDAS (compacto, sin dump mensual gigante)
-  const totalGastosUsd = (gastos || []).reduce((acc, g) => acc + (Number(g.monto_usd) || 0), 0);
-  const totalVentasUsd = (ventas || []).reduce((acc, v) => acc + (Number(v.ingreso_neto_usd) || 0), 0);
-  const totalCabezasVendidas = (ventas || []).reduce((acc, v) => acc + (Number(v.cantidad_cabezas) || 0), 0);
+  // 5. VALUACIÓN Y FINANZAS UNIFICADAS (Fuente Única: valuationEngine.js)
+  const valStock = valuarRodeo(rodeos || [], preciosHaciendaActuales, tcVenta);
+  const magUsd = getMagPricesUSD(preciosHaciendaActuales, tcVenta);
+  const metVentas = calcularMetricasVentas(ventas || [], tcVenta);
+  const totalGastosDirectosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tcVenta), 0);
+  const totalSiembrasUsd = (laboresSiembras || []).reduce((acc, s) => acc + getSiembraCostoUsd(s, tcVenta), 0);
+  const totalGastosUsd = totalGastosDirectosUsd + totalSiembrasUsd;
+  const totalVentasUsd = metVentas.ingresosNetosUsd;
+  const totalCabezasVendidas = metVentas.cabezasTotales;
   const mesesSet = new Set((gastos || []).map((g) => g.fecha && String(g.fecha).slice(0, 7)).filter(Boolean));
   const cantidadMesesConGastos = mesesSet.size || 1;
   const promedioMensualGastosUsd = Math.round(totalGastosUsd / cantidadMesesConGastos);
@@ -5051,7 +5079,7 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
   const gastosPorRubro = {};
   (gastos || []).forEach((g) => {
     const r = g.rubro || 'Otros';
-    gastosPorRubro[r] = (gastosPorRubro[r] || 0) + (Number(g.monto_usd) || 0);
+    gastosPorRubro[r] = (gastosPorRubro[r] || 0) + getGastoUsd(g, tcVenta);
   });
   const topRubros = Object.entries(gastosPorRubro)
     .sort((a, b) => b[1] - a[1])
@@ -5059,18 +5087,20 @@ export function construirContextoSanJoseVivo(context = {}, options = {}) {
     .map(([r, tot]) => `${r}: USD ${Math.round(tot).toLocaleString('es-AR')}`)
     .join(' · ');
 
-  const totalLluvia = (lluvias || []).reduce((acc, ll) => acc + (Number(ll.milimetros) || 0), 0);
+  const totalLluvia = (lluvias || []).reduce((acc, ll) => acc + (Number(ll.milimetros ?? ll.mm) || 0), 0);
 
-  return `Sos el Socio Estratégico y Asesor Agropecuario de Establecimiento San José (Las Flores, Cuenca del Salado, Agroganadera Rincón del Sur S.A.).
-Hablá en español rioplatense natural, directo y profesional ("vos", "tenés", "fijate"). Cero introducciones acartonadas ni sintaxis LaTeX (prohibido usar $$ o \\frac; usá texto plano con ×, ÷, =). Apoyate solo en los datos reales provistos abajo.
+  return `Sos el Copiloto Técnico y Socio Estratégico de Establecimiento San José (Las Flores, Cuenca del Salado, Agroganadera Rincón del Sur S.A. · 2.068 ha).
+Tu criterio integra simultáneamente visión veterinaria sanitaria, agronómica forrajera, operativa de campo y económico-financiera (igual que la Mesa Técnica de Decisiones).
+Hablá en español rioplatense claro, directo, práctico y con criterio agropecuario/financiero ("vos", "tenés", "conviene"). Cero respuestas robóticas ni introducciones acartonadas, y prohibido usar LaTeX con $$ o \\frac (usá texto plano con ×, ÷, =).
+Priorizá SIEMPRE los datos reales internos del establecimiento provistos abajo, y complementá con Google Search cuando la consulta requiera información externa actualizada en tiempo real (clima/pronóstico, precios MAG/hacienda de plaza, normativas SENASA/ARCA o mercados).
 Vista activa: "${String(moduloActivo).toUpperCase()}". Modo: ${isSandboxMode ? 'SANDBOX' : 'PRODUCCIÓN'}. Fecha: ${hoyStr}.
 
-RESUMEN OPERATIVO COMPACTO:
+RESUMEN OPERATIVO Y PATRIMONIAL EN VIVO:
 • Stock Total: ${totalCabezasGeneral.toLocaleString('es-AR')} cab. en ${cantidadRodeosActivos} rodeos (${totalVacas} Vacas, ${totalTerneros} Tern., ${totalPadres + totalToritos} Toros, ${totalVaquillonasRep} Vaq., ${totalCut} CUT) · ${potrerosOcupadosSet.size}/${potreros.length} potreros ocupados.
-• Lluvia campaña: ${totalLluvia} mm · Caminos: ${caminosEstado} · Dólar Ref: $${dolarRef} (${dolarModoManual ? 'Manual' : 'Auto'}).
-• Ref. Hacienda: Ternero $${Number(preciosHaciendaActuales.ternero_kg_ars || 6300).toLocaleString('es-AR')}/kg · Vaca $${Number(preciosHaciendaActuales.vaca_kg_ars || 3100).toLocaleString('es-AR')}/kg.
-• Finanzas (${cantidadMesesConGastos} meses): Gastos USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} (prom. USD ${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes) | Ventas USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} (${totalCabezasVendidas} cab.)${topRubros ? ` | Top rubros: ${topRubros}` : ''}.
-• Alertas Insumos: ${insumosVencidos.length} vencidos, ${insumosPorVencer.length} por vencer en 60d.
+• Valuación Stock Vivo (MAG): USD ${Math.round(valStock.totalUsd).toLocaleString('es-AR')} (${valStock.totalKgVivos.toLocaleString('es-AR')} kg vivos · Ternero USD ${magUsd.terneroUsdKg.toFixed(2)}/kg, Vaca USD ${magUsd.vacaUsdKg.toFixed(2)}/kg, Toro USD ${magUsd.toroUsdKg.toFixed(2)}/kg).
+• Lluvia acumulada campaña: ${Math.round(totalLluvia)} mm · Caminos: ${caminosEstado} · Dólar Venta Ref: $${tcVenta} (${dolarModoManual ? 'Manual' : 'Auto'}).
+• Finanzas campaña (${cantidadMesesConGastos} meses): Gastos+Siembras USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} (prom. USD ${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes) | Ventas Netas USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} (${totalCabezasVendidas} cab., ${Math.round(metVentas.kilosTotales).toLocaleString('es-AR')} kg, Prom USD ${metVentas.precioPromedioPonderadoUsdKg.toFixed(2)}/kg)${topRubros ? ` | Top rubros: ${topRubros}` : ''}.
+• Maquinaria e Insumos: ${maquinaria.length} equipos · ${insumos.length} insumos (${insumosVencidos.length} vencidos, ${insumosPorVencer.length} por vencer en 60d).
 
 RODEOS:
 ${detalleRodeos || 'Sin rodeos'}
@@ -5078,10 +5108,13 @@ ${detalleRodeos || 'Sin rodeos'}
 POTREROS ACTIVOS:
 ${detallePotrerosActivos || 'Sin potreros activos'}
 
-SIEMBRAS VIGENTES:
+SIEMBRAS / VERDEOS VIGENTES:
 ${detalleSiembras || 'Sin siembras vigentes'}
 
-PRÓXIMOS VENCIMIENTOS DE AGENDA:
+CALENDARIO SANITARIO Y VENCIMIENTOS:
+${detalleSanidad || 'Sin eventos sanitarios pendientes'}
+
+CUADERNO DE CAMPO (TAREAS, COMPRAS Y DECISIONES ABIERTAS):
 ${detalleAgenda || 'Sin tareas pendientes'}
 ${detalleMovs ? `\nMOVIMIENTOS PACTADOS PENDIENTES:\n${detalleMovs}` : ''}
 
@@ -5191,7 +5224,7 @@ export async function enviarMensajeCopilotoSanJose({
     return contents;
   };
 
-  // Invocar Gemini 3.5 Flash Lite con fallback automático a gemini-2.5-flash + contexto reducido ante HTTP 429/404
+  // Invocar Gemini 2.5 Flash multimodal con Google Search y fallback automático
   let rawResponse;
   try {
     rawResponse = await callGeminiApi({
@@ -5211,7 +5244,7 @@ export async function enviarMensajeCopilotoSanJose({
       errStr.includes('límite temporal') ||
       errStr.includes('resource_exhausted');
     if (isRecoverable) {
-      console.warn('[Copiloto] Reintentando con gemini-2.5-flash y contexto reducido...');
+      console.warn('[Copiloto] Reintentando con modelo fallback y contexto reducido...');
       const compactPrompt = construirContextoSanJoseVivo(context, { ultraCompact: true });
       rawResponse = await callGeminiApi({
         systemPrompt: compactPrompt,
@@ -5219,6 +5252,7 @@ export async function enviarMensajeCopilotoSanJose({
         model: GEMINI_LITE_FALLBACK_MODEL,
         temperature: 0.5,
         maxOutputTokens: 4096,
+        tools: [{ googleSearch: {} }],
       });
     } else {
       throw err;
