@@ -1277,7 +1277,7 @@ export default function CopilotoSanJoseDrawer({
       isSandboxMode,
     };
 
-    // 3) Consultar al motor Gemini Pro
+    // 3) Consultar al motor Gemini Flash (con fallback automático ante HTTP 429)
     try {
       const { respuestaTexto, propuestaJson } = await enviarMensajeCopilotoSanJose({
         messages: mensajes,
@@ -1290,7 +1290,7 @@ export default function CopilotoSanJoseDrawer({
           })),
         },
         context: liveContext,
-        model: GEMINI_PRO_MODEL,
+        model: 'gemini-2.5-flash',
       });
 
       // 4) Guardar respuesta de la IA en Supabase
@@ -2347,8 +2347,8 @@ export default function CopilotoSanJoseDrawer({
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-black tracking-tight text-white flex items-center gap-1.5 truncate">
                   <span>Copiloto San José</span>
-                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-900/90 text-purple-200 border border-purple-700">
-                    Gemini Pro
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-900/90 text-emerald-200 border border-emerald-700">
+                    Gemini Flash
                   </span>
                 </h2>
                 {isFullIaMode && (

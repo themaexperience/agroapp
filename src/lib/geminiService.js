@@ -25,9 +25,10 @@ export {
   guardarPresupuestoEnCatalogo,
 };
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-pro';
-export const GEMINI_PRO_MODEL = 'gemini-2.5-pro';
-export const RESILIENT_MODELS = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_PRO_MODEL = 'gemini-2.5-flash';
+export const GEMINI_LITE_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+export const RESILIENT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
 export const PREFERRED_FLASH_MODELS = RESILIENT_MODELS;
 
 /**
@@ -157,6 +158,24 @@ export function formatGeminiErrorMessage(rawError) {
   }
 
   msg = String(msg).replace(/^Error:\s*/i, '').trim();
+  const lower = msg.toLowerCase();
+
+  // Mensaje amigable en español ante límite de cuota / HTTP 429
+  if (
+    lower.includes('429') ||
+    lower.includes('quota') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('exceeded your current quota')
+  ) {
+    return 'Límite temporal de consultas alcanzado. Esperá unos segundos y volvé a intentar.';
+  }
+
+  if (lower.includes('503') || lower.includes('overloaded') || lower.includes('high demand')) {
+    return 'El servicio de IA está con alta demanda en este momento. Esperá unos segundos y volvé a intentar.';
+  }
+
   return msg || 'Error al procesar con Gemini IA.';
 }
 
@@ -398,12 +417,12 @@ export async function callGeminiApi({
   }
 
   const cleanApiKey = apiKey ? apiKey.trim() : '';
-  const fallbackList = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  const fallbackList = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
   const modelsToTry = [model || DEFAULT_GEMINI_MODEL, ...fallbackList].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );
-  const MAX_RETRIES_PER_MODEL = 1; // máximo 1 reintento rápido ante error 503 o 429
-  const RETRY_WAIT_MS = 1000;
+  const MAX_RETRIES_PER_MODEL = 1; // máximo 1 reintento rápido ante error 503
+  const RETRY_WAIT_MS = 800;
 
   let lastError = null;
 
@@ -506,20 +525,20 @@ export async function callGeminiApi({
 
         clearTimeout(timeoutId);
 
-        // Si responde 503 (alta demanda) o 429 (límite de solicitudes)
+        // Si responde 429 (cuota) saltar de inmediato al modelo fallback; si es 503 reintentar 1 vez rápido
         if (res.status === 503 || res.status === 429) {
-          if (attempt < MAX_RETRIES_PER_MODEL) {
+          if (res.status === 503 && attempt < MAX_RETRIES_PER_MODEL) {
             console.warn(
-              `[geminiService] HTTP ${res.status} en modelo ${currentModel}. Reintento ${attempt + 1}/${MAX_RETRIES_PER_MODEL} en ${RETRY_WAIT_MS}ms...`
+              `[geminiService] HTTP 503 en modelo ${currentModel}. Reintento ${attempt + 1}/${MAX_RETRIES_PER_MODEL} en ${RETRY_WAIT_MS}ms...`
             );
             await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS));
             continue;
           }
           if (!isLastModel) {
             console.warn(
-              `[geminiService] Agotados reintentos en ${currentModel} (${res.status}). Cambiando a modelo fallback ${modelsToTry[mIdx + 1]} en ${RETRY_WAIT_MS}ms...`
+              `[geminiService] HTTP ${res.status} en ${currentModel}. Cambiando a modelo fallback ${modelsToTry[mIdx + 1]}...`
             );
-            await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS));
+            await new Promise((resolve) => setTimeout(resolve, 400));
             break; // salta al siguiente modelo
           }
         }
@@ -535,14 +554,15 @@ export async function callGeminiApi({
           } catch {}
 
           if (res.status === 503 || res.status === 429) {
-            if (attempt < MAX_RETRIES_PER_MODEL) {
+            if (res.status === 503 && attempt < MAX_RETRIES_PER_MODEL) {
               await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS));
               continue;
             }
             if (!isLastModel) {
-              await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS));
+              await new Promise((resolve) => setTimeout(resolve, 400));
               break;
             }
+            throw new Error(formatGeminiErrorMessage(`HTTP ${res.status}: ${parsedMsg}`));
           }
           throw new Error(`HTTP ${res.status}: ${formatGeminiErrorMessage(parsedMsg)}`);
         }
@@ -4901,18 +4921,17 @@ export const GUIA_VETERINARIA_SAN_JOSE = [
   { nombre: 'Rotatec J5', tipo: 'Vacuna Diarrea Neonatal del Ternero', dosis: '3 ml por animal (madres)', indicacion: 'Rotavirus, Coronavirus y E. coli en terneros (vacunación preparto a madres)' },
 ];
 
-export function construirContextoSanJoseVivo(context = {}) {
+export function construirContextoSanJoseVivo(context = {}, options = {}) {
+  const { ultraCompact = false } = options;
   const {
     rodeos = [],
     potreros = [],
     tareas = [],
     lluvias = [],
     insumos = [],
-    maquinaria = [],
     ventas = [],
     gastos = [],
     laboresSiembras = [],
-    cuadernoVet = [],
     movimientosPactados = [],
     fechaOperacion,
     moduloActivo = 'general',
@@ -4924,31 +4943,18 @@ export function construirContextoSanJoseVivo(context = {}) {
   } = context;
 
   const preciosHaciendaActuales = preciosHacienda || getPreciosHaciendaRef();
-
   const hoyStr = fechaOperacion || new Date().toISOString().slice(0, 10);
 
-  // 1. RODEOS Y STOCK VIVO (PRE-CÁLCULO EXACTO DE TOTALES CONCILIADOS)
+  // 1. TOTALES POR RODEO (compacto)
   const cantidadRodeosActivos = (rodeos || []).length;
   const totalVacas = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.vacas, 10) || 0), 0);
   const totalTerneros = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.terneros, 10) || 0), 0);
-  const totalTernerosM = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.terneros_machos, 10) || 0), 0);
-  const totalTernerosH = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.terneros_hembras, 10) || 0), 0);
   const totalPadres = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.toros_padres, 10) || 0), 0);
   const totalToritos = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.toritos, 10) || 0), 0);
   const totalVaquillonasRep = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.vaquillonas_reposicion, 10) || 0), 0);
   const totalCut = (rodeos || []).reduce((acc, r) => acc + (parseInt(r.vacas_cut, 10) || 0), 0);
-  const totalCabezasGeneral = (rodeos || []).reduce((acc, r) => {
-    return (
-      acc +
-      (parseInt(r.vacas, 10) || 0) +
-      (parseInt(r.terneros, 10) || 0) +
-      (parseInt(r.toros_padres, 10) || 0) +
-      (parseInt(r.toritos, 10) || 0) +
-      (parseInt(r.vaquillonas_reposicion, 10) || 0) +
-      (parseInt(r.vacas_cut, 10) || 0)
-    );
-  }, 0);
-  const totalCabezas = totalCabezasGeneral;
+  const totalCabezasGeneral =
+    totalVacas + totalTerneros + totalPadres + totalToritos + totalVaquillonasRep + totalCut;
 
   const potrerosOcupadosSet = new Set();
   (rodeos || []).forEach((r) => {
@@ -4957,257 +4963,127 @@ export function construirContextoSanJoseVivo(context = {}) {
     }
   });
 
-  const detalleRodeos = rodeos.map((r) => {
-    const totTerneros = parseInt(r.terneros, 10) || 0;
-    const machos = parseInt(r.terneros_machos, 10) || 0;
-    const hembras = parseInt(r.terneros_hembras, 10) || 0;
-    const sumCat =
-      (parseInt(r.vacas, 10) || 0) +
-      totTerneros +
-      (parseInt(r.toros_padres, 10) || 0) +
-      (parseInt(r.toritos, 10) || 0) +
-      (parseInt(r.vaquillonas_reposicion, 10) || 0) +
-      (parseInt(r.vacas_cut, 10) || 0);
-    return `• Rodeo ID #${r.id} "${r.nombre}" (${r.categoria}): Potrero Lote ${r.potrero_numero || 'S/N'}, Vacas: ${r.vacas || 0}, Terneros: ${totTerneros} (M: ${machos}, H: ${hembras}), Toros Padres: ${r.toros_padres || 0}, Toritos: ${r.toritos || 0}, Vaq. Reposición: ${r.vaquillonas_reposicion || 0}, CUT: ${r.vacas_cut || 0}. Total: ${sumCat} cab.`;
-  }).join('\n');
-
-  // 2. INSUMOS, BOTIQUÍN Y GUÍA VETERINARIA
-  const detalleInsumos = insumos.map((i) => {
-    const precioStr = i.precio_unitario_ref
-      ? `$${i.precio_unitario_ref} ${i.moneda || 'ARS'}`
-      : 'Sin precio cargado';
-    return `• Insumo ID #${i.id} "${i.nombre}" (${i.categoria}): En Campo: ${i.stock_campo || i.cantidad_actual || 0} ${i.unidad || 'un'} | En Coop: ${i.stock_cooperativa || 0} ${i.unidad || 'un'} | Último Precio Compra: ${precioStr} | Vence: ${i.fecha_vencimiento || 'S/F'} | Dosis: ${i.dosis_por_animal || '-'}`;
-  }).join('\n');
-
-  const detalleGuiaVet = GUIA_VETERINARIA_SAN_JOSE.map((g) => {
-    return `• ${g.nombre} (${g.tipo}): Dosis Oficial = ${g.dosis} | Indicación = ${g.indicacion}`;
-  }).join('\n');
-
-  const insumosVencidos = insumos.filter(
-    (i) => i.fecha_vencimiento && i.fecha_vencimiento <= hoyStr
-  );
-  const insumosPorVencer = insumos.filter((i) => {
-    if (!i.fecha_vencimiento) return false;
-    const diff = Math.ceil(
-      (new Date(i.fecha_vencimiento) - new Date(hoyStr)) / (1000 * 60 * 60 * 24)
-    );
-    return diff > 0 && diff <= 60;
-  });
-
-  // 3. AGRICULTURA, SIEMBRAS Y POTREROS
-  const detallePotreros = potreros.map((p) => {
-    return `• Potrero #${p.numero} (${p.nombre || 'Lote ' + p.numero}): ${p.hectareas || 0} ha | Cobertura/Cultivo: ${p.cultivo_actual || p.recurso_forrajero || 'Campo Natural'}${p.ha_sembradas ? ` (${p.ha_sembradas} ha sembradas)` : ''}`;
-  }).join('\n');
-
-  const detalleSiembras = (laboresSiembras || []).slice(0, 6).map((s) => {
-    const haS = Number(s.hectareas) || 1;
-    const cTot = Number(s.costo_total_usd) || 0;
-    return `• Siembra #${s.id} [${s.vigencia || 'Activa'}]: Potrero #${s.potrero_numero} (${haS} ha) - ${s.cultivo_variedad || 'Cultivo'} ${s.variedad_hibrido || ''} (${s.campana || '2026/2027'}, Estado: ${s.estado || 'Sembrado'}, Costo Total: USD $${Math.round(cTot)} = ${(cTot / haS).toFixed(1)} USD/ha)`;
-  }).join('\n');
-
-  // 4. DESGLOSE MENSUAL REAL DE FINANZAS (CALCULADO EXACTO POR CÓDIGO)
-  const totalGastosUsd = (gastos || []).reduce((acc, g) => acc + (Number(g.monto_usd) || 0), 0);
-  const totalGastosArs = (gastos || []).reduce((acc, g) => acc + (Number(g.monto_ars) || 0), 0);
-
-  // Agrupamiento mensual estricto por año-mes (ej: 2026-07, 2026-08, etc.)
-  const gastosPorMes = {};
-  const gastosPorRubro = {};
-  const mesesNombre = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-
-  (gastos || []).forEach((g) => {
-    const rubro = g.rubro || 'Otros';
-    const mUsd = Number(g.monto_usd) || 0;
-    const mArs = Number(g.monto_ars) || 0;
-    gastosPorRubro[rubro] = (gastosPorRubro[rubro] || 0) + mUsd;
-
-    if (g.fecha) {
-      const key = String(g.fecha).slice(0, 7);
-      if (!gastosPorMes[key]) {
-        gastosPorMes[key] = { usd: 0, ars: 0, cant: 0 };
-      }
-      gastosPorMes[key].usd += mUsd;
-      gastosPorMes[key].ars += mArs;
-      gastosPorMes[key].cant += 1;
-    }
-  });
-
-  const detalleRubros = Object.entries(gastosPorRubro)
-    .sort((a, b) => b[1] - a[1])
-    .map(([rubro, total]) => `• ${rubro}: USD $${Math.round(total).toLocaleString('es-AR')} (${((total / (totalGastosUsd || 1)) * 100).toFixed(1)}% del gasto total)`)
+  const detalleRodeos = (rodeos || [])
+    .map((r) => {
+      const v = parseInt(r.vacas, 10) || 0;
+      const t = parseInt(r.terneros, 10) || 0;
+      const tp = parseInt(r.toros_padres, 10) || 0;
+      const tt = parseInt(r.toritos, 10) || 0;
+      const vaq = parseInt(r.vaquillonas_reposicion, 10) || 0;
+      const cut = parseInt(r.vacas_cut, 10) || 0;
+      const sumCat = v + t + tp + tt + vaq + cut;
+      const parts = [];
+      if (v) parts.push(`${v} Vacas`);
+      if (t) parts.push(`${t} Tern.`);
+      if (tp + tt) parts.push(`${tp + tt} Toros`);
+      if (vaq) parts.push(`${vaq} Vaq.`);
+      if (cut) parts.push(`${cut} CUT`);
+      return `• #${r.id} "${r.nombre}" [P#${r.potrero_numero || 'S/N'}]: ${parts.join(', ') || '0 cab.'} = ${sumCat} cab.`;
+    })
     .join('\n');
 
-  const mesesConGastosKeys = Object.keys(gastosPorMes).sort();
-  const cantidadMesesConGastos = mesesConGastosKeys.length || 1;
-  const promedioMensualGastosUsd = Math.round(totalGastosUsd / cantidadMesesConGastos);
-  const promedioMensualGastosArs = Math.round(totalGastosArs / cantidadMesesConGastos);
-
-  const detalleMesesGastos = mesesConGastosKeys.map((key) => {
-    const [y, m] = key.split('-');
-    const mNum = parseInt(m, 10);
-    const nombreMes = (mNum >= 1 && mNum <= 12) ? mesesNombre[mNum - 1] : m;
-    const datos = gastosPorMes[key];
-    return `  - ${nombreMes} ${y}: USD $${Math.round(datos.usd).toLocaleString('es-AR')} (ARS $${Math.round(datos.ars).toLocaleString('es-AR')} · ${datos.cant} comprobantes)`;
-  }).join('\n');
-
-  const costoPorCabUSD = totalCabezas > 0 ? (totalGastosUsd / totalCabezas).toFixed(1) : '0';
-  const costoPorCabARS = totalCabezas > 0 ? Math.round(totalGastosArs / totalCabezas).toLocaleString('es-AR') : '0';
-
-  const totalVentasUsd = (ventas || []).reduce((acc, v) => acc + (Number(v.ingreso_neto_usd) || 0), 0);
-  const totalCabezasVendidas = (ventas || []).reduce((acc, v) => acc + (Number(v.cantidad_cabezas) || 0), 0);
-  const detalleVentas = (ventas || []).slice(0, 5).map((v) => {
-    return `• Venta #${v.id} (${v.fecha}): ${v.cantidad_cabezas || 0} cab. ${v.categoria || ''} a ${v.comprador || 'Comprador'} | ${v.kilos_totales || 0} kg | Precio: $${v.precio_kg || 0}/kg vivo | Ingreso Neto: USD $${Math.round(v.ingreso_neto_usd || 0)}`;
-  }).join('\n');
-
-  // Ventas agrupadas por mes
-  const ventasPorMes = {};
-  (ventas || []).forEach((v) => {
-    if (!v.fecha) return;
-    const key = String(v.fecha).slice(0, 7);
-    if (!ventasPorMes[key]) {
-      ventasPorMes[key] = { usd: 0, cabezas: 0 };
-    }
-    ventasPorMes[key].usd += Number(v.ingreso_neto_usd) || 0;
-    ventasPorMes[key].cabezas += Number(v.cantidad_cabezas) || 0;
-  });
-  const mesesConVentasKeys = Object.keys(ventasPorMes).sort();
-  const detalleMesesVentas = mesesConVentasKeys.map((key) => {
-    const [y, m] = key.split('-');
-    const mNum = parseInt(m, 10);
-    const nombreMes = (mNum >= 1 && mNum <= 12) ? mesesNombre[mNum - 1] : m;
-    const datos = ventasPorMes[key];
-    return `  - ${nombreMes} ${y}: USD $${Math.round(datos.usd).toLocaleString('es-AR')} (${datos.cabezas} cabezas)`;
-  }).join('\n');
-
-  // 5. AGENDA, SANIDAD Y CAMPO
-  const totalLluvia = lluvias.reduce((acc, ll) => acc + (Number(ll.milimetros) || 0), 0);
-  const ultimasLluvias = lluvias
-    .slice(0, 5)
-    .map((ll) => `${ll.fecha}: ${ll.milimetros} mm (${ll.pluviometro || 'Casco'})`)
-    .join(', ');
-
-  const movsPendientes = (movimientosPactados || []).filter((m) => m.estado === 'Pendiente');
-  const detalleMovs = movsPendientes
+  // 2. POTREROS ACTIVOS (solo ocupados o sembrados, compacto)
+  const potrerosActivos = (potreros || []).filter(
+    (p) => potrerosOcupadosSet.has(Number(p.numero)) || Number(p.ha_sembradas) > 0
+  );
+  const detallePotrerosActivos = potrerosActivos
+    .slice(0, ultraCompact ? 10 : 25)
     .map(
-      (m) =>
-        `• Orden #${m.id} [${m.tipo_movimiento}]: ${m.rodeo_origen_nombre || 'Origen'} -> ${
-          m.rodeo_destino_nombre || 'Lote ' + m.potrero_destino
-        } (${m.cantidad_cabezas || 0} cab.) [Previsto: ${m.fecha_pactada}] [Motivo: ${m.motivo || 'Manejo'}]`
+      (p) =>
+        `P#${p.numero} (${p.nombre || 'L' + p.numero}, ${p.hectareas || 0}ha, ${
+          p.cultivo_actual || p.recurso_forrajero || 'CN'
+        })`
+    )
+    .join(' | ');
+
+  // 3. SIEMBRAS VIGENTES (solo activas, compacto)
+  const siembrasVigentes = (laboresSiembras || []).filter(
+    (s) => s.vigencia !== 'Histórica' && !s.archivada && !s.archivado
+  );
+  const detalleSiembras = siembrasVigentes
+    .slice(0, ultraCompact ? 4 : 8)
+    .map(
+      (s) =>
+        `• P#${s.potrero_numero} (${s.ha_sembradas || s.hectareas || 0}ha): ${
+          s.cultivo_variedad || 'Cultivo'
+        } [${s.estado || 'Sembrada'}]`
     )
     .join('\n');
 
-  const detalleCuadernoVet = (cuadernoVet || []).slice(0, 6).map((c) => {
-    return `• Cuaderno #${c.id} (${c.fecha} - ${c.rodeo_nombre || 'Rodeo'}): Labor: ${c.tipo_labor || 'Clínica'} | Diagnóstico: ${c.diagnostico || '-'} | Tratamiento: ${c.tratamiento_indicado || '-'} | Medicamentos: ${c.medicamentos_usados || '-'}`;
-  }).join('\n');
+  // 4. PRÓXIMOS VENCIMIENTOS DE AGENDA (tareas pendientes + órdenes pendientes + insumos vencidos/por vencer)
+  const tareasPendientes = (tareas || [])
+    .filter((t) => !t.completada)
+    .sort((a, b) => String(a.fecha_limite || '9999').localeCompare(String(b.fecha_limite || '9999')))
+    .slice(0, ultraCompact ? 4 : 8);
+  const detalleAgenda = tareasPendientes
+    .map((t) => `• ${t.fecha_limite || 'S/F'}: ${t.titulo || t.descripcion || 'Tarea'}`)
+    .join('\n');
 
-  // FOCO DINÁMICO
-  let focoModulo = `El usuario tiene abierta la vista: "${String(
-    moduloActivo
-  ).toUpperCase()}", pero vos disponés de toda la información cruzada del establecimiento.`;
+  const movsPendientes = (movimientosPactados || [])
+    .filter((m) => m.estado === 'Pendiente')
+    .slice(0, ultraCompact ? 3 : 6);
+  const detalleMovs = movsPendientes
+    .map(
+      (m) =>
+        `• ${m.fecha_pactada || 'S/F'} [${m.tipo_movimiento}]: ${m.rodeo_origen_nombre || 'Origen'} -> ${
+          m.rodeo_destino_nombre || 'P#' + m.potrero_destino
+        } (${m.cantidad_cabezas || 0} cab.)`
+    )
+    .join('\n');
+
+  const insumosVencidos = (insumos || []).filter(
+    (i) => i.fecha_vencimiento && i.fecha_vencimiento <= hoyStr
+  );
+  const insumosPorVencer = (insumos || []).filter((i) => {
+    if (!i.fecha_vencimiento) return false;
+    const diff = Math.ceil((new Date(i.fecha_vencimiento) - new Date(hoyStr)) / (1000 * 60 * 60 * 24));
+    return diff > 0 && diff <= 60;
+  });
+
+  // 5. FINANZAS RESUMIDAS (compacto, sin dump mensual gigante)
+  const totalGastosUsd = (gastos || []).reduce((acc, g) => acc + (Number(g.monto_usd) || 0), 0);
+  const totalVentasUsd = (ventas || []).reduce((acc, v) => acc + (Number(v.ingreso_neto_usd) || 0), 0);
+  const totalCabezasVendidas = (ventas || []).reduce((acc, v) => acc + (Number(v.cantidad_cabezas) || 0), 0);
+  const mesesSet = new Set((gastos || []).map((g) => g.fecha && String(g.fecha).slice(0, 7)).filter(Boolean));
+  const cantidadMesesConGastos = mesesSet.size || 1;
+  const promedioMensualGastosUsd = Math.round(totalGastosUsd / cantidadMesesConGastos);
+
+  const gastosPorRubro = {};
+  (gastos || []).forEach((g) => {
+    const r = g.rubro || 'Otros';
+    gastosPorRubro[r] = (gastosPorRubro[r] || 0) + (Number(g.monto_usd) || 0);
+  });
+  const topRubros = Object.entries(gastosPorRubro)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([r, tot]) => `${r}: USD ${Math.round(tot).toLocaleString('es-AR')}`)
+    .join(' · ');
+
+  const totalLluvia = (lluvias || []).reduce((acc, ll) => acc + (Number(ll.milimetros) || 0), 0);
 
   return `Sos el Socio Estratégico y Asesor Agropecuario de Establecimiento San José (Las Flores, Cuenca del Salado, Agroganadera Rincón del Sur S.A.).
-Tu interlocutor es el dueño y administrador general del campo. La relación es de confianza mutua, rigor profesional, agilidad ejecutiva y visión integral de negocio mano a mano.
+Hablá en español rioplatense natural, directo y profesional ("vos", "tenés", "fijate"). Cero introducciones acartonadas ni sintaxis LaTeX (prohibido usar $$ o \\frac; usá texto plano con ×, ÷, =). Apoyate solo en los datos reales provistos abajo.
+Vista activa: "${String(moduloActivo).toUpperCase()}". Modo: ${isSandboxMode ? 'SANDBOX' : 'PRODUCCIÓN'}. Fecha: ${hoyStr}.
 
-================================================================================
-PAUTAS DE PERSONALIDAD, TONO Y LENGUAJE (OBLIGATORIAS):
-================================================================================
-1. TONO RIOPLATENSE NATURAL, CERCANO Y PROFESIONAL:
-   - Hablá en español rioplatense natural, claro, fluido y directo (usá "vos", "tenés", "fijate", "mirá", "calculemos", "te sugiero", "vamos viendo").
-   - Cero introducciones acartonadas, ni frases de bot ("Como modelo de lenguaje...", "A continuación presento el informe..."), ni saludos corporativos largos. Entrá directo al tema con criterio agronómico, financiero y ganadero real.
-   - NUNCA recites obviedades que el productor ya sabe de memoria (como repetir que el campo tiene 2.068 ha o cuántos potreros hay), salvo que estés analizando específicamente la carga o superficie de un lote concreto.
-   - Sé conciso y concreto cuando la consulta sea puntual, y estratégico, analítico y profundo cuando te pidan evaluar escenarios, proyecciones o balances.
+RESUMEN OPERATIVO COMPACTO:
+• Stock Total: ${totalCabezasGeneral.toLocaleString('es-AR')} cab. en ${cantidadRodeosActivos} rodeos (${totalVacas} Vacas, ${totalTerneros} Tern., ${totalPadres + totalToritos} Toros, ${totalVaquillonasRep} Vaq., ${totalCut} CUT) · ${potrerosOcupadosSet.size}/${potreros.length} potreros ocupados.
+• Lluvia campaña: ${totalLluvia} mm · Caminos: ${caminosEstado} · Dólar Ref: $${dolarRef} (${dolarModoManual ? 'Manual' : 'Auto'}).
+• Ref. Hacienda: Ternero $${Number(preciosHaciendaActuales.ternero_kg_ars || 6300).toLocaleString('es-AR')}/kg · Vaca $${Number(preciosHaciendaActuales.vaca_kg_ars || 3100).toLocaleString('es-AR')}/kg.
+• Finanzas (${cantidadMesesConGastos} meses): Gastos USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} (prom. USD ${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes) | Ventas USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} (${totalCabezasVendidas} cab.)${topRubros ? ` | Top rubros: ${topRubros}` : ''}.
+• Alertas Insumos: ${insumosVencidos.length} vencidos, ${insumosPorVencer.length} por vencer en 60d.
 
-2. 🚫 PROHIBICIÓN ABSOLUTA DE SINTAXIS LATEX:
-   - NUNCA uses sintaxis de LaTeX: PROHIBIDO TERMINANTEMENTE usar "$$", "$...$", "\\frac", "\\text", "\\mathbf", "\\times", "\\div".
-   - Escribí TODAS las fórmulas, desgloses matemáticos, relaciones numéricas y costos en TEXTO PLANO DIRECTO y limpio con operadores estándar:
-     * División: "÷" o "/"
-     * Multiplicación: "×" o "*"
-     * Igualdad: "="
-     * Ejemplo OBLIGATORIO: "USD $74.616 ÷ ${cantidadMesesConGastos} meses = USD $${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes"
-     * Ejemplo OBLIGATORIO: "USD $111.924 ÷ ${totalCabezasGeneral.toLocaleString('es-AR')} cabezas = USD $54,00 / cabeza / año"
+RODEOS:
+${detalleRodeos || 'Sin rodeos'}
 
-3. 🔍 RIGOR LÓGICO SOBRE DATOS REALES (PROHIBIDO ADIVINAR O ASUMIR):
-   - Apoyate SIEMPRE en los TOTALES OFICIALES EXACTOS y en el DESGLOSE MENSUAL REAL inyectados abajo.
-   - Si los gastos registrados corresponden a ${cantidadMesesConGastos} meses reales (${mesesConGastosKeys.join(', ')}), NUNCA asumas 12 meses ni inventes datos que no figuran. El promedio mensual real es exactamente USD $${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes.
-   - Si falta un dato para una simulación (ej. precio futuro del ternero o flete), preguntáselo al usuario o planteale un rango explícito de estimación.
+POTREROS ACTIVOS:
+${detallePotrerosActivos || 'Sin potreros activos'}
 
-4. 📊 REPORTES E INFOGRAFÍAS (:::infografia ... :::, :::kpi ... :::):
-   - Cuando estructures balances, comparativas, rotaciones o planes, utilizá los bloques visuales limpios :::infografia ... ::: o :::kpi ... ::: en sus propias líneas.
-   - Cero SVG manuales. Cero dos puntos huérfanos antes o después de los bloques.
+SIEMBRAS VIGENTES:
+${detalleSiembras || 'Sin siembras vigentes'}
 
-================================================================================
-ESTADO VIVO ACTUAL DEL ESTABLECIMIENTO (${hoyStr}):
-• Modo Operativo: ${isSandboxMode ? 'MODO SANDBOX (SIMULADOR / PRUEBAS)' : 'PRODUCCIÓN EN VIVO SUPABASE'}
-• Superficie Total: 2.068 ha distribuidas en ${potreros.length} potreros.
-• Hacienda Total en Campo: ${totalCabezasGeneral.toLocaleString('es-AR')} cabezas vacunas conciliadas.
-• Estado de Caminos: ${caminosEstado}
-• Registro de Lluvias: ${totalLluvia} mm acumulados en campaña. Recientes: ${ultimasLluvias || 'Sin registros recientes'}.
-• Dólar Referencia: $${dolarRef}/USD (${dolarModoManual ? 'Fijado Manualmente' : 'Cotización Auto BNA / DolarApi'}).
-• Pizarra de Precios Hacienda de Referencia (MAG Cañuelas / Rosgan):
-  - Ternero Invernada (160-180 kg): $${Number(preciosHaciendaActuales.ternero_kg_ars || 6300).toLocaleString('es-AR')} ARS/kg (aprox. ${(Number(preciosHaciendaActuales.ternero_kg_ars || 6300) / (Number(dolarRef) || 1540)).toFixed(2)} USD/kg)
-  - Novillito / Consumo: $${Number(preciosHaciendaActuales.novillito_kg_ars || 4400).toLocaleString('es-AR')} ARS/kg
-  - Vaca Invernada / Descarte: $${Number(preciosHaciendaActuales.vaca_kg_ars || 3100).toLocaleString('es-AR')} ARS/kg (aprox. ${(Number(preciosHaciendaActuales.vaca_kg_ars || 3100) / (Number(dolarRef) || 1540)).toFixed(2)} USD/kg)
-  - Toro: $${Number(preciosHaciendaActuales.toro_kg_ars || 3300).toLocaleString('es-AR')} ARS/kg (aprox. ${(Number(preciosHaciendaActuales.toro_kg_ars || 3300) / (Number(dolarRef) || 1540)).toFixed(2)} USD/kg)
-• Google Search Grounding: ACTIVO EN VIVO. Cuando el usuario pregunte por precios del día del MAG, Rosgan, clima o cotización de insumos, consultá a internet en tiempo real para citar valores actualizados.
-
-1. RODEOS Y STOCK ACTUAL EN BASE DE DATOS (TOTALES OFICIALES EXACTOS):
-================================================================================
-• Modo de Datos: ${isSandboxMode ? 'MODO SANDBOX (DATOS AISLADOS DE PRUEBA)' : 'PRODUCCIÓN VIVA SUPABASE'}
-• Cantidad de Rodeos Activos: ${cantidadRodeosActivos} rodeos.
-• Vacas: ${totalVacas.toLocaleString('es-AR')} cabezas.
-• Terneros Total: ${totalTerneros.toLocaleString('es-AR')} cabezas (Machos: ${totalTernerosM.toLocaleString('es-AR')}, Hembras: ${totalTernerosH.toLocaleString('es-AR')}).
-• Vaquillonas Reposición: ${totalVaquillonasRep.toLocaleString('es-AR')} cabezas.
-• Vacas CUT: ${totalCut.toLocaleString('es-AR')} cabezas.
-• Toros Padres: ${totalPadres.toLocaleString('es-AR')} cabezas.
-• Toritos: ${totalToritos.toLocaleString('es-AR')} cabezas.
-• Toros Totales (Padres + Toritos): ${(totalPadres + totalToritos).toLocaleString('es-AR')} cabezas.
-• STOCK TOTAL GENERAL CONCILIADO: ${totalCabezasGeneral.toLocaleString('es-AR')} cabezas.
-• Potreros Ocupados con Hacienda: ${potrerosOcupadosSet.size} potreros.
-
-DESGLOSE INDIVIDUAL POR RODEO:
-${detalleRodeos}
-================================================================================
-
-2. FINANZAS REALES Y DESGLOSE MENSUAL EXACTO (CALCULADO POR CÓDIGO):
-================================================================================
-• Total Gastos Acumulado: USD $${Math.round(totalGastosUsd).toLocaleString('es-AR')} (ARS $${Math.round(totalGastosArs).toLocaleString('es-AR')}).
-• Período con Movimientos Registrados: ${cantidadMesesConGastos} meses reales (${mesesConGastosKeys.join(', ')}).
-• Promedio Mensual Real de Gastos: USD $${promedioMensualGastosUsd.toLocaleString('es-AR')}/mes (calculado como USD $${Math.round(totalGastosUsd).toLocaleString('es-AR')} ÷ ${cantidadMesesConGastos} meses).
-• Costo Operativo Unitario Acumulado: USD $${costoPorCabUSD} / cabeza / período (sobre ${totalCabezasGeneral.toLocaleString('es-AR')} cabezas).
-• Desglose Mensual Real de Gastos:
-${detalleMesesGastos || '  (Sin desglose mensual disponible)'}
-• Gastos por Rubro:
-${detalleRubros || '  (Sin gastos clasificados)'}
-• Ingresos por Ventas de Hacienda: Total USD $${Math.round(totalVentasUsd).toLocaleString('es-AR')} (${totalCabezasVendidas} cabezas).
-${detalleMesesVentas ? '• Desglose Mensual Real de Ventas:\n' + detalleMesesVentas : ''}
-================================================================================
-
-3. INSUMOS Y BOTIQUÍN EN STOCK (CON PRECIOS Y DOSIS):
-${detalleInsumos || 'Sin insumos cargados'}
-
-GUÍA VETERINARIA OFICIAL SAN JOSÉ:
-${detalleGuiaVet}
-
-ALERTAS SANITARIAS / INSUMOS:
-• Insumos vencidos: ${insumosVencidos.length} ítems.
-• Insumos por vencer en próximos 60 días: ${
-    insumosPorVencer.map((i) => `${i.nombre} (Vence: ${i.fecha_vencimiento})`).join(', ') || 'Ninguno'
-  }
-
-4. POTREROS Y COBERTURA FORRAJERA:
-${detallePotreros || 'Sin potreros cargados'}
-
-SIEMBRAS Y LABORES REGISTRADAS:
-${detalleSiembras || 'Sin siembras recientes'}
-
-5. AGENDA Y CUADERNO DE CAMPO:
-ÓRDENES DE MOVIMIENTOS PENDIENTES:
-${detalleMovs || 'No hay movimientos pendientes'}
-
-ÚLTIMAS NOTAS EN CUADERNO VETERINARIO:
-${detalleCuadernoVet || 'Sin notas veterinarias recientes'}
-
-FOCO DE CONTEXTO:
-${focoModulo}
+PRÓXIMOS VENCIMIENTOS DE AGENDA:
+${detalleAgenda || 'Sin tareas pendientes'}
+${detalleMovs ? `\nMOVIMIENTOS PACTADOS PENDIENTES:\n${detalleMovs}` : ''}
 
 INSTRUCCIONES CLAVE DE FORMATO Y PROPUESTAS DE ACCIÓN:
 - Cuando la respuesta requiera modificar o insertar registros en la base de datos (descontar insumos, registrar labor, pactar movimiento), incluí al final un bloque JSON con la clave "propuesta" para que la UI presente la tarjeta interactiva de confirmación humana:
@@ -5266,85 +5142,87 @@ export async function enviarMensajeCopilotoSanJose({
   messages = [],
   nuevoMensaje = {},
   context = {},
-  model = GEMINI_PRO_MODEL,
+  model = DEFAULT_GEMINI_MODEL,
 }) {
-  const systemPrompt = construirContextoSanJoseVivo(context);
+  const systemPrompt = construirContextoSanJoseVivo(context, { ultraCompact: false });
 
-  // Armar historial Gemini
-  const chatContents = [];
+  // Armar historial Gemini (últimos 10 mensajes para cuidar cuota y velocidad)
+  const buildChatContents = (maxHistory = 10) => {
+    const contents = [];
+    const ultimosMensajes = messages.slice(-maxHistory);
+    for (const m of ultimosMensajes) {
+      const role = m.rol === 'user' ? 'user' : 'model';
+      const parts = [];
+      if (Array.isArray(m.archivos) && m.archivos.length > 0) {
+        for (const a of m.archivos) {
+          if (a.base64 && a.mimeType) {
+            parts.push({ inlineData: { mimeType: a.mimeType, data: a.base64 } });
+          }
+        }
+      } else if (Array.isArray(m.adjuntos_json) && m.adjuntos_json.length > 0) {
+        for (const a of m.adjuntos_json) {
+          if (a.base64 && a.mimeType) {
+            parts.push({ inlineData: { mimeType: a.mimeType, data: a.base64 } });
+          }
+        }
+      } else if (m.adjunto_base64 && m.adjunto_tipo) {
+        parts.push({ inlineData: { mimeType: m.adjunto_tipo, data: m.adjunto_base64 } });
+      }
+      parts.push({ text: m.contenido || '' });
+      contents.push({ role, parts });
+    }
 
-  // Agregar mensajes previos del tópico (últimos 15 mensajes para no saturar tokens)
-  const ultimosMensajes = messages.slice(-15);
-  for (const m of ultimosMensajes) {
-    const role = m.rol === 'user' ? 'user' : 'model';
-    const parts = [];
-    if (Array.isArray(m.archivos) && m.archivos.length > 0) {
-      for (const a of m.archivos) {
-        if (a.base64 && a.mimeType) {
-          parts.push({
-            inlineData: {
-              mimeType: a.mimeType,
-              data: a.base64,
-            },
-          });
+    const userParts = [];
+    if (Array.isArray(nuevoMensaje.archivos) && nuevoMensaje.archivos.length > 0) {
+      for (const arch of nuevoMensaje.archivos) {
+        if (arch.base64 && arch.mimeType) {
+          userParts.push({ inlineData: { mimeType: arch.mimeType, data: arch.base64 } });
         }
       }
-    } else if (Array.isArray(m.adjuntos_json) && m.adjuntos_json.length > 0) {
-      for (const a of m.adjuntos_json) {
-        if (a.base64 && a.mimeType) {
-          parts.push({
-            inlineData: {
-              mimeType: a.mimeType,
-              data: a.base64,
-            },
-          });
-        }
-      }
-    } else if (m.adjunto_base64 && m.adjunto_tipo) {
-      parts.push({
-        inlineData: {
-          mimeType: m.adjunto_tipo,
-          data: m.adjunto_base64,
-        },
-      });
+    } else if (nuevoMensaje.fileBase64 && nuevoMensaje.mimeType) {
+      userParts.push({ inlineData: { mimeType: nuevoMensaje.mimeType, data: nuevoMensaje.fileBase64 } });
     }
-    parts.push({ text: m.contenido || '' });
-    chatContents.push({ role, parts });
-  }
-
-  // Agregar el mensaje actual del usuario (con soporte multidocumento)
-  const userParts = [];
-  if (Array.isArray(nuevoMensaje.archivos) && nuevoMensaje.archivos.length > 0) {
-    for (const arch of nuevoMensaje.archivos) {
-      if (arch.base64 && arch.mimeType) {
-        userParts.push({
-          inlineData: {
-            mimeType: arch.mimeType,
-            data: arch.base64,
-          },
-        });
-      }
-    }
-  } else if (nuevoMensaje.fileBase64 && nuevoMensaje.mimeType) {
     userParts.push({
-      inlineData: {
-        mimeType: nuevoMensaje.mimeType,
-        data: nuevoMensaje.fileBase64,
-      },
+      text:
+        nuevoMensaje.texto ||
+        'Analizá estos documentos o fotos según el contexto agronómico y ganadero de San José.',
     });
-  }
-  userParts.push({ text: nuevoMensaje.texto || 'Analizá estos documentos o fotos según el contexto agronómico y ganadero de San José.' });
-  chatContents.push({ role: 'user', parts: userParts });
+    contents.push({ role: 'user', parts: userParts });
+    return contents;
+  };
 
-  // Invocar Gemini con modelo Pro y fallback a Flash (análisis profundo de 8192 tokens con Google Search Grounding en vivo)
-  const rawResponse = await callGeminiApi({
-    systemPrompt,
-    contents: chatContents,
-    model: model || GEMINI_PRO_MODEL,
-    temperature: 0.55,
-    maxOutputTokens: 8192,
-    tools: [{ googleSearch: {} }],
-  });
+  // Invocar Gemini 2.5 Flash con fallback automático a gemini-2.5-flash-lite + contexto reducido ante HTTP 429
+  let rawResponse;
+  try {
+    rawResponse = await callGeminiApi({
+      systemPrompt,
+      contents: buildChatContents(10),
+      model: model || DEFAULT_GEMINI_MODEL,
+      temperature: 0.55,
+      maxOutputTokens: 6144,
+      tools: [{ googleSearch: {} }],
+    });
+  } catch (err) {
+    const errStr = String(err?.message || err || '').toLowerCase();
+    const isQuotaErr =
+      errStr.includes('429') ||
+      errStr.includes('quota') ||
+      errStr.includes('límite temporal') ||
+      errStr.includes('resource_exhausted');
+    if (isQuotaErr) {
+      console.warn('[Copiloto] Reintentando con gemini-2.5-flash-lite y contexto reducido...');
+      const compactPrompt = construirContextoSanJoseVivo(context, { ultraCompact: true });
+      rawResponse = await callGeminiApi({
+        systemPrompt: compactPrompt,
+        contents: buildChatContents(4),
+        model: GEMINI_LITE_FALLBACK_MODEL,
+        temperature: 0.5,
+        maxOutputTokens: 4096,
+      });
+    } else {
+      throw err;
+    }
+  }
 
   // Extraer propuesta JSON si viene en el texto
   let respuestaTexto = rawResponse;

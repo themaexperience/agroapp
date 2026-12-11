@@ -272,9 +272,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // 9. Ejecución con Google Gemini (Modelos y Fallback Resiliente)
-  const requestedModel = payload.model || 'gemini-2.5-pro';
-  const fallbackModels = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+  // 9. Ejecución con Google Gemini (Modelos Flash y Fallback Resiliente ante HTTP 429)
+  const requestedModel = payload.model || 'gemini-2.5-flash';
+  const fallbackModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
   const models = [requestedModel, ...fallbackModels].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );
@@ -354,11 +354,10 @@ export default async function handler(req, res) {
         );
 
         if (googleResponse.status === 404 || googleResponse.status === 503 || googleResponse.status === 429) {
-          if (googleResponse.status === 503 || googleResponse.status === 429) {
-            if (attempt < 1) {
-              await new Promise((resolve) => setTimeout(resolve, 1000));
-              continue;
-            }
+          // Ante 503 hacemos 1 reintento rápido; ante 429 (cuota) saltamos directo al modelo fallback
+          if (googleResponse.status === 503 && attempt < 1) {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            continue;
           }
           if (!isLastModel) {
             console.warn(`[api/gemini] Cambiando a modelo fallback ${models[i + 1]} tras error ${googleResponse.status} en ${currentModel}...`);
