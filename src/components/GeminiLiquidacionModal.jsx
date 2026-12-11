@@ -336,40 +336,62 @@ export default function GeminiLiquidacionModal({
               motivo_observaciones: `Venta a ${liq.consignataria_o_comprador} (${totalKilos} kg totales - Liquidación N° ${liq.numero_liquidacion || '-'})`,
             });
 
-            // Descontar cabezas del rodeo
-            const updatedRodeo = { ...rodeoObj };
-            liq.renglones.forEach((r) => {
+            // Descontar cabezas del rodeo de origen (incluyendo terneros sexados M/H y solo columnas válidas)
+            const updatedRodeo = {
+              vacas: Number(rodeoObj.vacas) || 0,
+              terneros: Number(rodeoObj.terneros) || 0,
+              terneros_machos: Number(rodeoObj.terneros_machos) || 0,
+              terneros_hembras: Number(rodeoObj.terneros_hembras) || 0,
+              toros_padres: Number(rodeoObj.toros_padres) || 0,
+              toritos: Number(rodeoObj.toritos) || 0,
+              vacas_cut: Number(rodeoObj.vacas_cut) || 0,
+              vaquillonas_reposicion: Number(rodeoObj.vaquillonas_reposicion) || 0,
+            };
+
+            (liq.renglones || []).forEach((r) => {
               const cat = (r.categoria || '').toLowerCase();
               const qty = Number(r.cabezas) || 0;
               if (qty <= 0) return;
 
               if (cat.includes('cut')) {
-                updatedRodeo.vacas_cut = Math.max(0, (Number(updatedRodeo.vacas_cut) || 0) - qty);
-              } else if (cat.includes('vaca')) {
-                updatedRodeo.vacas = Math.max(0, (Number(updatedRodeo.vacas) || 0) - qty);
-              } else if (cat.includes('terner')) {
-                updatedRodeo.terneros = Math.max(0, (Number(updatedRodeo.terneros) || 0) - qty);
-              } else if (cat.includes('toro') || cat.includes('padre')) {
-                updatedRodeo.toros_padres = Math.max(0, (Number(updatedRodeo.toros_padres) || 0) - qty);
-              } else if (cat.includes('torito')) {
-                updatedRodeo.toritos = Math.max(0, (Number(updatedRodeo.toritos) || 0) - qty);
+                updatedRodeo.vacas_cut = Math.max(0, updatedRodeo.vacas_cut - qty);
               } else if (cat.includes('vaquill')) {
-                updatedRodeo.vaquillonas_reposicion = Math.max(0, (Number(updatedRodeo.vaquillonas_reposicion) || 0) - qty);
-              } else if (cat.includes('novill')) {
-                updatedRodeo.novillos = Math.max(0, (Number(updatedRodeo.novillos) || 0) - qty);
+                updatedRodeo.vaquillonas_reposicion = Math.max(0, updatedRodeo.vaquillonas_reposicion - qty);
+              } else if (cat.includes('vaca')) {
+                updatedRodeo.vacas = Math.max(0, updatedRodeo.vacas - qty);
+              } else if (cat.includes('terner') || cat.includes('novill')) {
+                let rem = qty;
+                if (cat.includes('hembr')) {
+                  const takeH = Math.min(updatedRodeo.terneros_hembras, rem);
+                  updatedRodeo.terneros_hembras -= takeH;
+                  rem -= takeH;
+                  const takeM = Math.min(updatedRodeo.terneros_machos, rem);
+                  updatedRodeo.terneros_machos -= takeM;
+                } else {
+                  const takeM = Math.min(updatedRodeo.terneros_machos, rem);
+                  updatedRodeo.terneros_machos -= takeM;
+                  rem -= takeM;
+                  const takeH = Math.min(updatedRodeo.terneros_hembras, rem);
+                  updatedRodeo.terneros_hembras -= takeH;
+                }
+                updatedRodeo.terneros =
+                  updatedRodeo.terneros_machos + updatedRodeo.terneros_hembras > 0
+                    ? updatedRodeo.terneros_machos + updatedRodeo.terneros_hembras
+                    : Math.max(0, updatedRodeo.terneros - qty);
+              } else if (cat.includes('torito')) {
+                updatedRodeo.toritos = Math.max(0, updatedRodeo.toritos - qty);
+              } else if (cat.includes('toro') || cat.includes('padre')) {
+                updatedRodeo.toros_padres = Math.max(0, updatedRodeo.toros_padres - qty);
+              } else {
+                updatedRodeo.vacas = Math.max(0, updatedRodeo.vacas - qty);
               }
             });
 
             await supabase
               .from('rodeos')
               .update({
-                vacas: updatedRodeo.vacas,
-                terneros: updatedRodeo.terneros,
-                toros_padres: updatedRodeo.toros_padres,
-                toritos: updatedRodeo.toritos,
-                vacas_cut: updatedRodeo.vacas_cut,
-                vaquillonas_reposicion: updatedRodeo.vaquillonas_reposicion,
-                novillos: updatedRodeo.novillos,
+                ...updatedRodeo,
+                fecha_actualizacion: liq.fecha || new Date().toISOString().slice(0, 10),
               })
               .eq('id', rodeoObj.id);
           }

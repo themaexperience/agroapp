@@ -585,7 +585,7 @@ export default function VentasView({
         totalNetoArsLote += ventaRecord.ingreso_neto_ars;
         totalNetoUsdLote += ventaRecord.ingreso_neto_usd;
 
-        // 2. Si descuenta stock y seleccionó rodeo, registrar movimiento y descontar stock
+        // 2. Si descuenta stock y seleccionó rodeo, registrar único movimiento vinculado y descontar stock real
         if (item.descontar_stock && item.rodeo_nombre && ventaRecord.cantidad_cabezas > 0) {
           const rodeoObj = rodeos.find((r) => r.nombre === item.rodeo_nombre);
           if (rodeoObj) {
@@ -601,36 +601,58 @@ export default function VentasView({
               motivo_observaciones: `Venta a ${item.comprador} (${item.kilos_totales} kg totales - Liq. N° ${item.nro_comprobante})`,
             });
 
-            // Descuento según categoría
-            const catLower = item.categoria.toLowerCase();
+            // Descuento exacto según categoría (incluyendo terneros sexados M/H para no desfasar stock)
+            const catLower = String(item.categoria || '').toLowerCase();
             const qty = ventaRecord.cantidad_cabezas;
-            const updated = { ...rodeoObj };
+            const updated = {
+              vacas: Number(rodeoObj.vacas) || 0,
+              terneros: Number(rodeoObj.terneros) || 0,
+              terneros_machos: Number(rodeoObj.terneros_machos) || 0,
+              terneros_hembras: Number(rodeoObj.terneros_hembras) || 0,
+              toros_padres: Number(rodeoObj.toros_padres) || 0,
+              toritos: Number(rodeoObj.toritos) || 0,
+              vacas_cut: Number(rodeoObj.vacas_cut) || 0,
+              vaquillonas_reposicion: Number(rodeoObj.vaquillonas_reposicion) || 0,
+            };
 
             if (catLower.includes('cut')) {
-              updated.vacas_cut = Math.max(0, (Number(updated.vacas_cut) || 0) - qty);
-            } else if (catLower.includes('vaca')) {
-              updated.vacas = Math.max(0, (Number(updated.vacas) || 0) - qty);
-            } else if (catLower.includes('terner')) {
-              updated.terneros = Math.max(0, (Number(updated.terneros) || 0) - qty);
-            } else if (catLower.includes('toro') || catLower.includes('padre')) {
-              updated.toros_padres = Math.max(0, (Number(updated.toros_padres) || 0) - qty);
-            } else if (catLower.includes('torito')) {
-              updated.toritos = Math.max(0, (Number(updated.toritos) || 0) - qty);
+              updated.vacas_cut = Math.max(0, updated.vacas_cut - qty);
             } else if (catLower.includes('vaquill')) {
-              updated.vaquillonas_reposicion = Math.max(0, (Number(updated.vaquillonas_reposicion) || 0) - qty);
+              updated.vaquillonas_reposicion = Math.max(0, updated.vaquillonas_reposicion - qty);
+            } else if (catLower.includes('vaca')) {
+              updated.vacas = Math.max(0, updated.vacas - qty);
+            } else if (catLower.includes('terner') || catLower.includes('novill')) {
+              let rem = qty;
+              if (catLower.includes('hembr')) {
+                const takeH = Math.min(updated.terneros_hembras, rem);
+                updated.terneros_hembras -= takeH;
+                rem -= takeH;
+                const takeM = Math.min(updated.terneros_machos, rem);
+                updated.terneros_machos -= takeM;
+              } else {
+                const takeM = Math.min(updated.terneros_machos, rem);
+                updated.terneros_machos -= takeM;
+                rem -= takeM;
+                const takeH = Math.min(updated.terneros_hembras, rem);
+                updated.terneros_hembras -= takeH;
+              }
+              updated.terneros =
+                updated.terneros_machos + updated.terneros_hembras > 0
+                  ? updated.terneros_machos + updated.terneros_hembras
+                  : Math.max(0, updated.terneros - qty);
+            } else if (catLower.includes('torito')) {
+              updated.toritos = Math.max(0, updated.toritos - qty);
+            } else if (catLower.includes('toro') || catLower.includes('padre')) {
+              updated.toros_padres = Math.max(0, updated.toros_padres - qty);
             } else {
-              updated.vacas = Math.max(0, (Number(updated.vacas) || 0) - qty);
+              updated.vacas = Math.max(0, updated.vacas - qty);
             }
 
             await supabase
               .from('rodeos')
               .update({
-                vacas: updated.vacas,
-                terneros: updated.terneros,
-                toros_padres: updated.toros_padres,
-                toritos: updated.toritos,
-                vacas_cut: updated.vacas_cut,
-                vaquillonas_reposicion: updated.vaquillonas_reposicion,
+                ...updated,
+                fecha_actualizacion: item.fecha || new Date().toISOString().slice(0, 10),
               })
               .eq('id', rodeoObj.id);
           }
@@ -739,7 +761,7 @@ export default function VentasView({
 
       if (errVenta) throw errVenta;
 
-      // Descuento de stock si aplica
+      // Descuento de stock si aplica (único movimiento vinculado al rodeo de origen)
       if (manualForm.descontar_stock && manualForm.rodeo_nombre && cab > 0) {
         const rodeoObj = rodeos.find((r) => r.nombre === manualForm.rodeo_nombre);
         if (rodeoObj) {
@@ -755,25 +777,56 @@ export default function VentasView({
             motivo_observaciones: `Venta manual a ${manualForm.comprador}`,
           });
 
-          const catLower = manualForm.categoria.toLowerCase();
-          const updated = { ...rodeoObj };
+          const catLower = String(manualForm.categoria || '').toLowerCase();
+          const updated = {
+            vacas: Number(rodeoObj.vacas) || 0,
+            terneros: Number(rodeoObj.terneros) || 0,
+            terneros_machos: Number(rodeoObj.terneros_machos) || 0,
+            terneros_hembras: Number(rodeoObj.terneros_hembras) || 0,
+            toros_padres: Number(rodeoObj.toros_padres) || 0,
+            toritos: Number(rodeoObj.toritos) || 0,
+            vacas_cut: Number(rodeoObj.vacas_cut) || 0,
+            vaquillonas_reposicion: Number(rodeoObj.vaquillonas_reposicion) || 0,
+          };
+
           if (catLower.includes('cut')) {
-            updated.vacas_cut = Math.max(0, (Number(updated.vacas_cut) || 0) - cab);
+            updated.vacas_cut = Math.max(0, updated.vacas_cut - cab);
+          } else if (catLower.includes('vaquill')) {
+            updated.vaquillonas_reposicion = Math.max(0, updated.vaquillonas_reposicion - cab);
           } else if (catLower.includes('vaca')) {
-            updated.vacas = Math.max(0, (Number(updated.vacas) || 0) - cab);
-          } else if (catLower.includes('terner')) {
-            updated.terneros = Math.max(0, (Number(updated.terneros) || 0) - cab);
-          } else if (catLower.includes('toro')) {
-            updated.toros_padres = Math.max(0, (Number(updated.toros_padres) || 0) - cab);
+            updated.vacas = Math.max(0, updated.vacas - cab);
+          } else if (catLower.includes('terner') || catLower.includes('novill')) {
+            let rem = cab;
+            if (catLower.includes('hembr')) {
+              const takeH = Math.min(updated.terneros_hembras, rem);
+              updated.terneros_hembras -= takeH;
+              rem -= takeH;
+              const takeM = Math.min(updated.terneros_machos, rem);
+              updated.terneros_machos -= takeM;
+            } else {
+              const takeM = Math.min(updated.terneros_machos, rem);
+              updated.terneros_machos -= takeM;
+              rem -= takeM;
+              const takeH = Math.min(updated.terneros_hembras, rem);
+              updated.terneros_hembras -= takeH;
+            }
+            updated.terneros =
+              updated.terneros_machos + updated.terneros_hembras > 0
+                ? updated.terneros_machos + updated.terneros_hembras
+                : Math.max(0, updated.terneros - cab);
+          } else if (catLower.includes('torito')) {
+            updated.toritos = Math.max(0, updated.toritos - cab);
+          } else if (catLower.includes('toro') || catLower.includes('padre')) {
+            updated.toros_padres = Math.max(0, updated.toros_padres - cab);
+          } else {
+            updated.vacas = Math.max(0, updated.vacas - cab);
           }
 
           await supabase
             .from('rodeos')
             .update({
-              vacas: updated.vacas,
-              terneros: updated.terneros,
-              toros_padres: updated.toros_padres,
-              vacas_cut: updated.vacas_cut,
+              ...updated,
+              fecha_actualizacion: manualForm.fecha || new Date().toISOString().slice(0, 10),
             })
             .eq('id', rodeoObj.id);
         }

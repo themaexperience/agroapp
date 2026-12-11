@@ -3814,10 +3814,7 @@ export default function RodeosCaravanasView({
         `Planilla_Recuento_Rodeos_SanJose_${fechaOperacion || new Date().toISOString().slice(0, 10)}.pdf`
       );
 
-      // Guardar automáticamente el nuevo snapshot como línea base para la próxima
-      await handleSavePlanillaSnapshot('export_pdf');
-
-      notify('Planilla de Recuento de Campo (PDF) generada y corte guardado con éxito.', 'success');
+      notify('Planilla de Recuento de Campo (PDF) generada con éxito.', 'success');
     } catch (err) {
       notify(`Error al exportar PDF de rodeos: ${err.message}`, 'error');
     }
@@ -7945,13 +7942,60 @@ export default function RodeosCaravanasView({
                 const snapDate = new Date(snap.fecha_corte);
                 const nextDate = nextSnap ? new Date(nextSnap.fecha_corte) : null;
 
-                // Movimientos ocurridos entre este snapshot y el anterior cronológico (nextSnap)
+                // Normalizar fecha local (Argentina) YYYY-MM-DD para evitar desfases UTC vs. hora local
+                const toLocalDayIso = (dObj) => {
+                  if (!dObj || Number.isNaN(dObj.getTime())) return '';
+                  try {
+                    const parts = new Intl.DateTimeFormat('en-CA', {
+                      timeZone: 'America/Argentina/Buenos_Aires',
+                      year: 'numeric',
+                      month: '2-digit',
+                      day: '2-digit',
+                    }).format(dObj);
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(parts)) return parts;
+                  } catch {}
+                  const offset = dObj.getTimezoneOffset() * 60000;
+                  return new Date(dObj.getTime() - offset).toISOString().slice(0, 10);
+                };
+
+                const snapDay = toLocalDayIso(snapDate);
+                const prevSnapDay = nextDate ? toLocalDayIso(nextDate) : null;
+
+                // Movimientos ocurridos entre el corte anterior (nextSnap) y este corte (snap)
                 const movsPeriodo = (movimientosHacienda || []).filter((m) => {
-                  if (!m.fecha) return false;
-                  const mTime = new Date(m.fecha.includes('T') ? m.fecha : `${m.fecha}T23:59:59Z`).getTime();
-                  const sTime = snapDate.getTime();
-                  if (mTime > sTime) return false;
-                  if (nextDate && mTime <= nextDate.getTime()) return false;
+                  const mDay = getNormalizedDateStr(m);
+                  if (!mDay || mDay === '1970-01-01') return false;
+
+                  const mCreatedTs = m.created_at ? new Date(m.created_at).getTime() : null;
+                  const hasCreatedTs = mCreatedTs != null && !Number.isNaN(mCreatedTs);
+
+                  // 1. Límite superior (este corte): incluir todo movimiento con fecha <= día del corte
+                  if (mDay > snapDay) return false;
+                  if (mDay === snapDay && hasCreatedTs) {
+                    // Si se creó en el mismo día pero después de guardar este corte, corresponde al siguiente período
+                    const createdDay = toLocalDayIso(new Date(mCreatedTs));
+                    if (createdDay === snapDay && mCreatedTs > snapDate.getTime() + 5000) {
+                      return false;
+                    }
+                  }
+
+                  // 2. Límite inferior (corte anterior cronológico): excluir lo que ya pertenecía al corte previo
+                  if (nextDate && prevSnapDay) {
+                    if (mDay < prevSnapDay) return false;
+                    if (mDay === prevSnapDay) {
+                      if (hasCreatedTs) {
+                        const createdDay = toLocalDayIso(new Date(mCreatedTs));
+                        if (createdDay === prevSnapDay && mCreatedTs <= nextDate.getTime() + 5000) {
+                          return false;
+                        }
+                        if (createdDay < prevSnapDay) return false;
+                      } else {
+                        // Sin timestamp exacto, un movimiento del día del corte anterior ya quedó incluido en ese corte
+                        return false;
+                      }
+                    }
+                  }
+
                   return true;
                 });
 
