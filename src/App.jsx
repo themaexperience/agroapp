@@ -519,12 +519,22 @@ export default function App() {
         supabase.from('movimientos_hacienda').select('*').order('fecha', { ascending: false }).order('id', { ascending: false }),
         supabase.from('eventos_sanitarios').select('*').order('id', { ascending: true }),
         (async () => {
-          const { data: p1, error: e1 } = await supabase.from('animales').select('*').range(0, 999).order('id', { ascending: true });
-          if (e1) return { data: null, error: e1 };
-          if (!p1 || p1.length < 1000) return { data: p1 || [], error: null };
-          const { data: p2, error: e2 } = await supabase.from('animales').select('*').range(1000, 2499).order('id', { ascending: true });
-          if (e2) return { data: p1, error: null };
-          return { data: [...p1, ...(p2 || [])], error: null };
+          const all = [];
+          const step = 1000;
+          for (let offset = 0; offset < 10000; offset += step) {
+            const { data: pageData, error: pageErr } = await supabase
+              .from('animales')
+              .select('*')
+              .range(offset, offset + step - 1)
+              .order('id', { ascending: true });
+            if (pageErr) {
+              return offset === 0 ? { data: null, error: pageErr } : { data: all, error: null };
+            }
+            if (!pageData || pageData.length === 0) break;
+            all.push(...pageData);
+            if (pageData.length < step) break;
+          }
+          return { data: all, error: null };
         })(),
         supabase
           .from('cajas_caravanas')

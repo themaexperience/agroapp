@@ -1,0 +1,2323 @@
+// src/components/CaravanasPadronView.jsx
+// Módulo de Caravanas Rediseñado:
+// 1. Carga de Compras / Stock Inicial (Cajas de 25 / 50 / Rango manual)
+// 2. Padrón General de Caravanas (KPIs + Cajas/Rangos + Tabla unificada)
+// 3. Dos acciones en lote sin trabas:
+//    - Acción A: Asignar / Colocar en Rodeo
+//    - Acción B: Registrar Salida / Venta / Baja (SENASA) sin bloqueo ("se ponen y se van")
+
+import React, { useState, useMemo, useEffect } from 'react';
+import * as XLSX from 'xlsx';
+import {
+  Package,
+  Tag,
+  ArrowRightLeft,
+  Plus,
+  Search,
+  Trash2,
+  X,
+  CheckCircle2,
+  FileDown,
+  FileText,
+  ChevronDown,
+  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  AlertCircle,
+  Loader2,
+  Send,
+  LogOut,
+  Filter,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { formatFechaAR, getLocalTodayIso } from '../utils/dateHelper';
+import {
+  computeHastaFromDesde,
+  computeNextDesde,
+  countRange,
+  expandCaravanaRange,
+  parsePastedCaravanas,
+  isCaravanaInRange,
+  getEstadoCaravanaCanonico,
+  getMotivoBajaLabel,
+  RODEO_CATEGORY_COLUMNS,
+  getRodeoTotalCabezas,
+  buildRodeoDescuentoPatch,
+} from '../utils/caravanasHelper';
+
+const PAGE_SIZE = 50;
+
+export default function CaravanasPadronView({
+  animales = [],
+  cajasCaravanas = [],
+  rodeos = [],
+  fechaOperacion,
+  onRefresh,
+  notify,
+  confirmAction,
+  initialRodeoFilter = 'TODOS',
+  initialAction = null,
+  onClearInitialAction,
+  onExportAuditoriaPdf,
+  onExportAuditoriaExcel,
+}) {
+  const todayIso = fechaOperacion || getLocalTodayIso();
+
+  // Filtros del Padrón General
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'DISPONIBLE' | 'COLOCADA' | 'BAJA'
+  const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
+  const [filterCajaId, setFilterCajaId] = useState(null);
+  const [showCajasPanel, setShowCajasPanel] = useState(true);
+  const [page, setPage] = useState(1);
+
+  // Selección rápida de filas del padrón
+  const [selectedCodes, setSelectedCodes] = useState([]);
+
+  // Estado de modales
+  const [activeModal, setActiveModal] = useState(null); // null | 'compra' | 'colocar' | 'baja'
+  const [saving, setSaving] = useState(false);
+
+  // =========================================================================
+  // ESTADO MODAL 1: REGISTRAR COMPRA / CAJAS (Múltiples cajas 25/50/manual)
+  // =========================================================================
+  const [compraMeta, setCompraMeta] = useState({
+    fecha_compra: todayIso,
+    lote_etiqueta: '',
+    marca: 'Allflex SENASA',
+    proveedor: '',
+    cuig: 'JS307',
+  });
+  const [compraRows, setCompraRows] = useState([]);
+
+  // =========================================================================
+  // ESTADO MODAL 2 (ACCIÓN A): ASIGNAR / COLOCAR EN RODEO
+  // =========================================================================
+  const [colocarMode, setColocarMode] = useState('caja'); // 'caja' | 'rango' | 'lista'
+  const [colocarForm, setColocarForm] = useState({
+    caja_id: '',
+    caja_cantidad_parcial: '', // vacío = todas las disponibles de la caja
+    desde: '',
+    hasta: '',
+    lista_texto: '',
+    rodeo_id: '',
+    fecha_colocacion: todayIso,
+    observaciones: '',
+  });
+
+  // =========================================================================
+  // ESTADO MODAL 3 (ACCIÓN B): REGISTRAR SALIDA / VENTA / BAJA (SENASA)
+  // =========================================================================
+  const [bajaMode, setBajaMode] = useState('lista'); // 'lista' | 'rango'
+  const [bajaForm, setBajaForm] = useState({
+    lista_texto: '',
+    desde: '',
+    hasta: '',
+    fecha: todayIso,
+    motivo: 'Venta / DTe', // 'Venta / DTe' | 'Muerte' | 'Traslado'
+    dte_numero: '',
+    rodeo_id: '',
+    descontar_rodeo: true,
+    categoria_descuento: '',
+    observaciones: '',
+  });
+
+  // Sincronizar filtro de rodeo inicial si viene desde la tabla de Rodeos
+  useEffect(() => {
+    if (initialRodeoFilter && initialRodeoFilter !== 'TODOS') {
+      setFilterRodeo(initialRodeoFilter);
+      setFilterEstado('COLOCADA');
+      setPage(1);
+    }
+  }, [initialRodeoFilter]);
+
+  // Abrir acción inicial si viene disparada desde un rodeo (ej. badge con 0 caravanas)
+  useEffect(() => {
+    if (!initialAction) return;
+    if (initialAction.type === 'colocar') {
+      openColocarModal({ rodeo: initialAction.rodeo || null });
+    } else if (initialAction.type === 'compra') {
+      openCompraModal();
+    } else if (initialAction.type === 'baja') {
+      openBajaModal();
+    }
+    onClearInitialAction?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAction]);
+
+  // Resetear página cuando cambian filtros
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, filterEstado, filterRodeo, filterCajaId]);
+
+  // =========================================================================
+  // CÁLCULOS PRINCIPALES: MAPA DEL PADRÓN, CAJAS ENRIQUECIDAS Y KPIs
+  // =========================================================================
+  const animalesByCode = useMemo(() => {
+    const map = new Map();
+    for (const a of animales || []) {
+      const key = String(a.caravana || '').trim().toUpperCase();
+      if (key) map.set(key, a);
+    }
+    return map;
+  }, [animales]);
+
+  // Enriquecer cada caja con conteo real del Padrón
+  const cajasEnriquecidas = useMemo(() => {
+    return (cajasCaravanas || []).map((caja) => {
+      const matched = (animales || []).filter((a) =>
+        isCaravanaInRange(a.caravana, caja.desde, caja.hasta)
+      );
+      let disponibles = 0;
+      let colocadas = 0;
+      let bajas = 0;
+      const codigosDisponibles = [];
+
+      for (const a of matched) {
+        const st = getEstadoCaravanaCanonico(a);
+        if (st === 'DISPONIBLE') {
+          disponibles++;
+          codigosDisponibles.push(String(a.caravana).trim().toUpperCase());
+        } else if (st === 'COLOCADA') {
+          colocadas++;
+        } else {
+          bajas++;
+        }
+      }
+
+      // Compatibilidad con cajas heredadas que aún no tenían filas en `animales`
+      const total = Number(caja.cantidad) || countRange(caja.desde, caja.hasta) || matched.length;
+      if (matched.length === 0 && Number(caja.en_stock) > 0) {
+        disponibles = Number(caja.en_stock);
+      }
+
+      return {
+        ...caja,
+        _total: total,
+        _disponibles: disponibles,
+        _colocadas: colocadas,
+        _bajas: bajas,
+        _codigosDisponibles: codigosDisponibles,
+        _matchedCount: matched.length,
+      };
+    });
+  }, [cajasCaravanas, animales]);
+
+  // KPIs superiores
+  const kpis = useMemo(() => {
+    let disponiblesPadron = 0;
+    let colocadas = 0;
+    let bajas = 0;
+    const rodeosSet = new Set();
+
+    for (const a of animales || []) {
+      const st = getEstadoCaravanaCanonico(a);
+      if (st === 'DISPONIBLE') {
+        disponiblesPadron++;
+      } else if (st === 'COLOCADA') {
+        colocadas++;
+        if (a.rodeo && a.rodeo !== 'Sin asignar') rodeosSet.add(a.rodeo);
+      } else {
+        bajas++;
+      }
+    }
+
+    // Sumar stock de cajas heredadas que no tienen filas cargadas en `animales`
+    const legacyBoxStock = cajasEnriquecidas
+      .filter((c) => c._matchedCount === 0)
+      .reduce((acc, c) => acc + (c._disponibles || 0), 0);
+
+    const disponibles = disponiblesPadron + legacyBoxStock;
+    const cajasConStock = cajasEnriquecidas.filter((c) => c._disponibles > 0).length;
+
+    return {
+      disponibles,
+      cajasConStock,
+      colocadas,
+      rodeosConCaravanas: rodeosSet.size,
+      bajas,
+    };
+  }, [animales, cajasEnriquecidas]);
+
+  // Helper para asociar una caravana a su caja/lote visible
+  const getCajaLabelForAnimal = (a) => {
+    if (a.origen_planilla) return a.origen_planilla;
+    const found = cajasEnriquecidas.find((c) =>
+      isCaravanaInRange(a.caravana, c.desde, c.hasta)
+    );
+    if (found) return `Caja #${found.caja_numero}`;
+    return '—';
+  };
+
+  // Filtrado unificado del Padrón General
+  const filteredAnimales = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    const activeCaja = filterCajaId
+      ? cajasEnriquecidas.find((c) => String(c.id) === String(filterCajaId))
+      : null;
+
+    // Detectar si el buscador tiene un rango tipo "0001-0050" o "0001..0050"
+    let searchRange = null;
+    if (q) {
+      const m = q.match(/^([^\s]+?)(?:\.\.|->|→|-)([^\s]+)$/);
+      if (m && countRange(m[1], m[2]) > 0) {
+        searchRange = { desde: m[1], hasta: m[2] };
+      }
+    }
+
+    return (animales || []).filter((a) => {
+      const st = getEstadoCaravanaCanonico(a);
+      if (filterEstado !== 'TODOS' && st !== filterEstado) return false;
+
+      if (filterRodeo === 'SIN_RODEO') {
+        if (a.rodeo && a.rodeo !== 'Sin asignar') return false;
+      } else if (filterRodeo !== 'TODOS') {
+        if (String(a.rodeo || '').trim().toUpperCase() !== filterRodeo.trim().toUpperCase()) {
+          return false;
+        }
+      }
+
+      if (activeCaja) {
+        const inRange = isCaravanaInRange(a.caravana, activeCaja.desde, activeCaja.hasta);
+        const byTag = String(a.origen_planilla || '')
+          .toLowerCase()
+          .includes(`caja #${activeCaja.caja_numero}`);
+        if (!inRange && !byTag) return false;
+      }
+
+      if (q) {
+        if (searchRange) {
+          if (isCaravanaInRange(a.caravana, searchRange.desde, searchRange.hasta)) {
+            return true;
+          }
+        }
+        const hay = [
+          a.caravana,
+          a.rodeo,
+          a.origen_planilla,
+          a.dte_numero,
+          a.motivo_salida,
+          a.observaciones,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toUpperCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [animales, searchQuery, filterEstado, filterRodeo, filterCajaId, cajasEnriquecidas]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAnimales.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedAnimales = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredAnimales.slice(start, start + PAGE_SIZE);
+  }, [filteredAnimales, safePage]);
+
+  // =========================================================================
+  // SINCRONIZADOR DE STOCK DE CAJAS EN SUPABASE
+  // =========================================================================
+  async function syncCajasStockInSupabase(affectedCodes = [], newState = 'COLOCADA') {
+    if (!affectedCodes.length || !cajasCaravanas.length) return;
+    const codeSet = new Set(affectedCodes.map((c) => String(c).trim().toUpperCase()));
+
+    for (const caja of cajasCaravanas) {
+      let touchedInThisBox = 0;
+      for (const code of codeSet) {
+        if (isCaravanaInRange(code, caja.desde, caja.hasta)) {
+          touchedInThisBox++;
+        }
+      }
+      if (touchedInThisBox === 0) continue;
+
+      // Recalcular estado exacto de la caja con los registros conocidos + el cambio actual
+      const matched = (animales || []).filter((a) =>
+        isCaravanaInRange(a.caravana, caja.desde, caja.hasta)
+      );
+
+      let nuevoEnStock = 0;
+      let nuevasUsadas = 0;
+      const totalBox = Number(caja.cantidad) || countRange(caja.desde, caja.hasta) || matched.length;
+
+      if (matched.length > 0) {
+        for (const a of matched) {
+          const code = String(a.caravana).trim().toUpperCase();
+          const st = codeSet.has(code) ? newState : getEstadoCaravanaCanonico(a);
+          if (st === 'DISPONIBLE') nuevoEnStock++;
+          else nuevasUsadas++;
+        }
+      } else {
+        // Caja heredada sin filas previas
+        const prevStock = Number(caja.en_stock) || 0;
+        const delta = newState === 'DISPONIBLE' ? touchedInThisBox : -touchedInThisBox;
+        nuevoEnStock = Math.max(0, Math.min(totalBox, prevStock + delta));
+        nuevasUsadas = Math.max(0, totalBox - nuevoEnStock);
+      }
+
+      try {
+        await supabase
+          .from('cajas_caravanas')
+          .update({ en_stock: nuevoEnStock, usadas: nuevasUsadas })
+          .eq('id', caja.id);
+      } catch (err) {
+        console.warn('Error sincronizando stock de caja:', caja.caja_numero, err);
+      }
+    }
+  }
+
+  // =========================================================================
+  // APERTURA Y LÓGICA MODAL 1: REGISTRAR COMPRA / CAJAS
+  // =========================================================================
+  function getNextCajaNumero() {
+    const maxNum = (cajasCaravanas || []).reduce(
+      (max, c) => Math.max(max, parseInt(c.caja_numero, 10) || 0),
+      0
+    );
+    return maxNum + 1;
+  }
+
+  function openCompraModal() {
+    const startNum = getNextCajaNumero();
+    setCompraMeta({
+      fecha_compra: todayIso,
+      lote_etiqueta: `Compra ${formatFechaAR(todayIso)}`,
+      marca: 'Allflex SENASA',
+      proveedor: '',
+      cuig: 'JS307',
+    });
+    setCompraRows([
+      {
+        uid: `row-${Date.now()}-1`,
+        caja_numero: startNum,
+        tipo: '50', // '50' | '25' | 'manual'
+        desde: '',
+        hasta: '',
+      },
+    ]);
+    setActiveModal('compra');
+  }
+
+  function updateCompraRow(uid, patch) {
+    setCompraRows((prev) =>
+      prev.map((row) => {
+        if (row.uid !== uid) return row;
+        const next = { ...row, ...patch };
+        if (next.tipo === '50') {
+          next.hasta = next.desde ? computeHastaFromDesde(next.desde, 50) : '';
+        } else if (next.tipo === '25') {
+          next.hasta = next.desde ? computeHastaFromDesde(next.desde, 25) : '';
+        }
+        return next;
+      })
+    );
+  }
+
+  function addCompraRow(correlativa = true) {
+    setCompraRows((prev) => {
+      const last = prev[prev.length - 1];
+      const nextNum =
+        prev.reduce((m, r) => Math.max(m, parseInt(r.caja_numero, 10) || 0), getNextCajaNumero() - 1) +
+        1;
+      const tipo = last?.tipo || '50';
+      const nextDesde = correlativa && last?.hasta ? computeNextDesde(last.hasta) : '';
+      let nextHasta = '';
+      if (nextDesde && tipo === '50') nextHasta = computeHastaFromDesde(nextDesde, 50);
+      else if (nextDesde && tipo === '25') nextHasta = computeHastaFromDesde(nextDesde, 25);
+
+      return [
+        ...prev,
+        {
+          uid: `row-${Date.now()}-${prev.length + 1}`,
+          caja_numero: nextNum,
+          tipo,
+          desde: nextDesde,
+          hasta: nextHasta,
+        },
+      ];
+    });
+  }
+
+  function removeCompraRow(uid) {
+    setCompraRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.uid !== uid)));
+  }
+
+  const compraPreview = useMemo(() => {
+    let totalCaravanas = 0;
+    let validRows = 0;
+    const rowStats = compraRows.map((row) => {
+      const qty = countRange(row.desde, row.hasta);
+      if (qty > 0) {
+        totalCaravanas += qty;
+        validRows++;
+      }
+      return { uid: row.uid, qty };
+    });
+    return { totalCaravanas, validRows, rowStats };
+  }, [compraRows]);
+
+  async function handleConfirmCompra(e) {
+    e.preventDefault();
+    if (compraRows.length === 0) return;
+
+    const preparedBoxes = [];
+    const allCaravanas = [];
+    const seenCodes = new Set();
+
+    for (let i = 0; i < compraRows.length; i++) {
+      const r = compraRows[i];
+      const desde = String(r.desde || '').trim().toUpperCase();
+      const hasta = String(r.hasta || '').trim().toUpperCase();
+      if (!desde || !hasta) {
+        notify?.(`Completá N° Desde y N° Hasta en la fila #${i + 1}.`, 'error');
+        return;
+      }
+      const { codes, error } = expandCaravanaRange(desde, hasta, 1000);
+      if (error || codes.length === 0) {
+        notify?.(`Fila #${i + 1} (Caja #${r.caja_numero}): ${error || 'Rango inválido'}`, 'error');
+        return;
+      }
+      const cajaNum = parseInt(r.caja_numero, 10) || getNextCajaNumero() + i;
+      const etiquetaCaja = `Caja #${cajaNum}${
+        compraMeta.lote_etiqueta?.trim() ? ` · ${compraMeta.lote_etiqueta.trim()}` : ''
+      }`;
+      const tipoTexto =
+        r.tipo === '50' ? 'Caja x 50' : r.tipo === '25' ? 'Caja x 25' : 'Rango manual';
+
+      preparedBoxes.push({
+        caja_numero: cajaNum,
+        marca: compraMeta.marca?.trim() || 'Allflex SENASA',
+        color_tipo: tipoTexto,
+        cuig: compraMeta.cuig?.trim() || 'JS307',
+        desde: codes[0],
+        hasta: codes[codes.length - 1],
+        cantidad: codes.length,
+        en_stock: codes.length,
+        usadas: 0,
+        usadas_sin_detalle: 0,
+        fecha_compra: compraMeta.fecha_compra || todayIso,
+        proveedor: compraMeta.proveedor?.trim() || null,
+        observaciones: `${etiquetaCaja} (${tipoTexto} · ${codes.length} u.)`,
+      });
+
+      for (const code of codes) {
+        if (seenCodes.has(code)) {
+          notify?.(`La caravana ${code} está repetida entre las cajas cargadas.`, 'error');
+          return;
+        }
+        seenCodes.add(code);
+        allCaravanas.push({
+          caravana: code,
+          marca: compraMeta.marca?.trim() || 'Allflex SENASA',
+          categoria: 'Sin asignar',
+          rodeo: null,
+          potrero_actual: null,
+          estado: 'Disponible',
+          estado_caravana: 'EN_CAJA',
+          fecha_colocacion: null,
+          fecha_salida: null,
+          motivo_salida: null,
+          dte_numero: null,
+          origen_planilla: etiquetaCaja,
+          observaciones: `${tipoTexto} · Compra ${formatFechaAR(compraMeta.fecha_compra || todayIso)}`,
+        });
+      }
+    }
+
+    setSaving(true);
+    try {
+      const { error: errCajas } = await supabase
+        .from('cajas_caravanas')
+        .insert(preparedBoxes);
+      if (errCajas) throw errCajas;
+
+      for (let i = 0; i < allCaravanas.length; i += 100) {
+        const chunk = allCaravanas.slice(i, i + 100);
+        const { error: errAni } = await supabase
+          .from('animales')
+          .upsert(chunk, { onConflict: 'caravana' });
+        if (errAni) throw errAni;
+      }
+
+      notify?.(
+        `✓ Compra registrada: ${preparedBoxes.length} ${
+          preparedBoxes.length === 1 ? 'caja' : 'cajas'
+        } (${allCaravanas.length} caravanas Disponibles en el Padrón).`,
+        'success'
+      );
+      setActiveModal(null);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error guardando compra de cajas: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // =========================================================================
+  // APERTURA Y LÓGICA MODAL 2 (ACCIÓN A): ASIGNAR / COLOCAR EN RODEO
+  // =========================================================================
+  function openColocarModal({ caja = null, rodeo = null, preselectedList = null } = {}) {
+    const firstCajaConStock =
+      caja || cajasEnriquecidas.find((c) => c._disponibles > 0) || cajasEnriquecidas[0] || null;
+
+    if (preselectedList && preselectedList.length > 0) {
+      setColocarMode('lista');
+    } else if (caja || firstCajaConStock) {
+      setColocarMode('caja');
+    } else {
+      setColocarMode('rango');
+    }
+
+    setColocarForm({
+      caja_id: firstCajaConStock ? String(firstCajaConStock.id) : '',
+      caja_cantidad_parcial: '',
+      desde: '',
+      hasta: '',
+      lista_texto: preselectedList ? preselectedList.join('\n') : '',
+      rodeo_id: rodeo ? String(rodeo.id) : '',
+      fecha_colocacion: todayIso,
+      observaciones: '',
+    });
+    setActiveModal('colocar');
+  }
+
+  const colocarDetectedCodes = useMemo(() => {
+    if (colocarMode === 'caja') {
+      const box = cajasEnriquecidas.find((c) => String(c.id) === String(colocarForm.caja_id));
+      if (!box) return [];
+      let codes = box._codigosDisponibles;
+      // Si es caja heredada sin filas expandidas, expandir el rango completo
+      if (codes.length === 0 && box._matchedCount === 0) {
+        const exp = expandCaravanaRange(box.desde, box.hasta, 1000);
+        codes = exp.codes;
+      }
+      const limit = parseInt(colocarForm.caja_cantidad_parcial, 10);
+      if (!Number.isNaN(limit) && limit > 0) {
+        return codes.slice(0, limit);
+      }
+      return codes;
+    }
+    if (colocarMode === 'rango') {
+      const { codes } = expandCaravanaRange(colocarForm.desde, colocarForm.hasta, 2000);
+      return codes;
+    }
+    return parsePastedCaravanas(colocarForm.lista_texto);
+  }, [colocarMode, colocarForm, cajasEnriquecidas]);
+
+  async function handleConfirmColocar(e) {
+    e.preventDefault();
+    if (colocarDetectedCodes.length === 0) {
+      notify?.('No hay caravanas válidas seleccionadas para colocar.', 'error');
+      return;
+    }
+    const rodeoObj = rodeos.find((r) => String(r.id) === String(colocarForm.rodeo_id));
+    if (!rodeoObj) {
+      notify?.('Elegí un Rodeo destino.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const potNum =
+        rodeoObj.potrero_numero != null && rodeoObj.potrero_numero !== ''
+          ? parseInt(rodeoObj.potrero_numero, 10)
+          : null;
+      const fecha = colocarForm.fecha_colocacion || todayIso;
+
+      const records = colocarDetectedCodes.map((code) => {
+        const prev = animalesByCode.get(code);
+        return {
+          caravana: code,
+          marca: prev?.marca || 'Allflex SENASA',
+          categoria: prev?.categoria || 'Sin asignar',
+          rodeo: rodeoObj.nombre,
+          potrero_actual: Number.isNaN(potNum) ? null : potNum,
+          estado: 'En campo',
+          estado_caravana: 'PUESTA_CAMPO',
+          fecha_colocacion: fecha,
+          fecha_salida: null,
+          motivo_salida: null,
+          dte_numero: null,
+          origen_planilla: prev?.origen_planilla || 'Colocación en lote',
+          observaciones:
+            colocarForm.observaciones?.trim() ||
+            `Colocada en ${rodeoObj.nombre} (${formatFechaAR(fecha)})`,
+        };
+      });
+
+      for (let i = 0; i < records.length; i += 100) {
+        const chunk = records.slice(i, i + 100);
+        const { error } = await supabase
+          .from('animales')
+          .upsert(chunk, { onConflict: 'caravana' });
+        if (error) throw error;
+      }
+
+      await syncCajasStockInSupabase(colocarDetectedCodes, 'COLOCADA');
+
+      // Registrar en bitácora de movimientos
+      try {
+        await supabase.from('movimientos_hacienda').insert({
+          fecha,
+          tipo_movimiento: 'Colocación de Caravanas',
+          rodeo_id: rodeoObj.id,
+          rodeo_nombre: rodeoObj.nombre,
+          potrero_origen: null,
+          potrero_destino: Number.isNaN(potNum) ? null : potNum,
+          categoria_afectada: 'Caravanas SENASA',
+          cantidad_cabezas: records.length,
+          motivo_observaciones: `Colocación en lote de ${records.length} caravanas (${colocarDetectedCodes[0]} → ${colocarDetectedCodes[colocarDetectedCodes.length - 1]}). ${colocarForm.observaciones || ''}`.trim(),
+        });
+      } catch (histErr) {
+        console.warn('Historial colocación caravanas:', histErr);
+      }
+
+      notify?.(
+        `✓ ${records.length} caravanas marcadas como Colocadas en "${rodeoObj.nombre}".`,
+        'success'
+      );
+      setSelectedCodes([]);
+      setActiveModal(null);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error al colocar caravanas: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // =========================================================================
+  // APERTURA Y LÓGICA MODAL 3 (ACCIÓN B): SALIDA / VENTA / BAJA (SENASA)
+  // =========================================================================
+  function openBajaModal({ preselectedList = null } = {}) {
+    setBajaMode('lista');
+    setBajaForm({
+      lista_texto: preselectedList ? preselectedList.join('\n') : '',
+      desde: '',
+      hasta: '',
+      fecha: todayIso,
+      motivo: 'Venta / DTe',
+      dte_numero: '',
+      rodeo_id: '',
+      descontar_rodeo: true,
+      categoria_descuento: '',
+      observaciones: '',
+    });
+    setActiveModal('baja');
+  }
+
+  const bajaDetectedCodes = useMemo(() => {
+    if (bajaMode === 'rango') {
+      const { codes } = expandCaravanaRange(bajaForm.desde, bajaForm.hasta, 2000);
+      return codes;
+    }
+    return parsePastedCaravanas(bajaForm.lista_texto);
+  }, [bajaMode, bajaForm.lista_texto, bajaForm.desde, bajaForm.hasta]);
+
+  // Análisis informativo (NUNCA bloquea la operación)
+  const bajaAnalysis = useMemo(() => {
+    let colocadas = 0;
+    let disponibles = 0;
+    let yaDadasDeBaja = 0;
+    let nuevas = 0;
+
+    for (const code of bajaDetectedCodes) {
+      const prev = animalesByCode.get(code);
+      if (!prev) {
+        nuevas++;
+      } else {
+        const st = getEstadoCaravanaCanonico(prev);
+        if (st === 'COLOCADA') colocadas++;
+        else if (st === 'DISPONIBLE') disponibles++;
+        else yaDadasDeBaja++;
+      }
+    }
+
+    return {
+      total: bajaDetectedCodes.length,
+      colocadas,
+      disponibles,
+      yaDadasDeBaja,
+      nuevas,
+    };
+  }, [bajaDetectedCodes, animalesByCode]);
+
+  const bajaRodeoObj = useMemo(
+    () => rodeos.find((r) => String(r.id) === String(bajaForm.rodeo_id)) || null,
+    [rodeos, bajaForm.rodeo_id]
+  );
+
+  async function handleConfirmBaja(e) {
+    e.preventDefault();
+    if (bajaDetectedCodes.length === 0) {
+      notify?.('Pegá al menos un número de caravana o ingresá un rango válido.', 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const fecha = bajaForm.fecha || todayIso;
+      const motivo = bajaForm.motivo || 'Venta / DTe';
+      const estadoCaravanaFinal =
+        motivo === 'Muerte'
+          ? 'BAJA_MUERTE'
+          : motivo === 'Traslado'
+          ? 'BAJA_TRASLADO'
+          : 'BAJA_VENTA';
+
+      const obsParts = [
+        motivo,
+        bajaForm.dte_numero?.trim() ? `DT-e: ${bajaForm.dte_numero.trim()}` : '',
+        bajaForm.observaciones?.trim() || '',
+      ].filter(Boolean);
+      const obsTexto = obsParts.join(' · ');
+
+      // REGLA CRÍTICA: Dar de baja directo SIN BLOQUEO tanto si estaban Colocadas,
+      // como si estaban Disponibles en caja ("se ponen y se van"), o si no existían aún.
+      const bajaRecords = bajaDetectedCodes.map((code) => {
+        const prev = animalesByCode.get(code);
+        const eraDisponible = prev && getEstadoCaravanaCanonico(prev) === 'DISPONIBLE';
+        return {
+          caravana: code,
+          marca: prev?.marca || 'Allflex SENASA',
+          categoria: prev?.categoria || 'Sin asignar',
+          rodeo: bajaRodeoObj?.nombre || prev?.rodeo || 'Sin asignar',
+          potrero_actual: bajaRodeoObj?.potrero_numero ?? prev?.potrero_actual ?? null,
+          estado: 'Baja',
+          estado_caravana: estadoCaravanaFinal,
+          fecha_colocacion: prev?.fecha_colocacion || (eraDisponible ? fecha : null),
+          fecha_salida: fecha,
+          motivo_salida: motivo,
+          dte_numero: bajaForm.dte_numero?.trim() || null,
+          origen_planilla: prev?.origen_planilla || 'Baja directa SENASA',
+          observaciones: eraDisponible
+            ? `${obsTexto} (Baja directa desde caja)`
+            : obsTexto,
+        };
+      });
+
+      for (let i = 0; i < bajaRecords.length; i += 100) {
+        const chunk = bajaRecords.slice(i, i + 100);
+        const { error } = await supabase
+          .from('animales')
+          .upsert(chunk, { onConflict: 'caravana' });
+        if (error) throw error;
+      }
+
+      // Sincronizar cajas afectadas (descuenta del stock disponible si venían de caja)
+      await syncCajasStockInSupabase(bajaDetectedCodes, 'BAJA');
+
+      // Descuento opcional de cabezas en el rodeo de origen
+      let msgDescuento = '';
+      if (bajaRodeoObj && bajaForm.descontar_rodeo) {
+        const { patch, descontadas, detalle } = buildRodeoDescuentoPatch(
+          bajaRodeoObj,
+          bajaDetectedCodes.length,
+          bajaForm.categoria_descuento
+        );
+        if (descontadas > 0 && Object.keys(patch).length > 0) {
+          const { error: errRodeo } = await supabase
+            .from('rodeos')
+            .update(patch)
+            .eq('id', bajaRodeoObj.id);
+          if (errRodeo) {
+            console.warn('Error descontando cabezas del rodeo:', errRodeo);
+          } else {
+            msgDescuento = ` y se descontaron ${descontadas} cab. de "${bajaRodeoObj.nombre}" (${detalle.join(', ')})`;
+          }
+        }
+      }
+
+      // Registrar movimiento en historial
+      try {
+        await supabase.from('movimientos_hacienda').insert({
+          fecha,
+          tipo_movimiento:
+            motivo === 'Muerte'
+              ? 'Mortandad / Baja Caravanas'
+              : motivo === 'Traslado'
+              ? 'Traslado / Salida Caravanas'
+              : 'Venta / Salida DT-e',
+          rodeo_id: bajaRodeoObj?.id || null,
+          rodeo_nombre: bajaRodeoObj?.nombre || 'Baja SENASA',
+          potrero_origen: bajaRodeoObj?.potrero_numero ?? null,
+          potrero_destino: null,
+          categoria_afectada: 'Caravanas SENASA',
+          cantidad_cabezas: bajaDetectedCodes.length,
+          motivo_observaciones: `Baja de ${bajaDetectedCodes.length} caravanas (${motivo}${
+            bajaForm.dte_numero ? ` · DT-e ${bajaForm.dte_numero}` : ''
+          }). ${bajaAnalysis.disponibles > 0 ? `${bajaAnalysis.disponibles} desde caja. ` : ''}${
+            bajaForm.observaciones || ''
+          }`.trim(),
+        });
+      } catch (histErr) {
+        console.warn('Historial baja caravanas:', histErr);
+      }
+
+      notify?.(
+        `✓ ${bajaDetectedCodes.length} caravanas dadas de baja (${motivo})${msgDescuento}.`,
+        'success'
+      );
+      setSelectedCodes([]);
+      setActiveModal(null);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error registrando baja SENASA: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // =========================================================================
+  // ELIMINAR CAJA O CARAVANA INDIVIDUAL
+  // =========================================================================
+  async function handleDeleteCaja(caja) {
+    const ok = await confirmAction?.({
+      title: `¿Eliminar Caja #${caja.caja_numero}?`,
+      description: `Rango ${caja.desde} → ${caja.hasta}. Se eliminará el registro de la caja y sus caravanas que aún estén Disponibles (las Colocadas y Bajas se conservan en el historial).`,
+      confirmText: 'Sí, eliminar caja',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setSaving(true);
+    try {
+      const { error } = await supabase.from('cajas_caravanas').delete().eq('id', caja.id);
+      if (error) throw error;
+
+      // Eliminar solo las caravanas de esta caja que aún estén en estado Disponible
+      if (caja._codigosDisponibles?.length > 0) {
+        for (let i = 0; i < caja._codigosDisponibles.length; i += 100) {
+          const chunk = caja._codigosDisponibles.slice(i, i + 100);
+          await supabase.from('animales').delete().in('caravana', chunk);
+        }
+      }
+
+      if (String(filterCajaId) === String(caja.id)) setFilterCajaId(null);
+      notify?.(`Caja #${caja.caja_numero} eliminada.`, 'success');
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error eliminando caja: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteCaravana(animal) {
+    const ok = await confirmAction?.({
+      title: `¿Eliminar caravana ${animal.caravana}?`,
+      description: 'Se borrará este registro del Padrón General de Caravanas.',
+      confirmText: 'Eliminar',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    try {
+      const { error } = await supabase.from('animales').delete().eq('id', animal.id);
+      if (error) throw error;
+      notify?.(`Caravana ${animal.caravana} eliminada.`, 'success');
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error al eliminar caravana: ${err.message}`, 'error');
+    }
+  }
+
+  // =========================================================================
+  // EXPORTAR PADRÓN FILTRADO A EXCEL
+  // =========================================================================
+  function handleExportExcel() {
+    try {
+      const rows = filteredAnimales.map((a) => {
+        const st = getEstadoCaravanaCanonico(a);
+        return {
+          'N° Caravana': a.caravana,
+          Estado: st === 'DISPONIBLE' ? 'Disponible' : st === 'COLOCADA' ? 'Colocada' : 'Baja / Remitida',
+          'Caja / Lote': getCajaLabelForAnimal(a),
+          'Rodeo Asignado': a.rodeo || 'En depósito',
+          'Fecha Colocación': a.fecha_colocacion ? formatFechaAR(a.fecha_colocacion) : '-',
+          'Fecha Salida': a.fecha_salida ? formatFechaAR(a.fecha_salida) : '-',
+          Motivo: st === 'BAJA' ? getMotivoBajaLabel(a) : '-',
+          'DT-e': a.dte_numero || '-',
+          Observaciones: a.observaciones || '',
+        };
+      });
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Padron Caravanas');
+      XLSX.writeFile(wb, `Padron_Caravanas_SanJose_${todayIso}.xlsx`);
+      notify?.(`Excel exportado con ${rows.length} caravanas.`, 'success');
+    } catch (err) {
+      notify?.(`Error exportando Excel: ${err.message}`, 'error');
+    }
+  }
+
+  // Selección de checkboxes en tabla
+  const toggleSelectCode = (code) => {
+    setSelectedCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const allPageSelected =
+    paginatedAnimales.length > 0 &&
+    paginatedAnimales.every((a) => selectedCodes.includes(String(a.caravana).trim().toUpperCase()));
+
+  const toggleSelectAllPage = () => {
+    const pageCodes = paginatedAnimales.map((a) => String(a.caravana).trim().toUpperCase());
+    if (allPageSelected) {
+      setSelectedCodes((prev) => prev.filter((c) => !pageCodes.includes(c)));
+    } else {
+      setSelectedCodes((prev) => Array.from(new Set([...prev, ...pageCodes])));
+    }
+  };
+
+  const activeCajaFilterObj = filterCajaId
+    ? cajasEnriquecidas.find((c) => String(c.id) === String(filterCajaId))
+    : null;
+
+  return (
+    <div className="space-y-4">
+      {/* ================================================================= */}
+      {/* 1. KPIs SUPERIORES CLAROS                                         */}
+      {/* ================================================================= */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          type="button"
+          onClick={() => setFilterEstado((prev) => (prev === 'DISPONIBLE' ? 'TODOS' : 'DISPONIBLE'))}
+          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
+            filterEstado === 'DISPONIBLE'
+              ? 'border-emerald-500 ring-2 ring-emerald-200'
+              : 'border-emerald-100 hover:border-emerald-300'
+          }`}
+        >
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+            <Package className="w-5 h-5 text-emerald-700" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[11px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              Disponibles en Caja
+            </div>
+            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
+              {kpis.disponibles.toLocaleString('es-AR')}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate">
+              {kpis.cajasConStock} {kpis.cajasConStock === 1 ? 'caja' : 'cajas'} con stock ({cajasEnriquecidas.length} totales)
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterEstado((prev) => (prev === 'COLOCADA' ? 'TODOS' : 'COLOCADA'))}
+          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
+            filterEstado === 'COLOCADA'
+              ? 'border-blue-500 ring-2 ring-blue-200'
+              : 'border-blue-100 hover:border-blue-300'
+          }`}
+        >
+          <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <Tag className="w-5 h-5 text-blue-700" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[11px] font-black uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-blue-500" />
+              Colocadas en Campo
+            </div>
+            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
+              {kpis.colocadas.toLocaleString('es-AR')}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate">
+              En {kpis.rodeosConCaravanas} {kpis.rodeosConCaravanas === 1 ? 'rodeo' : 'rodeos'} activos
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterEstado((prev) => (prev === 'BAJA' ? 'TODOS' : 'BAJA'))}
+          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
+            filterEstado === 'BAJA'
+              ? 'border-amber-500 ring-2 ring-amber-200'
+              : 'border-amber-100 hover:border-amber-300'
+          }`}
+        >
+          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <ArrowRightLeft className="w-5 h-5 text-amber-700" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[11px] font-black uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-amber-500" />
+              Bajas / Remitidas
+            </div>
+            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
+              {kpis.bajas.toLocaleString('es-AR')}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate">
+              Ventas / DT-e, muertes y traslados
+            </div>
+          </div>
+        </button>
+      </div>
+
+      {/* ================================================================= */}
+      {/* 2. BARRA DE ACCIONES PRINCIPALES                                  */}
+      {/* ================================================================= */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openCompraModal}
+            className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Registrar Compra / Cajas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openColocarModal()}
+            className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Asignar / Colocar en Rodeo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openBajaModal()}
+            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Registrar Salida / Baja (SENASA)</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            title="Exportar padrón filtrado a Excel"
+          >
+            <FileDown className="w-3.5 h-3.5 text-emerald-700" />
+            <span className="hidden sm:inline">Excel</span>
+          </button>
+          {onExportAuditoriaPdf && (
+            <button
+              type="button"
+              onClick={onExportAuditoriaPdf}
+              className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              title="Generar Reporte PDF SENASA"
+            >
+              <FileText className="w-3.5 h-3.5 text-slate-600" />
+              <span className="hidden sm:inline">PDF SENASA</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* 3. INVENTARIO DE CAJAS Y RANGOS (Panel integrado colapsable)      */}
+      {/* ================================================================= */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowCajasPanel((prev) => !prev)}
+          className="w-full px-4 py-3 flex items-center justify-between bg-slate-50/80 hover:bg-slate-100/70 transition cursor-pointer border-b border-slate-200"
+        >
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-emerald-800" />
+            <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+              Cajas y Rangos Registrados ({cajasEnriquecidas.length})
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-500 font-semibold">
+            <span>{showCajasPanel ? 'Ocultar' : 'Mostrar'}</span>
+            {showCajasPanel ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </div>
+        </button>
+
+        {showCajasPanel && (
+          <div className="p-4">
+            {cajasEnriquecidas.length === 0 ? (
+              <div className="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-300">
+                <Package className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                <p className="text-xs font-bold text-slate-700">
+                  Todavía no hay cajas de caravanas cargadas.
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5 mb-3">
+                  Usá &ldquo;Registrar Compra / Cajas&rdquo; para cargar cajas de 25, 50 o rangos manuales.
+                </p>
+                <button
+                  type="button"
+                  onClick={openCompraModal}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Cargar primera compra
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-100 text-slate-700 uppercase font-bold text-[10px] border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3">Caja / Lote</th>
+                      <th className="py-2.5 px-3">Rango (Desde → Hasta)</th>
+                      <th className="py-2.5 px-3 text-center">Total</th>
+                      <th className="py-2.5 px-3 text-center">Disponibles</th>
+                      <th className="py-2.5 px-3 text-center">Colocadas</th>
+                      <th className="py-2.5 px-3 text-center">Bajas</th>
+                      <th className="py-2.5 px-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {cajasEnriquecidas.map((c) => {
+                      const isFiltered = String(filterCajaId) === String(c.id);
+                      return (
+                        <tr
+                          key={c.id}
+                          className={`transition ${
+                            isFiltered ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-2.5 px-3">
+                            <div className="font-extrabold text-slate-900">
+                              Caja #{c.caja_numero}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                              {c.observaciones || c.marca || 'SENASA'}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-slate-800 whitespace-nowrap">
+                            {c.desde} <span className="text-slate-400">→</span> {c.hasta}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-700 tabular-nums">
+                            {c._total}
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span
+                              className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                c._disponibles > 0
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {c._disponibles}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-800">
+                              {c._colocadas}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center tabular-nums">
+                            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800">
+                              {c._bajas}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {c._disponibles > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openColocarModal({ caja: c })}
+                                  className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[11px] transition cursor-pointer"
+                                  title="Asignar esta caja a un rodeo"
+                                >
+                                  Colocar
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFilterCajaId((prev) =>
+                                    String(prev) === String(c.id) ? null : c.id
+                                  )
+                                }
+                                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                                  isFiltered
+                                    ? 'bg-emerald-800 text-white'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {isFiltered ? 'Filtrada' : 'Ver'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCaja(c)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                                title="Eliminar caja"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ================================================================= */}
+      {/* 4. PADRÓN GENERAL DE CARAVANAS (Tabla unificada con filtros)      */}
+      {/* ================================================================= */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <Tag className="w-4 h-4 text-emerald-800" />
+              Padrón General de Caravanas
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-bold tabular-nums">
+                {filteredAnimales.length.toLocaleString('es-AR')}
+              </span>
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Buscá por número exacto, rango (ej. 0001-0050), caja o rodeo asignado.
+            </p>
+          </div>
+
+          {activeCajaFilterObj && (
+            <button
+              type="button"
+              onClick={() => setFilterCajaId(null)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer hover:bg-emerald-200"
+            >
+              <Filter className="w-3 h-3" />
+              <span>
+                Caja #{activeCajaFilterObj.caja_numero} ({activeCajaFilterObj.desde}→
+                {activeCajaFilterObj.hasta})
+              </span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Filtros rápidos */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <div className="sm:col-span-5 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar caravana, rango (0001-0050), caja o DT-e..."
+              className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="sm:col-span-3">
+            <select
+              value={filterEstado}
+              onChange={(e) => setFilterEstado(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+            >
+              <option value="TODOS">Estado: Todos</option>
+              <option value="DISPONIBLE">Disponibles en Caja</option>
+              <option value="COLOCADA">Colocadas en Campo</option>
+              <option value="BAJA">Bajas / Remitidas</option>
+            </select>
+          </div>
+
+          <div className="sm:col-span-4">
+            <select
+              value={filterRodeo}
+              onChange={(e) => setFilterRodeo(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+            >
+              <option value="TODOS">Rodeo: Todos</option>
+              <option value="SIN_RODEO">Sin rodeo (En depósito)</option>
+              {rodeos.map((r) => (
+                <option key={r.id} value={r.nombre}>
+                  {r.nombre}
+                  {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Barra de acciones sobre selección */}
+        {selectedCodes.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+            <span className="text-xs font-bold text-emerald-900">
+              {selectedCodes.length}{' '}
+              {selectedCodes.length === 1 ? 'caravana seleccionada' : 'caravanas seleccionadas'}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openColocarModal({ preselectedList: selectedCodes })}
+                className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Colocar en Rodeo
+              </button>
+              <button
+                type="button"
+                onClick={() => openBajaModal({ preselectedList: selectedCodes })}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Dar de Baja (SENASA)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedCodes([])}
+                className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-xs font-semibold cursor-pointer"
+              >
+                Limpiar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Tabla del Padrón */}
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-100 text-slate-700 uppercase font-bold text-[10px] border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-3 w-8">
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={toggleSelectAllPage}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                  />
+                </th>
+                <th className="py-2.5 px-3">N° Caravana</th>
+                <th className="py-2.5 px-3">Estado</th>
+                <th className="py-2.5 px-3">Caja / Lote</th>
+                <th className="py-2.5 px-3">Rodeo Asignado</th>
+                <th className="py-2.5 px-3">Fecha / Motivo / DT-e</th>
+                <th className="py-2.5 px-3 text-right w-14"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {paginatedAnimales.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-500">
+                    No se encontraron caravanas con los filtros actuales.
+                  </td>
+                </tr>
+              ) : (
+                paginatedAnimales.map((a) => {
+                  const code = String(a.caravana || '').trim().toUpperCase();
+                  const st = getEstadoCaravanaCanonico(a);
+                  const isChecked = selectedCodes.includes(code);
+
+                  return (
+                    <tr
+                      key={a.id || code}
+                      className={`transition ${isChecked ? 'bg-emerald-50/50' : 'hover:bg-slate-50'}`}
+                    >
+                      <td className="py-2 px-3">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleSelectCode(code)}
+                          className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                        />
+                      </td>
+                      <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                        {a.caravana}
+                      </td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        {st === 'DISPONIBLE' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                            Disponible
+                          </span>
+                        )}
+                        {st === 'COLOCADA' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                            Colocada
+                          </span>
+                        )}
+                        {st === 'BAJA' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900">
+                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
+                            Baja · {getMotivoBajaLabel(a)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600 max-w-[180px] truncate">
+                        {getCajaLabelForAnimal(a)}
+                      </td>
+                      <td className="py-2 px-3">
+                        {a.rodeo && a.rodeo !== 'Sin asignar' ? (
+                          <span className="font-semibold text-slate-800">
+                            {a.rodeo}
+                            {a.potrero_actual != null && (
+                              <span className="ml-1 text-[10px] text-slate-500">
+                                (Pot. {a.potrero_actual})
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">En depósito</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-[11px] text-slate-600">
+                        {st === 'BAJA' ? (
+                          <span>
+                            {a.fecha_salida ? formatFechaAR(a.fecha_salida) : '-'}
+                            {a.dte_numero ? ` · DT-e ${a.dte_numero}` : ''}
+                          </span>
+                        ) : st === 'COLOCADA' ? (
+                          <span>
+                            {a.fecha_colocacion ? `Col. ${formatFechaAR(a.fecha_colocacion)}` : 'Activa'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Lista para colocar</span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCaravana(a)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                          title="Eliminar caravana"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Paginación */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between pt-1 text-xs text-slate-600">
+            <span>
+              Mostrando {(safePage - 1) * PAGE_SIZE + 1}–
+              {Math.min(safePage * PAGE_SIZE, filteredAnimales.length)} de{' '}
+              {filteredAnimales.length.toLocaleString('es-AR')}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="px-2 font-bold">
+                Pág. {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ================================================================= */}
+      {/* MODAL 1: REGISTRAR COMPRA / CAJAS (25, 50 o Rango Manual)         */}
+      {/* ================================================================= */}
+      {activeModal === 'compra' && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <form
+            onSubmit={handleConfirmCompra}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-emerald-950 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <Package className="w-5 h-5 text-emerald-400" />
+                  Registrar Compra / Cajas de Caravanas
+                </h3>
+                <p className="text-xs text-emerald-200/90 mt-0.5">
+                  Cargá una o varias cajas (25, 50 u. o rango manual). Todas ingresan al Padrón como Disponibles.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-1.5 rounded-lg text-emerald-200 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Datos generales de la compra */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Fecha Compra
+                  </label>
+                  <input
+                    type="date"
+                    value={compraMeta.fecha_compra}
+                    onChange={(e) =>
+                      setCompraMeta({ ...compraMeta, fecha_compra: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Etiqueta / Lote de Compra
+                  </label>
+                  <input
+                    type="text"
+                    value={compraMeta.lote_etiqueta}
+                    onChange={(e) =>
+                      setCompraMeta({ ...compraMeta, lote_etiqueta: e.target.value })
+                    }
+                    placeholder="Ej. Compra Dic 2026"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Marca / Tipo
+                  </label>
+                  <input
+                    type="text"
+                    value={compraMeta.marca}
+                    onChange={(e) => setCompraMeta({ ...compraMeta, marca: e.target.value })}
+                    placeholder="Allflex SENASA"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Proveedor (opc.)
+                  </label>
+                  <input
+                    type="text"
+                    value={compraMeta.proveedor}
+                    onChange={(e) =>
+                      setCompraMeta({ ...compraMeta, proveedor: e.target.value })
+                    }
+                    placeholder="Veterinaria / SIGSA"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Filas de Cajas */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+                    Detalle de Cajas ({compraRows.length})
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Acepta prefijos SENASA (ej. AR0001, 032000000123001) o correlativos
+                  </span>
+                </div>
+
+                {compraRows.map((row, idx) => {
+                  const qty = countRange(row.desde, row.hasta);
+                  const isManual = row.tipo === 'manual';
+                  return (
+                    <div
+                      key={row.uid}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end p-3 rounded-xl border border-slate-200 bg-white shadow-2xs"
+                    >
+                      <div className="sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          Caja N°
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={row.caja_numero}
+                          onChange={(e) =>
+                            updateCompraRow(row.uid, { caja_numero: e.target.value })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-300"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          Tamaño de Caja
+                        </label>
+                        <select
+                          value={row.tipo}
+                          onChange={(e) => updateCompraRow(row.uid, { tipo: e.target.value })}
+                          className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
+                        >
+                          <option value="50">Caja x 50</option>
+                          <option value="25">Caja x 25</option>
+                          <option value="manual">Rango manual (empezada)</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          N° Desde *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={row.desde}
+                          onChange={(e) => updateCompraRow(row.uid, { desde: e.target.value })}
+                          placeholder={idx === 0 ? 'Ej. 0001 o AR0001' : 'N° inicial'}
+                          className="w-full px-2.5 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300"
+                        />
+                      </div>
+
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          N° Hasta {isManual ? '*' : '(auto)'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          readOnly={!isManual}
+                          value={row.hasta}
+                          onChange={(e) => updateCompraRow(row.uid, { hasta: e.target.value })}
+                          placeholder={isManual ? 'N° final' : 'Se calcula solo'}
+                          className={`w-full px-2.5 py-1.5 text-xs font-mono font-bold rounded-lg border ${
+                            isManual
+                              ? 'border-slate-300 bg-white'
+                              : 'border-slate-200 bg-slate-100 text-slate-700'
+                          }`}
+                        />
+                      </div>
+
+                      <div className="sm:col-span-1 flex items-center justify-between sm:justify-end gap-1 pb-0.5">
+                        <span
+                          className={`px-2 py-1 rounded-lg text-[11px] font-extrabold tabular-nums ${
+                            qty > 0
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-100 text-slate-400'
+                          }`}
+                        >
+                          {qty > 0 ? `${qty}u` : '—'}
+                        </span>
+                        {compraRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeCompraRow(row.uid)}
+                            className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            title="Quitar fila"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => addCompraRow(true)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar caja correlativa (Desde = último Hasta + 1)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addCompraRow(false)}
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Agregar otra caja (nuevo rango)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs font-bold text-slate-700">
+                Total a registrar:{' '}
+                <span className="text-emerald-800 font-black">
+                  {compraRows.length} {compraRows.length === 1 ? 'caja' : 'cajas'} ·{' '}
+                  {compraPreview.totalCaravanas.toLocaleString('es-AR')} caravanas Disponibles
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || compraPreview.totalCaravanas === 0}
+                  className="px-4 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  {saving ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  Confirmar Compra ({compraPreview.totalCaravanas})
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL 2 (ACCIÓN A): ASIGNAR / COLOCAR EN RODEO                    */}
+      {/* ================================================================= */}
+      {activeModal === 'colocar' && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <form
+            onSubmit={handleConfirmColocar}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-blue-950 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <Send className="w-4 h-4 text-blue-300" />
+                  Asignar / Colocar Caravanas en Rodeo
+                </h3>
+                <p className="text-xs text-blue-200/90 mt-0.5">
+                  Seleccioná una caja entera, un rango o pegá un listado y vinculalo a un Rodeo.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Selector de modo */}
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                {[
+                  { id: 'caja', label: 'Caja entera' },
+                  { id: 'rango', label: 'Rango (Desde → Hasta)' },
+                  { id: 'lista', label: 'Pegar listado' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setColocarMode(tab.id)}
+                    className={`py-2 px-2.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      colocarMode === tab.id
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Input según modo */}
+              {colocarMode === 'caja' && (
+                <div className="space-y-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Elegir Caja con Stock Disponible
+                    </label>
+                    <select
+                      value={colocarForm.caja_id}
+                      onChange={(e) =>
+                        setColocarForm({ ...colocarForm, caja_id: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="">-- Seleccionar caja --</option>
+                      {cajasEnriquecidas
+                        .filter((c) => c._disponibles > 0)
+                        .map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Caja #{c.caja_numero} · {c.desde} → {c.hasta} ({c._disponibles} disp.)
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Cantidad a colocar (dejá vacío para colocar toda la caja disponible)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={colocarForm.caja_cantidad_parcial}
+                      onChange={(e) =>
+                        setColocarForm({
+                          ...colocarForm,
+                          caja_cantidad_parcial: e.target.value,
+                        })
+                      }
+                      placeholder="Todas las disponibles"
+                      className="w-full sm:w-56 px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {colocarMode === 'rango' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      N° Desde *
+                    </label>
+                    <input
+                      type="text"
+                      value={colocarForm.desde}
+                      onChange={(e) =>
+                        setColocarForm({ ...colocarForm, desde: e.target.value })
+                      }
+                      placeholder="Ej. 0001 o AR0001"
+                      className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      N° Hasta *
+                    </label>
+                    <input
+                      type="text"
+                      value={colocarForm.hasta}
+                      onChange={(e) =>
+                        setColocarForm({ ...colocarForm, hasta: e.target.value })
+                      }
+                      placeholder="Ej. 0050 o AR0050"
+                      className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {colocarMode === 'lista' && (
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Pegar listado de números (separados por coma, espacio o salto de línea)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={colocarForm.lista_texto}
+                    onChange={(e) =>
+                      setColocarForm({ ...colocarForm, lista_texto: e.target.value })
+                    }
+                    placeholder="Ej: 0001, 0002, 0003..."
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              )}
+
+              {/* Vista previa */}
+              <div className="px-3.5 py-2.5 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between text-xs">
+                <span className="font-bold text-blue-900">
+                  Caravanas detectadas para colocar:
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-700 text-white font-black tabular-nums">
+                  {colocarDetectedCodes.length}
+                </span>
+              </div>
+
+              {/* Rodeo destino y fecha */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Rodeo Destino *
+                  </label>
+                  <select
+                    required
+                    value={colocarForm.rodeo_id}
+                    onChange={(e) =>
+                      setColocarForm({ ...colocarForm, rodeo_id: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">-- Elegir rodeo --</option>
+                    {rodeos.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.nombre}
+                        {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
+                        {getRodeoTotalCabezas(r)} cab.
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Fecha de Colocación
+                  </label>
+                  <input
+                    type="date"
+                    value={colocarForm.fecha_colocacion}
+                    onChange={(e) =>
+                      setColocarForm({ ...colocarForm, fecha_colocacion: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Observaciones (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={colocarForm.observaciones}
+                  onChange={(e) =>
+                    setColocarForm({ ...colocarForm, observaciones: e.target.value })
+                  }
+                  placeholder="Ej. Destete / Manga potrero 4"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving || colocarDetectedCodes.length === 0 || !colocarForm.rodeo_id}
+                className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                Colocar {colocarDetectedCodes.length} Caravanas
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* MODAL 3 (ACCIÓN B): REGISTRAR SALIDA / VENTA / BAJA (SENASA)      */}
+      {/* REGLA CRÍTICA: SIN BLOQUEO (Colocadas, Disponibles o Nuevas)      */}
+      {/* ================================================================= */}
+      {activeModal === 'baja' && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <form
+            onSubmit={handleConfirmBaja}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-amber-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <LogOut className="w-4 h-4 text-amber-300" />
+                  Registrar Salida / Venta / Baja (SENASA)
+                </h3>
+                <p className="text-xs text-amber-100/90 mt-0.5">
+                  Baja directa sin bloqueo: descuenta tanto caravanas Colocadas como Disponibles en caja (&ldquo;se ponen y se van&rdquo;).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="p-1.5 rounded-lg text-amber-200 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Modo de carga */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setBajaMode('lista')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    bajaMode === 'lista'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Pegar listado SENASA
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBajaMode('rango')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    bajaMode === 'rango'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Ingresar rango (Desde → Hasta)
+                </button>
+              </div>
+
+              {bajaMode === 'lista' ? (
+                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Pegar números SENASA (separados por coma, espacio o salto de línea)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={bajaForm.lista_texto}
+                    onChange={(e) =>
+                      setBajaForm({ ...bajaForm, lista_texto: e.target.value })
+                    }
+                    placeholder="Pegá aquí el listado de caravanas del DT-e o SENASA..."
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      N° Desde *
+                    </label>
+                    <input
+                      type="text"
+                      value={bajaForm.desde}
+                      onChange={(e) => setBajaForm({ ...bajaForm, desde: e.target.value })}
+                      placeholder="Ej. 0001 o AR0001"
+                      className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      N° Hasta *
+                    </label>
+                    <input
+                      type="text"
+                      value={bajaForm.hasta}
+                      onChange={(e) => setBajaForm({ ...bajaForm, hasta: e.target.value })}
+                      placeholder="Ej. 0050 o AR0050"
+                      className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Resumen informativo (sin bloqueo) */}
+              {bajaAnalysis.total > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-extrabold text-amber-950">
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 text-amber-700" />
+                      {bajaAnalysis.total} caravanas listas para dar de baja
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-800">Sin bloqueo</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px]">
+                    {bajaAnalysis.colocadas > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold">
+                        {bajaAnalysis.colocadas} Colocadas en campo
+                      </span>
+                    )}
+                    {bajaAnalysis.disponibles > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold">
+                        {bajaAnalysis.disponibles} Disponibles en caja (se ponen y se van)
+                      </span>
+                    )}
+                    {bajaAnalysis.nuevas > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 font-bold">
+                        {bajaAnalysis.nuevas} Sin padrón previo (baja directa)
+                      </span>
+                    )}
+                    {bajaAnalysis.yaDadasDeBaja > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 font-bold">
+                        {bajaAnalysis.yaDadasDeBaja} Ya figuraban de baja
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Motivo, Fecha y DT-e */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Fecha *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={bajaForm.fecha}
+                    onChange={(e) => setBajaForm({ ...bajaForm, fecha: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Motivo *
+                  </label>
+                  <select
+                    value={bajaForm.motivo}
+                    onChange={(e) => setBajaForm({ ...bajaForm, motivo: e.target.value })}
+                    className="w-full px-3 py-2 text-xs font-bold rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="Venta / DTe">Venta / DTe</option>
+                    <option value="Muerte">Muerte</option>
+                    <option value="Traslado">Traslado</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    N° DT-e (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={bajaForm.dte_numero}
+                    onChange={(e) =>
+                      setBajaForm({ ...bajaForm, dte_numero: e.target.value })
+                    }
+                    placeholder="Ej. 012345678"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+              </div>
+
+              {/* Rodeo origen opcional + descuento automático de cabezas */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Rodeo de Origen (opcional)
+                  </label>
+                  <select
+                    value={bajaForm.rodeo_id}
+                    onChange={(e) =>
+                      setBajaForm({
+                        ...bajaForm,
+                        rodeo_id: e.target.value,
+                        categoria_descuento: '',
+                      })
+                    }
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
+                  >
+                    <option value="">-- Sin rodeo especificado --</option>
+                    {rodeos.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.nombre}
+                        {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
+                        {getRodeoTotalCabezas(r)} cab.
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {bajaRodeoObj && (
+                  <div className="space-y-2 pt-1 border-t border-slate-200">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bajaForm.descontar_rodeo}
+                        onChange={(e) =>
+                          setBajaForm({ ...bajaForm, descontar_rodeo: e.target.checked })
+                        }
+                        className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span className="text-xs font-bold text-slate-800">
+                        Descontar automáticamente {bajaDetectedCodes.length || 0} cabezas del rodeo &ldquo;
+                        {bajaRodeoObj.nombre}&rdquo; (actual: {getRodeoTotalCabezas(bajaRodeoObj)} cab.)
+                      </span>
+                    </label>
+
+                    {bajaForm.descontar_rodeo && (
+                      <div className="pl-6">
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                          Categoría prioritaria a descontar (opcional, si no se elige descuenta automático)
+                        </label>
+                        <select
+                          value={bajaForm.categoria_descuento}
+                          onChange={(e) =>
+                            setBajaForm({
+                              ...bajaForm,
+                              categoria_descuento: e.target.value,
+                            })
+                          }
+                          className="w-full sm:w-64 px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
+                        >
+                          <option value="">Automático (según stock del rodeo)</option>
+                          {RODEO_CATEGORY_COLUMNS.filter(
+                            (c) => (parseInt(bajaRodeoObj[c.key], 10) || 0) > 0
+                          ).map((c) => (
+                            <option key={c.key} value={c.key}>
+                              {c.label} ({bajaRodeoObj[c.key]} cab.)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Observaciones / Comprador (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={bajaForm.observaciones}
+                  onChange={(e) =>
+                    setBajaForm({ ...bajaForm, observaciones: e.target.value })
+                  }
+                  placeholder="Ej. Consignataria / Frigorífico / Detalle"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving || bajaDetectedCodes.length === 0}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                Confirmar Baja ({bajaDetectedCodes.length})
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -63,7 +63,9 @@ import {
 import { registrarAuditLog } from '../utils/auditLogger';
 import GeminiLiquidacionModal from './GeminiLiquidacionModal.jsx';
 import CaravanasManagerModal from './CaravanasManagerModal.jsx';
+import CaravanasPadronView from './CaravanasPadronView.jsx';
 import ConciliadorCaravanasIaModal from './ConciliadorCaravanasIaModal.jsx';
+import { getEstadoCaravanaCanonico, isCaravanaInRange } from '../utils/caravanasHelper.js';
 import { sincronizarAuditoriaOficialEnBaseDeDatos } from '../utils/caravanasAuditoriaOficial.js';
 import {
   generarReportePdfAuditoriaCaravanas,
@@ -339,6 +341,7 @@ export default function RodeosCaravanasView({
   // Pestaña activa: 'stock_actual' (o 'planilla_rodeos') | 'movimientos_ventas' | 'caravanas' | 'linea_tiempo'
   const [subTab, setSubTab] = useState('stock_actual');
   const [caravanasSubView, setCaravanasSubView] = useState('cajas'); // 'cajas' | 'padron'
+  const [caravanasInitialAction, setCaravanasInitialAction] = useState(null);
   const [showConciliadorIaModal, setShowConciliadorIaModal] = useState(false);
 
   const handleSincronizarAuditoriaOficial = async () => {
@@ -406,47 +409,51 @@ export default function RodeosCaravanasView({
     }
   };
 
-  // KPIs de Caravanas SENASA calculados en tiempo real
+  // KPIs de Caravanas SENASA calculados en tiempo real (Padrón General + Cajas)
   const caravanasKpis = useMemo(() => {
-    const enStock = (cajasCaravanas || []).reduce((acc, c) => acc + (Number(c.en_stock) || 0), 0);
-    const cajasConStock = (cajasCaravanas || []).filter(c => (Number(c.en_stock) || 0) > 0).length;
+    let disponiblesPadron = 0;
+    let puestas = 0;
+    let salidas = 0;
+    let mermas = 0;
+    const rodeosSet = new Set();
+
+    for (const a of animales || []) {
+      const st = getEstadoCaravanaCanonico(a);
+      if (st === 'DISPONIBLE') {
+        disponiblesPadron++;
+      } else if (st === 'COLOCADA') {
+        puestas++;
+        if (a.rodeo && a.rodeo !== 'Sin asignar') rodeosSet.add(a.rodeo);
+      } else {
+        const est = (a.estado_caravana || a.estado || '').toLowerCase();
+        const mot = (a.motivo_salida || a.observaciones || '').toLowerCase();
+        if (est.includes('merma') || est.includes('rotura') || mot.includes('merma') || mot.includes('rotur')) {
+          mermas++;
+        } else {
+          salidas++;
+        }
+      }
+    }
+
+    // Sumar stock de cajas heredadas sin filas expandidas en `animales`
+    let legacyEnStock = 0;
+    let cajasConStock = 0;
+    for (const c of cajasCaravanas || []) {
+      const matched = (animales || []).filter((a) => isCaravanaInRange(a.caravana, c.desde, c.hasta));
+      if (matched.length === 0) {
+        const stBox = Number(c.en_stock) || 0;
+        legacyEnStock += stBox;
+        if (stBox > 0) cajasConStock++;
+      } else {
+        const dispBox = matched.filter((a) => getEstadoCaravanaCanonico(a) === 'DISPONIBLE').length;
+        if (dispBox > 0) cajasConStock++;
+      }
+    }
+
+    const enStock = disponiblesPadron + legacyEnStock;
     const cajasCount = cajasConStock;
-
-    const puestas = (animales || []).filter(a => {
-      const est = (a.estado_caravana || a.estado || '').toLowerCase();
-      if (est.includes('stock') || est.includes('deposito') || est.includes('depósito')) return false;
-      if (est.includes('baja') || est.includes('salida') || est.includes('venta') || est.includes('muert') || est.includes('merma') || est.includes('rotura')) return false;
-      return true;
-    }).length;
-
-    // Total Vigentes: En Stock (depósito) + Puestas (activas en campo), excluyendo salidas históricas
     const totalVigentes = enStock + puestas;
-
-    const rodeosConCaravanas = new Set(
-      (animales || [])
-        .filter(a => {
-          const est = (a.estado_caravana || a.estado || '').toLowerCase();
-          if (est.includes('stock') || est.includes('deposito') || est.includes('depósito')) return false;
-          if (est.includes('baja') || est.includes('salida') || est.includes('venta') || est.includes('muert') || est.includes('merma') || est.includes('rotura')) return false;
-          return !!a.rodeo;
-        })
-        .map(a => a.rodeo)
-    ).size;
-
-    const isMerma = (a) => {
-      const est = (a.estado_caravana || a.estado || '').toLowerCase();
-      const mot = (a.motivo_salida || a.observaciones || '').toLowerCase();
-      return est.includes('merma') || est.includes('rotura') || mot.includes('merma') || mot.includes('rotur') || mot.includes('fábrica') || mot.includes('fabrica');
-    };
-
-    const salidas = (animales || []).filter(a => {
-      const est = (a.estado_caravana || a.estado || '').toLowerCase();
-      if (est.includes('stock') || est.includes('deposito') || est.includes('depósito')) return false;
-      if (isMerma(a)) return false;
-      return est.includes('salida') || est.includes('venta') || est.includes('despacho') || est.includes('d-te') || est.includes('muert') || est.includes('baja');
-    }).length;
-
-    const mermas = (animales || []).filter(isMerma).length;
+    const rodeosConCaravanas = rodeosSet.size;
 
     return { enStock, cajasCount, cajasConStock, puestas, totalVigentes, rodeosConCaravanas, salidas, mermas };
   }, [cajasCaravanas, animales]);
@@ -2839,19 +2846,18 @@ export default function RodeosCaravanasView({
   }
 
   // Clic en el badge de caravanas 🏷️ X de una fila de Rodeo en Stock Actual:
-  // - Si count > 0: abre la pestaña Caravanas filtrada por ese rodeo en el Padrón Individual
-  // - Si count === 0: abre el modal + Asignar Caravanas preseleccionando ese rodeo
+  // - Si count > 0: abre la pestaña Caravanas filtrada por ese rodeo en el Padrón General
+  // - Si count === 0: abre la pestaña Caravanas con el modal de Colocar en Rodeo preseleccionando ese rodeo
   function handleCaravanasBadgeClick(rodeo, count = 0) {
     if (!rodeo) return;
     if (count > 0) {
       setFilterRodeo(rodeo.nombre);
       setTargetRodeoForLink(null);
       setSubTab('caravanas');
-      setCaravanasSubView('padron');
     } else {
-      setCaravanasModalInitialRodeo(rodeo);
-      setCaravanasModalInitialTab('colocacion_manga');
-      setShowCaravanasManagerModal(true);
+      setFilterRodeo('TODOS');
+      setCaravanasInitialAction({ type: 'colocar', rodeo });
+      setSubTab('caravanas');
     }
   }
 
@@ -6603,8 +6609,8 @@ export default function RodeosCaravanasView({
                     onClick={() => {
                       const edit = actionMenuState.rodeo;
                       setActionMenuState(null);
-                      setCaravanasModalInitialRodeo(edit);
-                      setShowCaravanasManagerModal(true);
+                      setFilterRodeo(edit?.nombre || 'TODOS');
+                      setSubTab('caravanas');
                     }}
                     className="w-full px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 hover:bg-emerald-50 hover:text-emerald-950 flex items-start gap-2 transition text-left cursor-pointer"
                   >
@@ -7098,819 +7104,24 @@ export default function RodeosCaravanasView({
       {/* SUB-VISTA 2: GESTIÓN INTEGRAL DE CARAVANAS (CAJAS + PADRÓN SENASA)   */}
       {/* ==================================================================== */}
       {(subTab === 'caravanas' || subTab === 'animales' || subTab === 'cajas') && (
-        <div className="space-y-4">
-          {/* 3 Tarjetas KPI de Resumen de Caravanas */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* KPI 1: En Stock (Sin colocar) */}
-            <div className="bg-white rounded-2xl p-4 border border-emerald-100 shadow-xs flex items-center gap-3.5 relative overflow-hidden">
-              <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-                <Package className="w-5 h-5 text-emerald-700" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  En Stock (Sin Colocar)
-                </div>
-                <div className="text-xl font-black text-slate-900 tracking-tight mt-0.5">
-                  {caravanasKpis.enStock.toLocaleString('es-AR')} <span className="text-xs font-bold text-slate-500">caravanas</span>
-                </div>
-                <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                  {caravanasKpis.cajasConStock} {caravanasKpis.cajasConStock === 1 ? 'caja' : 'cajas'} con stock en depósito ({cajasCaravanas.length} lotes totales)
-                </div>
-              </div>
-            </div>
-
-            {/* KPI 2: Puestas en Campo */}
-            <div className="bg-white rounded-2xl p-4 border border-blue-100 shadow-xs flex items-center gap-3.5 relative overflow-hidden">
-              <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-                <Tag className="w-5 h-5 text-blue-700" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] font-black uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                  Puestas en Campo
-                </div>
-                <div className="text-xl font-black text-slate-900 tracking-tight mt-0.5">
-                  {caravanasKpis.puestas.toLocaleString('es-AR')} <span className="text-xs font-bold text-slate-500">activas</span>
-                </div>
-                <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                  {caravanasKpis.rodeosConCaravanas} rodeos con caravana colocada
-                </div>
-              </div>
-            </div>
-
-            {/* KPI 3: Salidas / Bajas */}
-            <div className="bg-white rounded-2xl p-4 border border-amber-100 shadow-xs flex items-center gap-3.5 relative overflow-hidden">
-              <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                <ArrowRightLeft className="w-5 h-5 text-amber-700" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] font-black uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  Salidas / Bajas
-                </div>
-                <div className="text-xl font-black text-slate-900 tracking-tight mt-0.5">
-                  {caravanasKpis.salidas.toLocaleString('es-AR')} <span className="text-xs font-bold text-slate-500">históricas</span>
-                </div>
-                <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                  Ventas, bajas y DT-e registrados
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Barra de Sub-selector y Botón IA */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs">
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => {
-                  setCaravanasSubView('cajas');
-                  setSubTab('caravanas');
-                }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                  caravanasSubView === 'cajas'
-                    ? 'bg-emerald-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <Package className="w-3.5 h-3.5" />
-                <span>📦 Cajas con Stock ({caravanasKpis.cajasConStock})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCaravanasSubView('padron');
-                  setSubTab('caravanas');
-                }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                  caravanasSubView === 'padron'
-                    ? 'bg-emerald-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <Tag className="w-3.5 h-3.5" />
-                <span>🏷️ Padrón Individual ({animales.length})</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto shrink-0">
-              {/* Única Acción Primaria Visible: Asistente en 2 Pasos (Carga → Destino) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setCaravanasModalInitialRodeo(null);
-                  setCaravanasModalInitialTab('colocacion_manga');
-                  setShowCaravanasManagerModal(true);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
-                title="Abrir asistente en 2 pasos: cargar caravanas por texto, archivo o rango y elegir destino"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Cargar Caravanas</span>
-              </button>
-
-              {/* Control Secundario Discreto: Conciliar / Importar con IA */}
-              <button
-                type="button"
-                onClick={() => setShowConciliadorIaModal(true)}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 border border-slate-300 shadow-2xs transition active:scale-95 cursor-pointer shrink-0"
-                title="Conciliar con IA compras SIGSA, planillas de manga o bajas"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Importar IA</span>
-              </button>
-
-              {/* Control 3 — Menú Desplegable Compacto: Acciones ▾ */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowReporteCaravanasMenu((prev) => !prev)}
-                  className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
-                >
-                  <span>Acciones</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-                </button>
-
-                {showReporteCaravanasMenu && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40 bg-transparent"
-                      onClick={() => setShowReporteCaravanasMenu(false)}
-                    />
-                    <div className="absolute right-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs animate-in fade-in slide-in-from-top-1 duration-150">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReporteCaravanasMenu(false);
-                          generarReportePdfAuditoriaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion });
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 text-slate-700 font-semibold flex items-center gap-2.5 transition cursor-pointer"
-                      >
-                        <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>📄 Reporte Auditoría SENASA (PDF)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReporteCaravanasMenu(false);
-                          generarExcelMultiHojaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion });
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 text-slate-700 font-semibold flex items-center gap-2.5 transition cursor-pointer"
-                      >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>📊 Exportar Excel Completo (.xlsx)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReporteCaravanasMenu(false);
-                          handleExportarPadronExcel();
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700 font-semibold flex items-center gap-2.5 transition cursor-pointer"
-                      >
-                        <FileDown className="w-4 h-4 text-slate-600 shrink-0" />
-                        <span>📥 Exportar Padrón Filtrado</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReporteCaravanasMenu(false);
-                          setImportTarget('animales');
-                          excelInputRef.current?.click();
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 text-slate-700 font-semibold flex items-center gap-2.5 transition cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>📥 Importar Archivo Excel / CSV</span>
-                      </button>
-
-                      <div className="border-t border-slate-100 my-1" />
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowReporteCaravanasMenu(false);
-                          handleSincronizarAuditoriaOficial();
-                        }}
-                        disabled={syncingAuditoria}
-                        className="w-full text-left px-3.5 py-2.5 hover:bg-amber-50 text-amber-950 font-bold flex items-center gap-2.5 transition cursor-pointer disabled:opacity-50"
-                        title="Sincronizar universo de 1.600 caravanas (430 Stock / 632 Campo / 515 Salidas / 23 Mermas)"
-                      >
-                        <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
-                        <span className="leading-tight">
-                          {syncingAuditoria
-                            ? '⏳ Sincronizando auditoría oficial...'
-                            : '✨ Sincronizar Auditoría Oficial SIGSA (430 Stock / 632 Campo / 515 Salidas / 23 Mermas)'}
-                        </span>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* VISTA A: PADRÓN INDIVIDUAL DE CARAVANAS */}
-          {caravanasSubView === 'padron' && (
-            <div className="space-y-6">
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-extrabold text-slate-900">
-                  Padrón Individual de Caravanas SENASA ({animales.length} registradas)
-                </div>
-                <p className="text-xs text-slate-500">
-                  Filtrá por Rodeo con un clic o seleccioná múltiples caravanas para vincularlas a
-                  cualquiera de los {rodeos.length} rodeos de la planilla.
-                </p>
-              </div>
-              <div>
-                <input
-                  ref={excelInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleExcelFileChange}
-                  className="hidden"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExportarPadronExcel}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-2 shadow-xs transition cursor-pointer"
-                    title="Exportar a Excel (.xlsx) las caravanas filtradas"
-                  >
-                    <FileDown className="w-4 h-4 text-emerald-800" />
-                    <span>Exportar a Excel</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImportTarget('animales');
-                      excelInputRef.current?.click();
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    <span>Importar Excel / CSV</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Píldoras Rápidas de Filtro por Rodeo */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-              <div className="text-[11px] font-extrabold text-slate-700">
-                Filtrar Rápido por Rodeo:
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFilterRodeo('TODOS')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                    filterRodeo === 'TODOS'
-                      ? 'bg-emerald-900 text-white border-emerald-950'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  Todos ({animales.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterRodeo('SIN_RODEO')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                    filterRodeo === 'SIN_RODEO'
-                      ? 'bg-amber-700 text-white border-amber-800'
-                      : 'bg-white text-amber-900 border-amber-200 hover:bg-amber-50'
-                  }`}
-                >
-                  Sin rodeo asignado
-                </button>
-                {rodeos.map((r) => {
-                  const count =
-                    (r.id != null && caravanasPorRodeo[String(r.id)] != null)
-                      ? caravanasPorRodeo[String(r.id)]
-                      : (caravanasPorRodeo[(r.nombre || '').trim().toUpperCase()] || 0);
-                  const active = filterRodeo.toUpperCase() === r.nombre.toUpperCase();
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setFilterRodeo(r.nombre)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                        active
-                          ? 'bg-emerald-900 text-white border-emerald-950'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400'
-                      }`}
-                    >
-                      {r.nombre} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {targetRodeoForLink && (
-              <div className="p-3.5 rounded-xl bg-emerald-900 text-white flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs">
-                  <span className="font-extrabold text-emerald-300">
-                    MODO VINCULACIÓN RÁPIDA ACTIVO:
-                  </span>{' '}
-                  Tildá las caravanas abajo y hacé clic en{' '}
-                  <strong>"Aplicar a Caravanas Seleccionadas"</strong> para asignarlas al rodeo{' '}
-                  <strong className="underline">{targetRodeoForLink.nombre}</strong> (
-                  {formatPotreroNum(targetRodeoForLink.potrero_numero)}).
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTargetRodeoForLink(null)}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-xs font-bold"
-                >
-                  Salir de modo vinculación
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-3">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Buscador de Caravana (15 dígitos SENASA / Visual / Marca)
-                </label>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    maxLength={25}
-                    placeholder="Ingresá los 15 dígitos o últimos números..."
-                    value={searchCaravana}
-                    onChange={(e) => setSearchCaravana(e.target.value)}
-                    className="w-full pl-10 pr-20 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:ring-2 focus:ring-emerald-500 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Estado Oficial
-                </label>
-                <select
-                  value={filterEstadoCaravana}
-                  onChange={(e) => setFilterEstadoCaravana(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs bg-white font-bold text-slate-800"
-                >
-                  <option value="TODOS">Todos los Estados</option>
-                  <option value="Activa en Campo">🔵 Activa en Campo</option>
-                  <option value="En Stock">🟢 En Stock (Depósito)</option>
-                  <option value="Salida / Vendida">🟠 Salida / Vendida</option>
-                </select>
-              </div>
-
-              <div className="md:col-span-3">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Filtrar por Categoría
-                </label>
-                <select
-                  value={filterCategoria}
-                  onChange={(e) => setFilterCategoria(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs bg-white font-medium"
-                >
-                  <option value="TODAS">Todas las Categorías</option>
-                  {categoriasDisponibles.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Filtrar por Rodeo
-                </label>
-                <select
-                  value={filterRodeo}
-                  onChange={(e) => setFilterRodeo(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs bg-white font-medium"
-                >
-                  <option value="TODOS">Todos los Rodeos</option>
-                  <option value="SIN_RODEO">Sin rodeo asignado</option>
-                  {rodeosDisponibles.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Potrero Actual
-                </label>
-                <select
-                  value={filterPotrero}
-                  onChange={(e) => setFilterPotrero(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs bg-white font-medium"
-                >
-                  <option value="TODOS">Todos los Lotes</option>
-                  {potreros.map((p) => (
-                    <option key={p.numero} value={p.numero}>
-                      {p.nombre}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Barra de Asignación Masiva en 2 Clics (Rodeo, Categoría o Potrero) */}
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 shadow-2xs space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-slate-700" />
-                  <span className="text-xs font-extrabold text-slate-900">
-                    Vincular Caravanas a un Rodeo / Editar en Lote (en 2 clics)
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
-                    {selectedIds.length} seleccionadas
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={selectAllSinCategoria}
-                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold transition cursor-pointer"
-                  >
-                    Seleccionar "Vaca / Sin categoría"
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleSelectAllFiltered}
-                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold transition cursor-pointer"
-                  >
-                    Seleccionar / Quitar filtradas ({animalesFiltrados.length})
-                  </button>
-                  {selectedIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedIds([])}
-                      className="px-2 py-1 rounded-lg text-slate-500 hover:text-slate-800 text-[11px] font-semibold cursor-pointer"
-                    >
-                      Limpiar
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
-                <div>
-                  <label className="block text-[11px] font-extrabold text-slate-700 mb-1">
-                    1° Elegir Rodeo Destino
-                  </label>
-                  <select
-                    value={bulkRodeo}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setBulkRodeo(val);
-                      const matched = rodeos.find((r) => r.nombre === val);
-                      if (matched && matched.potrero_numero != null) {
-                        setBulkPotrero(String(matched.potrero_numero));
-                      }
-                    }}
-                    className="w-full px-2.5 py-2 text-xs rounded-lg border-2 border-emerald-600 bg-white font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  >
-                    <option value="">(Sin cambios de rodeo)</option>
-                    {rodeos.map((r) => (
-                      <option key={r.id} value={r.nombre}>
-                        {r.nombre} ({formatPotreroNum(r.potrero_numero)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Asignar Categoría (opc.)
-                  </label>
-                  <select
-                    value={bulkCategoria}
-                    onChange={(e) => setBulkCategoria(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white font-medium focus:border-emerald-500"
-                  >
-                    <option value="">(Sin cambios)</option>
-                    {categoriasDisponibles.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Potrero Destino (se sincroniza solo)
-                  </label>
-                  <select
-                    value={bulkPotrero}
-                    onChange={(e) => setBulkPotrero(e.target.value)}
-                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white font-medium focus:border-emerald-500"
-                  >
-                    <option value="">(Según el rodeo / Sin cambios)</option>
-                    <option value="SIN_ASIGNAR">Sin potrero asignado</option>
-                    {potreros.map((p) => (
-                      <option key={p.numero} value={p.numero}>
-                        {p.nombre} ({p.hectareas} ha)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <button
-                    type="button"
-                    disabled={saving || selectedIds.length === 0}
-                    onClick={handleBulkApply}
-                    className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    2° Aplicar a {selectedIds.length} Caravanas
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Tabla de Animales Filtrados */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200 max-h-[560px]">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-slate-100 text-slate-700 uppercase font-semibold border-b border-slate-200 sticky top-0 z-10">
-                  <tr>
-                    <th className="py-3 px-3 w-8">
-                      <input
-                        type="checkbox"
-                        checked={
-                          animalesFiltrados.length > 0 &&
-                          animalesFiltrados.every((a) => selectedSet.has(a.id))
-                        }
-                        onChange={toggleSelectAllFiltered}
-                        className="rounded border-slate-300 text-emerald-600"
-                      />
-                    </th>
-                    <th className="py-3 px-3">Caravana (15 Dígitos)</th>
-                    <th className="py-3 px-3">Marca</th>
-                    <th className="py-3 px-3">Categoría</th>
-                    <th className="py-3 px-3">Rodeo Asignado</th>
-                    <th className="py-3 px-3">Potrero</th>
-                    <th className="py-3 px-3 text-center">CC (★)</th>
-                    <th className="py-3 px-3">Estado</th>
-                    <th className="py-3 px-3">Observaciones</th>
-                    <th className="py-3 px-3 text-right">Acción</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {animalesFiltrados.slice(0, 500).map((a) => {
-                    const digitsCount = String(a.caravana || '').replace(/\D/g, '').length;
-                    const isSelected = selectedSet.has(a.id);
-                    return (
-                      <tr
-                        key={a.id}
-                        className={`hover:bg-slate-50 ${isSelected ? 'bg-amber-50/70' : ''}`}
-                      >
-                        <td className="p-2.5">
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleSelectOne(a.id)}
-                            className="rounded border-slate-300 text-emerald-600"
-                          />
-                        </td>
-                        <td className="p-2.5 font-mono font-bold text-slate-900">
-                          <div className="flex items-center gap-2">
-                            <span>{a.caravana}</span>
-                            {digitsCount === 15 && (
-                              <span className="px-1.5 py-0.5 text-[10px] font-sans rounded bg-emerald-100 text-emerald-800 font-semibold">
-                                15 díg
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="p-2.5">{a.marca || 'San José'}</td>
-                        <td className="p-2.5">
-                          <select
-                            value={a.categoria || 'Vaca / Sin categoría'}
-                            onChange={(e) =>
-                              handleQuickUpdateAnimal(a.id, { categoria: e.target.value })
-                            }
-                            className="px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold"
-                          >
-                            {categoriasDisponibles.map((c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2.5">
-                          <select
-                            value={a.rodeo || ''}
-                            onChange={(e) =>
-                              handleQuickUpdateAnimal(a.id, { rodeo: e.target.value })
-                            }
-                            className="px-2 py-1 border border-slate-200 rounded-lg bg-white font-bold text-emerald-950"
-                          >
-                            <option value="">Sin rodeo</option>
-                            {rodeosDisponibles.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2.5">
-                          <input
-                            type="number"
-                            defaultValue={a.potrero_actual ?? ''}
-                            placeholder="S/A"
-                            onBlur={(e) => {
-                              const val = e.target.value
-                                ? parseInt(e.target.value, 10)
-                                : null;
-                              if (val !== a.potrero_actual) {
-                                handleQuickUpdateAnimal(a.id, { potrero_actual: val });
-                              }
-                            }}
-                            className="w-16 px-2 py-1 border border-slate-200 rounded-lg font-semibold"
-                          />
-                        </td>
-                        <td className="p-2 text-center whitespace-nowrap">
-                          <CondicionCorporalStars
-                            value={a.condicion_corporal ?? 3.0}
-                            onChange={(val) => handleQuickUpdateAnimal(a.id, { condicion_corporal: val })}
-                            size="sm"
-                            showScore={true}
-                          />
-                        </td>
-                        <td className="p-2.5">
-                          <select
-                            value={a.estado || 'En campo'}
-                            onChange={(e) =>
-                              handleQuickUpdateAnimal(a.id, { estado: e.target.value })
-                            }
-                            className="px-2 py-1 rounded-lg border font-semibold bg-emerald-50 text-emerald-800 border-emerald-200"
-                          >
-                            {ESTADOS_ANIMAL.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2.5 text-slate-600">{a.observaciones || '-'}</td>
-                        <td className="p-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteAnimal(a)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-          {/* VISTA B: STOCK DE CAJAS DE CARAVANAS */}
-          {caravanasSubView === 'cajas' && (
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-5">
-          <form
-            onSubmit={handleAddCaja}
-            className="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3 items-end"
-          >
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Caja N° *
-              </label>
-              <input
-                type="number"
-                required
-                value={newCaja.caja_numero}
-                onChange={(e) => setNewCaja({ ...newCaja, caja_numero: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Marca / Tipo *
-              </label>
-              <input
-                type="text"
-                required
-                value={newCaja.marca}
-                onChange={(e) => setNewCaja({ ...newCaja, marca: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-              />
-            </div>
-            <div className="lg:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Caravana Desde *
-              </label>
-              <input
-                type="text"
-                required
-                value={newCaja.desde}
-                onChange={(e) => setNewCaja({ ...newCaja, desde: e.target.value })}
-                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 bg-white"
-              />
-            </div>
-            <div className="lg:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Caravana Hasta *
-              </label>
-              <input
-                type="text"
-                required
-                value={newCaja.hasta}
-                onChange={(e) => setNewCaja({ ...newCaja, hasta: e.target.value })}
-                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                En Stock
-              </label>
-              <input
-                type="number"
-                value={newCaja.en_stock}
-                onChange={(e) => setNewCaja({ ...newCaja, en_stock: e.target.value })}
-                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
-              />
-            </div>
-            <div>
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-sm transition"
-              >
-                <Plus className="w-4 h-4" />
-                Agregar Caja
-              </button>
-            </div>
-          </form>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-100 text-slate-700 uppercase font-semibold border-b border-slate-200">
-                <tr>
-                  <th className="py-3 px-3">Caja N°</th>
-                  <th className="py-3 px-3">Marca</th>
-                  <th className="py-3 px-3">Rango Desde</th>
-                  <th className="py-3 px-3">Rango Hasta</th>
-                  <th className="py-3 px-3">Total Caja</th>
-                  <th className="py-3 px-3">En Stock</th>
-                  <th className="py-3 px-3">Usadas s/detalle</th>
-                  <th className="py-3 px-3">Observaciones</th>
-                  <th className="py-3 px-3 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {cajasCaravanas.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="p-2.5 font-bold">Caja #{c.caja_numero}</td>
-                    <td className="p-2.5">{c.marca}</td>
-                    <td className="p-2.5 font-mono">{c.desde}</td>
-                    <td className="p-2.5 font-mono">{c.hasta}</td>
-                    <td className="p-2.5 font-semibold">{c.cantidad}</td>
-                    <td className="p-2.5">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-                        {c.en_stock} disp.
-                      </span>
-                    </td>
-                    <td className="p-2.5">{c.usadas_sin_detalle}</td>
-                    <td className="p-2.5 text-slate-500">{c.observaciones || '-'}</td>
-                    <td className="p-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteCaja(c)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-        </div>
+        <CaravanasPadronView
+          animales={animales}
+          cajasCaravanas={cajasCaravanas}
+          rodeos={rodeos}
+          fechaOperacion={fechaOperacion}
+          onRefresh={onRefresh}
+          notify={notify}
+          confirmAction={confirmAction}
+          initialRodeoFilter={filterRodeo}
+          initialAction={caravanasInitialAction}
+          onClearInitialAction={() => setCaravanasInitialAction(null)}
+          onExportAuditoriaPdf={() =>
+            generarReportePdfAuditoriaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })
+          }
+          onExportAuditoriaExcel={() =>
+            generarExcelMultiHojaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })
+          }
+        />
       )}
 
       {/* ==================================================================== */}
