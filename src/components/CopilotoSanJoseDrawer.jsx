@@ -45,6 +45,7 @@ import { supabase } from '../lib/supabase';
 import { confirmAction } from './ConfirmDialog';
 import { crearSystemSnapshot } from '../utils/systemSnapshots';
 import { drawSanJosePdfHeader } from '../utils/pdfHelper';
+import { exportarDictamenEcoPDF } from '../utils/pdfTheme.js';
 import { parseTareaMeta } from '../utils/dateHelper';
 import {
   DEFAULT_DOLAR_VENTA,
@@ -2592,67 +2593,27 @@ DATOS EN VIVO DE ESTABLECIMIENTO SAN JOSÉ:
     if (!turn?.dictamen) return;
     setExportingMesaId(turn.id);
     try {
-      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const pageHeight = doc.internal.pageSize.getHeight();
-      const margin = 14;
-      const contentWidth = pageWidth - margin * 2;
-
-      await drawSanJosePdfHeader(doc, {
+      const safeDate = (fechaOperacion || new Date().toISOString().slice(0, 10)).replace(/-/g, '');
+      await exportarDictamenEcoPDF({
         title: 'DICTAMEN — MESA DE DECISIONES IA (COMITÉ TÉCNICO)',
-        subtitle: `Establecimiento San José · Emitido: ${turn.timestamp || fechaOperacion || ''}`,
+        subtitle: 'Establecimiento San José · Agroganadera Rincón del Sur S.A. (2.068 ha)',
+        metaLines: [
+          `Emitido: ${turn.timestamp || fechaOperacion || ''}`,
+          'Comité Técnico Multidisciplinario',
+        ],
+        sections: [
+          { title: 'PLANTEO DE DIRECCIÓN', body: turn.pregunta, highlight: true },
+          { title: 'RESUMEN EJECUTIVO', body: turn.dictamen.resumen_ejecutivo, highlight: true },
+          { title: '1. VETERINARIO SANITARIO', body: turn.dictamen.veterinario },
+          { title: '2. INGENIERO AGRÓNOMO FORRAJERO', body: turn.dictamen.agronomo },
+          { title: '3. ENCARGADO DE CAMPO OPERATIVO', body: turn.dictamen.encargado },
+          { title: '4. EMPRESARIO AGROPECUARIO / FINANCIERO', body: turn.dictamen.empresario },
+          { title: 'CONSENSO FINAL — PLAN DE ACCIÓN COORDINADO', body: turn.dictamen.consenso_final, highlight: true },
+        ],
         fechaOperacion,
+        fileName: `SanJose_Mesa_Decisiones_${safeDate}.pdf`,
+        notify,
       });
-
-      let y = 46;
-      const ensureSpace = (needed = 16) => {
-        if (y + needed > pageHeight - 16) {
-          doc.addPage();
-          y = 18;
-        }
-      };
-
-      const addSection = (title, body, fillRgb = null) => {
-        const textStr = String(body || '-').trim();
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9.5);
-        const lines = doc.splitTextToSize(textStr, contentWidth - 8);
-        const boxHeight = 10 + lines.length * 4.6;
-        ensureSpace(boxHeight + 4);
-
-        if (fillRgb) {
-          doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
-          doc.roundedRect(margin, y, contentWidth, boxHeight, 2, 2, 'F');
-        } else {
-          doc.setDrawColor(226, 232, 240);
-          doc.roundedRect(margin, y, contentWidth, boxHeight, 2, 2, 'S');
-        }
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text(title, margin + 4, y + 6);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(51, 65, 85);
-        doc.text(lines, margin + 4, y + 11.5);
-        y += boxHeight + 4;
-      };
-
-      addSection('PLANTEO DE DIRECCIÓN', turn.pregunta, [241, 245, 249]);
-      addSection('RESUMEN EJECUTIVO', turn.dictamen.resumen_ejecutivo, [236, 253, 245]);
-      addSection('1. VETERINARIO SANITARIO', turn.dictamen.veterinario);
-      addSection('2. INGENIERO AGRÓNOMO FORRAJERO', turn.dictamen.agronomo);
-      addSection('3. ENCARGADO DE CAMPO OPERATIVO', turn.dictamen.encargado);
-      addSection('4. EMPRESARIO AGROPECUARIO / FINANCIERO', turn.dictamen.empresario);
-      addSection('CONSENSO FINAL — PLAN DE ACCIÓN COORDINADO', turn.dictamen.consenso_final, [238, 242, 255]);
-
-      const safeDate = new Date().toISOString().slice(0, 10);
-      doc.save(`SanJose_Mesa_Decisiones_${safeDate}.pdf`);
-      notify?.('✓ Dictamen PDF descargado.', 'success');
-    } catch (err) {
-      notify?.(`No se pudo generar el PDF: ${err.message}`, 'error');
     } finally {
       setExportingMesaId(null);
     }

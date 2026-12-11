@@ -47,12 +47,12 @@ function setColor(doc, kind, rgb) {
   else doc.setDrawColor(r, g, b);
 }
 
-/** Sanitiza preservando saltos de línea (sanitizePdfText colapsa espacios). */
+/** Sanitiza preservando saltos de línea y evitando espacios rotos antes de %. */
 export function ecoText(text) {
   if (text === null || text === undefined) return '';
   return String(text)
     .split('\n')
-    .map((l) => sanitizePdfText(l))
+    .map((l) => sanitizePdfText(l).replace(/(\d)\s+%/g, '$1%'))
     .filter((l, i, arr) => l !== '' || (i > 0 && arr[i - 1] !== ''))
     .join('\n')
     .trim();
@@ -570,6 +570,179 @@ export async function exportarHojaTareasEcoPDF(
   }
 }
 
+// ------------------------------------------------------------------
+// DICTAMEN IA / AUDITORÍA ESTRATÉGICA (ECO-IMPRESIÓN SIN CORTES)
+// ------------------------------------------------------------------
+export async function exportarDictamenEcoPDF({
+  title = 'DICTAMEN TÉCNICO — ESTABLECIMIENTO SAN JOSÉ',
+  subtitle = 'Establecimiento San José · Las Flores, Bs. As. (2.068 ha)',
+  metaLines = [],
+  sections = [],
+  fechaOperacion = '',
+  fileName = null,
+  notify = null,
+} = {}) {
+  try {
+    const logoDataUrl = await getEcoLogoDataUrl();
+    const doc = createEcoDoc();
+    const W = doc.internal.pageSize.getWidth();
+    const H = doc.internal.pageSize.getHeight();
+    const m = ECO_MARGIN;
+    const cw = W - m * 2;
+    const hoyIso = fechaOperacion || getLocalTodayIso();
+    const fechaStr = formatFechaAR(hoyIso);
+
+    const onNewPage = () =>
+      drawEcoHeader(doc, { title, metaLines: [fechaStr], compact: true });
+
+    let y = drawEcoHeader(doc, {
+      title,
+      subtitle,
+      metaLines: metaLines.length > 0 ? metaLines : [`Fecha: ${fechaStr}`],
+      logoDataUrl,
+    });
+
+    const bottomLimit = H - 18;
+    const lineH = 4.2;
+
+    for (const sec of sections || []) {
+      const bodyStr = ecoText(sec?.body || '-');
+      if (!bodyStr) continue;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      const wrapped = doc.splitTextToSize(bodyStr, cw - 8);
+
+      // Si la sección es muy larga, paginar línea por línea dentro de un recuadro limpio
+      let idx = 0;
+      let isFirstChunk = true;
+      while (idx < wrapped.length) {
+        const headerH = isFirstChunk ? 7.5 : 3;
+        const availH = bottomLimit - y;
+        if (availH < headerH + lineH + 4) {
+          doc.addPage();
+          y = onNewPage();
+          continue;
+        }
+        const maxLinesHere = Math.max(1, Math.floor((bottomLimit - y - headerH - 4) / lineH));
+        const chunk = wrapped.slice(idx, idx + maxLinesHere);
+        const boxH = headerH + chunk.length * lineH + 3.5;
+
+        setColor(doc, 'fill', sec.highlight ? ECO.headFill : ECO.white);
+        setColor(doc, 'draw', sec.highlight ? ECO.ink : ECO.border);
+        doc.setLineWidth(sec.highlight ? 0.35 : 0.25);
+        doc.roundedRect(m, y, cw, boxH, 1.5, 1.5, 'FD');
+
+        let ty = y + 5.2;
+        if (isFirstChunk && sec.title) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.5);
+          setColor(doc, 'text', ECO.ink);
+          const headLine = doc.splitTextToSize(ecoText(sec.title), cw - 8)[0] || '';
+          doc.text(headLine, m + 4, ty);
+          ty += 4.8;
+        } else {
+          ty = y + 4.8;
+        }
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        setColor(doc, 'text', ECO.slate);
+        chunk.forEach((line) => {
+          doc.text(line, m + 4, ty);
+          ty += lineH;
+        });
+
+        y += boxH + 3.5;
+        idx += chunk.length;
+        isFirstChunk = false;
+      }
+    }
+
+    applyEcoFooters(doc);
+    const suffix = String(hoyIso).replace(/-/g, '');
+    const outName = fileName || `Dictamen_San_Jose_${suffix}.pdf`;
+    doc.save(outName);
+    notify?.(`✓ PDF descargado (${outName}).`, 'success');
+    return { success: true, fileName: outName };
+  } catch (err) {
+    console.error('Error exportando Dictamen Eco PDF:', err);
+    notify?.(`Error al exportar PDF: ${err.message}`, 'error');
+    return { success: false, error: err };
+  }
+}
+
+// ------------------------------------------------------------------
+// REPORTE EJECUTIVO DE INFORMES (ECO-IMPRESIÓN)
+// ------------------------------------------------------------------
+export async function exportarReporteEjecutivoEcoPDF({
+  title = 'REPORTE EJECUTIVO — ESTABLECIMIENTO SAN JOSÉ',
+  periodoLabel = '',
+  kpis = [],
+  columns = [],
+  rows = [],
+  fechaOperacion = '',
+  notify = null,
+} = {}) {
+  try {
+    const logoDataUrl = await getEcoLogoDataUrl();
+    const doc = createEcoDoc();
+    const hoyIso = fechaOperacion || getLocalTodayIso();
+    const fechaStr = formatFechaAR(hoyIso);
+
+    const onNewPage = () =>
+      drawEcoHeader(doc, { title, metaLines: [`${fechaStr} · ${periodoLabel}`], compact: true });
+
+    let y = drawEcoHeader(doc, {
+      title,
+      subtitle: 'Establecimiento San José · Agroganadera Rincón del Sur S.A. (2.068 ha)',
+      metaLines: [`Fecha: ${fechaStr}`, periodoLabel].filter(Boolean),
+      logoDataUrl,
+    });
+
+    if (kpis.length > 0) {
+      const W = doc.internal.pageSize.getWidth();
+      const cw = W - ECO_MARGIN * 2;
+      const colW = (cw - (kpis.length - 1) * 3) / kpis.length;
+      kpis.forEach((k, idx) => {
+        const x = ECO_MARGIN + idx * (colW + 3);
+        setColor(doc, 'fill', ECO.headFill);
+        setColor(doc, 'draw', ECO.border);
+        doc.roundedRect(x, y, colW, 16, 1.5, 1.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.5);
+        setColor(doc, 'text', ECO.muted);
+        doc.text(doc.splitTextToSize(ecoText(k.label || ''), colW - 4)[0] || '', x + 2.5, y + 5);
+        doc.setFontSize(9.5);
+        setColor(doc, 'text', ECO.ink);
+        doc.text(doc.splitTextToSize(ecoText(k.value || '-'), colW - 4)[0] || '', x + 2.5, y + 10.5);
+        if (k.sub) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.2);
+          setColor(doc, 'text', ECO.slate);
+          doc.text(doc.splitTextToSize(ecoText(k.sub), colW - 4)[0] || '', x + 2.5, y + 14.2);
+        }
+      });
+      y += 20;
+    }
+
+    if (columns.length > 0 && rows.length > 0) {
+      y = drawEcoTable(doc, { startY: y, columns, rows, minRowH: 7.5, onNewPage });
+    }
+
+    applyEcoFooters(doc);
+    const suffix = String(hoyIso).replace(/-/g, '');
+    const outName = `Reporte_Ejecutivo_San_Jose_${suffix}.pdf`;
+    doc.save(outName);
+    notify?.(`✓ Reporte Ejecutivo PDF descargado (${outName}).`, 'success');
+    return { success: true, fileName: outName };
+  } catch (err) {
+    console.error('Error exportando Reporte Ejecutivo Eco PDF:', err);
+    notify?.(`Error al exportar PDF: ${err.message}`, 'error');
+    return { success: false, error: err };
+  }
+}
+
 export default {
   ECO,
   ECO_MARGIN,
@@ -582,4 +755,6 @@ export default {
   applyEcoFooters,
   cleanTaskDescription,
   exportarHojaTareasEcoPDF,
+  exportarDictamenEcoPDF,
+  exportarReporteEjecutivoEcoPDF,
 };

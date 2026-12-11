@@ -168,6 +168,8 @@ export default function CostosFinanzasView({
   const [subTab, setSubTab] = useState('gastos'); // 'gastos' | 'ventas' | 'iva' | 'balances' | 'siembras'
   const [selectedPeriod, setSelectedPeriod] = useState('TODOS'); // 'TODOS' | 'ANIO_ACTUAL' | 'YYYY-MM'
   const [filterRubro, setFilterRubro] = useState('TODOS');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [showGastoForm, setShowGastoForm] = useState(false);
   const [showFinanzasAcciones, setShowFinanzasAcciones] = useState(false);
   const [showVentaForm, setShowVentaForm] = useState(false);
@@ -545,12 +547,22 @@ export default function CostosFinanzasView({
   }, [gastos, ventas, selectedEjercicioIva, availableMonths]);
 
   const gastosFiltrados = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return gastos.filter((g) => {
       if (!matchesPeriod(g.fecha)) return false;
       if (filterRubro !== 'TODOS' && g.rubro !== filterRubro) return false;
+      if (q) {
+        const hit =
+          (g.concepto || '').toLowerCase().includes(q) ||
+          (g.proveedor || '').toLowerCase().includes(q) ||
+          (g.rubro || '').toLowerCase().includes(q) ||
+          (g.comprobante || '').toLowerCase().includes(q) ||
+          (g.rodeo_nombre || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
       return true;
     });
-  }, [gastos, selectedPeriod, filterRubro, defaultDate]);
+  }, [gastos, selectedPeriod, filterRubro, searchTerm, defaultDate]);
 
   const gastosPeriodoTodosRubros = useMemo(
     () => gastos.filter((g) => matchesPeriod(g.fecha)),
@@ -1640,33 +1652,44 @@ export default function CostosFinanzasView({
 
           {/* Tabla de Gastos Registrados */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Filter className="w-4 h-4 text-slate-500" />
-                <span className="text-xs font-extrabold text-slate-800">
-                  Listado de Gastos ({gastosFiltrados.length})
-                </span>
-                <span className="text-[10px] text-slate-400 font-semibold hidden sm:inline">
-                  · Hacé clic en cualquier fila para ver el Comprobante editable
-                </span>
-              </div>
+            <div className="p-4 border-b border-slate-200 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold text-slate-900">
+                    Listado de Gastos ({gastosFiltrados.length})
+                  </span>
+                  <span className="text-[11px] text-slate-600 font-medium hidden sm:inline">
+                    · Hacé clic en cualquier fila para ver el Comprobante editable
+                  </span>
+                </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <select
-                  value={filterRubro}
-                  onChange={(e) => setFilterRubro(e.target.value)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold bg-white"
-                >
-                  <option value="TODOS">Todos los Rubros ({RUBROS_GASTOS.length})</option>
-                  {RUBROS_GASTOS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-2 flex-wrap flex-1 justify-end">
+                  <div className="relative min-w-[200px] max-w-xs flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      placeholder="Buscar concepto, proveedor, comprobante..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300/80 bg-white text-xs text-slate-900 placeholder-slate-500 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
 
-                {/* BOTÓN EXPORTAR LISTADO (EXCEL/CSV Y PDF) */}
-                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowFilters((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                      showFilters || filterRubro !== 'TODOS'
+                        ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                        : 'bg-white text-slate-700 border-slate-300/80 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filtros{filterRubro !== 'TODOS' ? ' · 1' : ''}</span>
+                  </button>
+
+                  {/* BOTÓN EXPORTAR LISTADO (EXCEL/CSV Y PDF) */}
+                  <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleExportarGastosCSV}
@@ -1689,6 +1712,27 @@ export default function CostosFinanzasView({
                   </button>
                 </div>
               </div>
+              </div>
+
+              {showFilters && (
+                <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2 animate-in fade-in duration-150">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                    Rubro:
+                  </span>
+                  <select
+                    value={filterRubro}
+                    onChange={(e) => setFilterRubro(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white text-slate-900"
+                  >
+                    <option value="TODOS">Todos los Rubros ({RUBROS_GASTOS.length})</option>
+                    {RUBROS_GASTOS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="overflow-x-auto">

@@ -1506,46 +1506,21 @@ export default function App() {
           <Menu className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <img
             src="/logo-san-jose.png"
             alt="San José"
             className="w-6 h-6 rounded-lg bg-white p-0.5 object-contain"
           />
-          <div className="flex flex-col items-center">
-            <span className="font-extrabold text-xs tracking-tight text-white leading-none">
-              San José
-            </span>
-            <span className="text-[8px] font-semibold text-emerald-400 leading-none mt-0.5">
-              Las Flores
-            </span>
-          </div>
+          <span className="font-extrabold text-xs tracking-tight text-white">
+            San José
+          </span>
+          <span className="text-[11px] font-semibold text-emerald-300">
+            · {formatFechaAR(fechaOperacion)}
+          </span>
         </div>
 
-        {/* BOTONES DERECHA: ALERTAS ACTIVAS + COPILOTO IA */}
-        <div className="flex items-center gap-1.5">
-          {kpis.sanidadPendiente + kpis.tareasPendientes > 0 && (
-            <button
-              type="button"
-              onClick={() => navigateTab('inicio')}
-              className="px-2 py-0.5 rounded-lg bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-700/80 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
-              title="Ver panel de Próximos Hitos y Alertas"
-            >
-              <AlertCircle className="w-3 h-3 text-amber-400" />
-              <span>{kpis.sanidadPendiente + kpis.tareasPendientes}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => openModal('copiloto')}
-            aria-label="Copiloto IA"
-            className="p-1.5 -mr-1 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-xs transition cursor-pointer flex items-center justify-center active:scale-95"
-            title="Abrir Copiloto IA San José"
-          >
-            <Sparkles className="w-4 h-4 text-amber-300" />
-          </button>
-        </div>
+        <div className="w-7" aria-hidden="true" />
       </header>
 
       {/* DRAWER DESLIZANTE MÓVIL (z-[60] con backdrop semitransparente oscuro) */}

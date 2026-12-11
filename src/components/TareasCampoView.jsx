@@ -13,6 +13,7 @@ import {
   MapPin,
   RotateCcw,
   Filter,
+  Search,
   FileDown,
   Edit3,
   X,
@@ -131,6 +132,8 @@ export default function TareasCampoView({
   const [filterPrioridad, setFilterPrioridad] = useState('TODAS');
   const [filterHorizonte, setFilterHorizonte] = useState('TODAS'); // 'TODAS' | 'SEMANAL' | 'MENSUAL'
   const [filterEstado, setFilterEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'EN_CURSO' | 'COMPLETADAS' | 'TODAS'
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
 
   // Bitácora de Avances Inline
   const [activeAvanceFormId, setActiveAvanceFormId] = useState(null);
@@ -311,9 +314,19 @@ export default function TareasCampoView({
         if (filterHorizonte === 'SEMANAL' && (diffDays < 0 || diffDays > 7)) return false;
         if (filterHorizonte === 'MENSUAL' && (diffDays < 0 || diffDays > 30)) return false;
       }
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const hit =
+          (t.titulo || '').toLowerCase().includes(q) ||
+          (t.responsable || '').toLowerCase().includes(q) ||
+          (t.categoria || '').toLowerCase().includes(q) ||
+          (t.infraestructura_nombre || '').toLowerCase().includes(q) ||
+          (t.observaciones || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
       return true;
     });
-  }, [tareas, filterEstado, filterTipoRegistro, filterCategoria, filterPrioridad, filterHorizonte]);
+  }, [tareas, filterEstado, filterTipoRegistro, filterCategoria, filterPrioridad, filterHorizonte, searchTerm]);
 
   // Matriz Eisenhower 2x2 sobre pendientes activos (filtrados por tipo si aplica)
   const eisenhowerQuadrants = useMemo(() => {
@@ -2029,101 +2042,139 @@ export default function TareasCampoView({
               </div>
             </div>
 
-            {/* Filtros secundarios apoyados directo sobre el fondo con borde divisor sutil */}
-            <div className="pb-2.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg bg-slate-200/60 p-0.5 text-[11px] font-bold flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => setFilterEstado('PENDIENTES')}
-                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                      filterEstado === 'PENDIENTES'
-                        ? 'bg-white text-slate-900 font-black'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Pendientes ({estadoCounts.pendientes})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterEstado('EN_CURSO')}
-                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                      filterEstado === 'EN_CURSO'
-                        ? 'bg-white text-blue-900 font-black'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    🚧 En Curso ({estadoCounts.enCurso})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterEstado('COMPLETADAS')}
-                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                      filterEstado === 'COMPLETADAS'
-                        ? 'bg-white text-emerald-900 font-black'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    ✅ Completadas ({estadoCounts.completadas})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterEstado('TODAS')}
-                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
-                      filterEstado === 'TODAS'
-                        ? 'bg-white text-slate-900 font-black'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Todas ({estadoCounts.total})
-                  </button>
+            {/* Barra compacta: Buscar + Botón Colapsable Filtros */}
+            {(() => {
+              const activeTaskFilters =
+                (filterEstado !== 'PENDIENTES' ? 1 : 0) +
+                (filterHorizonte !== 'TODAS' ? 1 : 0) +
+                (filterCategoria !== 'TODAS' ? 1 : 0) +
+                (filterPrioridad !== 'TODAS' ? 1 : 0);
+              return (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchTerm}
+                          onChange={(e) => setSearchTerm(e.target.value)}
+                          placeholder="Buscar tarea, potrero, responsable..."
+                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300/80 bg-white text-xs text-slate-900 placeholder-slate-500 focus:outline-none focus:border-emerald-600"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowFilters((v) => !v)}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                          showFilters || activeTaskFilters > 0
+                            ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            : 'bg-white text-slate-700 border-slate-300/80 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Filter className="w-3.5 h-3.5" />
+                        <span>Filtros{activeTaskFilters > 0 ? ` · ${activeTaskFilters}` : ''}</span>
+                      </button>
+                    </div>
+
+                    <div className="text-[11px] text-slate-600 font-medium">
+                      Mostrando <strong className="text-slate-900">{tareasFiltradas.length}</strong> de{' '}
+                      <strong className="text-slate-900">{estadoCounts.total}</strong> en{' '}
+                      <strong className="text-slate-800">
+                        {filterTipoRegistro === 'TODAS' ? 'Todas' : filterTipoRegistro}
+                      </strong>
+                    </div>
+                  </div>
+
+                  {showFilters && (
+                    <div className="bg-white rounded-2xl border border-slate-300/80 p-3 flex flex-wrap items-center gap-2 animate-in fade-in duration-150">
+                      <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold flex-wrap border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setFilterEstado('PENDIENTES')}
+                          className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                            filterEstado === 'PENDIENTES'
+                              ? 'bg-white text-slate-900 font-black shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Pendientes ({estadoCounts.pendientes})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFilterEstado('EN_CURSO')}
+                          className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                            filterEstado === 'EN_CURSO'
+                              ? 'bg-white text-blue-900 font-black shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          🚧 En Curso ({estadoCounts.enCurso})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFilterEstado('COMPLETADAS')}
+                          className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                            filterEstado === 'COMPLETADAS'
+                              ? 'bg-white text-emerald-900 font-black shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          ✅ Completadas ({estadoCounts.completadas})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFilterEstado('TODAS')}
+                          className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                            filterEstado === 'TODAS'
+                              ? 'bg-white text-slate-900 font-black shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Todas ({estadoCounts.total})
+                        </button>
+                      </div>
+
+                      <select
+                        value={filterHorizonte}
+                        onChange={(e) => setFilterHorizonte(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white font-semibold text-slate-800"
+                      >
+                        <option value="TODAS">Horizonte: Todo</option>
+                        <option value="SEMANAL">Próximos 7d</option>
+                        <option value="MENSUAL">Próximos 30d</option>
+                      </select>
+
+                      <select
+                        value={filterCategoria}
+                        onChange={(e) => setFilterCategoria(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white font-semibold text-slate-800"
+                      >
+                        <option value="TODAS">Categoría: Todas</option>
+                        {CATEGORIAS_TAREA.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={filterPrioridad}
+                        onChange={(e) => setFilterPrioridad(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white font-semibold text-slate-800"
+                      >
+                        <option value="TODAS">Prioridad: Todas</option>
+                        {PRIORIDADES_TAREA.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
-
-                <select
-                  value={filterHorizonte}
-                  onChange={(e) => setFilterHorizonte(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
-                >
-                  <option value="TODAS">Horizonte: Todo</option>
-                  <option value="SEMANAL">Próximos 7d</option>
-                  <option value="MENSUAL">Próximos 30d</option>
-                </select>
-
-                <select
-                  value={filterCategoria}
-                  onChange={(e) => setFilterCategoria(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
-                >
-                  <option value="TODAS">Categoría: Todas</option>
-                  {CATEGORIAS_TAREA.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={filterPrioridad}
-                  onChange={(e) => setFilterPrioridad(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
-                >
-                  <option value="TODAS">Prioridad: Todas</option>
-                  {PRIORIDADES_TAREA.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="text-[11px] text-slate-500 font-medium">
-                Mostrando <strong className="text-slate-800">{tareasFiltradas.length}</strong> de{' '}
-                <strong className="text-slate-800">{estadoCounts.total}</strong> en{' '}
-                <strong className="text-slate-700">
-                  {filterTipoRegistro === 'TODAS' ? 'Todas' : filterTipoRegistro}
-                </strong>
-              </div>
-            </div>
+              );
+            })()}
           </div>
 
           {/* VISTA MATRIZ EISENHOWER (2x2) */}

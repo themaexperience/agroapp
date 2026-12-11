@@ -9,6 +9,8 @@ import {
   Trash2,
   Edit3,
   ShieldCheck,
+  ShieldAlert,
+  RefreshCw,
   Filter,
   X,
   FileDown,
@@ -1472,6 +1474,20 @@ export default function CalendarioSanitarioView({
               <Columns className="w-3.5 h-3.5" />
               <span>◫ Mixta</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setViewMode('plan_base')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                viewMode === 'plan_base'
+                  ? 'bg-emerald-800 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+              title="Calendario estructural anual de sanidad y manejo reproductivo"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>Plan Sanitario Base (Anual)</span>
+            </button>
           </div>
 
           {/* Botón Imprimir Calendario (@media print limpio) */}
@@ -1658,26 +1674,45 @@ export default function CalendarioSanitarioView({
 
         <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
 
-        {/* 1. Hitos y Siembras (Sanidad + Manejo + Siembras) */}
+        {/* 1. Sanidad & Reprod. (independiente de Siembras) */}
         <button
           type="button"
           onClick={() => {
-            const nextVal = !(layers.sanidad || layers.manejo || layers.siembras);
-            setLayers({ ...layers, sanidad: nextVal, manejo: nextVal, siembras: nextVal });
+            const nextVal = !(layers.sanidad || layers.manejo);
+            setLayers({ ...layers, sanidad: nextVal, manejo: nextVal });
           }}
           className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.sanidad || layers.manejo || layers.siembras
-              ? 'bg-emerald-50 text-emerald-950 border-emerald-300 shadow-xs'
+            layers.sanidad || layers.manejo
+              ? 'bg-amber-50 text-amber-950 border-amber-300 shadow-xs'
               : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
           }`}
-          title="Sanidad, Manejo Reproductivo y Siembras"
+          title="Protocolos Sanitarios y Manejo Reproductivo"
         >
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.sanidad || layers.manejo || layers.siembras ? 'bg-emerald-600 shadow-xs' : 'bg-slate-400'
+              layers.sanidad || layers.manejo ? 'bg-amber-600 shadow-xs' : 'bg-slate-400'
             }`}
           />
-          <span className="font-extrabold">Hitos y Siembras</span>
+          <span className="font-extrabold">Sanidad &amp; Reprod.</span>
+        </button>
+
+        {/* 2. Siembras (independiente) */}
+        <button
+          type="button"
+          onClick={() => setLayers({ ...layers, siembras: !layers.siembras })}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
+            layers.siembras
+              ? 'bg-sky-50 text-sky-950 border-sky-300 shadow-xs'
+              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
+          }`}
+          title="Ventanas y labores de Siembra"
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              layers.siembras ? 'bg-sky-600 shadow-xs' : 'bg-slate-400'
+            }`}
+          />
+          <span className="font-extrabold">Siembras</span>
         </button>
 
         {/* 2. Proveedores (Naranja) */}
@@ -2627,112 +2662,51 @@ export default function CalendarioSanitarioView({
             </div>
           </div>
 
-          {/* Listado de Tarjetas Grandes */}
+          {/* Listado de Tarjetas Compactas y Uniformes */}
           {eventosFiltradosList.length === 0 ? (
-            <div className="p-12 text-center text-slate-500 italic">
+            <div className="p-12 text-center text-slate-600 italic">
               No hay protocolos ni eventos registrados para los filtros seleccionados.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {eventosFiltradosList.map((item) => (
-                <div
-                  key={item.id}
-                  className={`p-4 rounded-2xl border transition flex flex-col justify-between gap-3 shadow-sm ${
-                    item.realizado
-                      ? 'bg-slate-50/70 border-slate-200 hover:border-slate-300'
-                      : 'bg-white border-slate-200/90 hover:border-emerald-600/50'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span
-                        className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md border ${
-                          item.colorCategory === 'amber'
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : item.colorCategory === 'emerald'
-                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                            : item.colorCategory === 'cyan'
-                            ? 'bg-sky-100 text-sky-900 border-sky-300'
-                            : item.colorCategory === 'orange'
-                            ? 'bg-orange-100 text-orange-900 border-orange-300'
-                            : 'bg-purple-100 text-purple-900 border-purple-300'
-                        }`}
-                      >
-                        {item.badge || item.tipo}
-                      </span>
-
-                      <span className="text-xs font-mono font-bold text-slate-300 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{formatFechaAR(item.date)}</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {eventosFiltradosList.map((item) => {
+                const subInfo = [
+                  item.rodeo || item.categoria || null,
+                  item.producto ? `${item.producto}${item.dosis ? ` (${item.dosis})` : ''}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || item.badge || item.tipo;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setModalEventDetail(item)}
+                    className={`h-full p-3.5 rounded-xl border transition flex flex-col justify-between gap-1.5 cursor-pointer ${
+                      item.realizado
+                        ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                        : 'bg-white border-slate-300/80 hover:border-emerald-600'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <h3 className={`text-sm font-bold leading-snug line-clamp-1 ${item.realizado ? 'text-slate-600 line-through' : 'text-slate-900'}`}>
+                        {item.title}
+                      </h3>
+                      <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0">
+                        {formatFechaAR(item.date)}
                       </span>
                     </div>
-
-                    <h3 className="text-base font-bold text-slate-900 tracking-tight flex items-baseline gap-2">
-                      <span>{item.title}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-slate-600 truncate">
+                        {subInfo}
+                      </p>
                       {item.realizado && (
-                        <span className="text-xs font-bold text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded border border-emerald-500/30">
+                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
                           ✓ Realizado
                         </span>
                       )}
-                    </h3>
-
-                    {item.producto && (
-                      <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-300">Producto / Dosis:</span>
-                        <span>
-                          {item.producto} {item.dosis ? `(${item.dosis})` : ''}
-                        </span>
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-slate-400">
-                      {item.rodeo && (
-                        <span className="flex items-center gap-1 text-slate-300 font-medium">
-                          <Users className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{item.rodeo}</span>
-                        </span>
-                      )}
-                      {item.categoria && (
-                        <span>
-                          <strong className="text-slate-400">Categoría:</strong> {item.categoria}
-                        </span>
-                      )}
                     </div>
-
-                    {cleanTaskDescription(item.observaciones) && (
-                      <p className="text-[11px] text-slate-500 italic mt-2 border-t border-slate-800/80 pt-2 line-clamp-2">
-                        {cleanTaskDescription(item.observaciones)}
-                      </p>
-                    )}
                   </div>
-
-                  {/* Acciones de la Tarjeta */}
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setModalEventDetail(item)}
-                      className="text-xs font-semibold text-slate-400 hover:text-white cursor-pointer transition"
-                    >
-                      Ver detalle / editar
-                    </button>
-
-                    {item.source === 'sanidad' && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleRealizado(item)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
-                          item.realizado
-                            ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
-                            : 'bg-emerald-800 hover:bg-emerald-700 text-white shadow-xs'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{item.realizado ? 'Reabrir como Pendiente' : '✓ Marcar Realizado'}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -2740,15 +2714,15 @@ export default function CalendarioSanitarioView({
 
       {/* MODO 3: ◫ MIXTA (Calendario a la izquierda + Tarjetas ejecutables a la derecha) */}
       {viewMode === 'mixta' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Columna Izquierda: Calendario Mensual */}
-          <div className="lg:col-span-7 bg-white border border-slate-200/90 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Columna Izquierda: Calendario Mensual Luminoso */}
+          <div className="lg:col-span-7 bg-white border border-slate-300/80 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={handlePrevMonth}
-                  className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -2758,7 +2732,7 @@ export default function CalendarioSanitarioView({
                 <button
                   type="button"
                   onClick={handleNextMonth}
-                  className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+                  className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -2767,20 +2741,20 @@ export default function CalendarioSanitarioView({
               <button
                 type="button"
                 onClick={handleGoToday}
-                className="px-2.5 py-1 rounded-xl bg-emerald-600/20 text-emerald-300 text-xs font-bold border border-emerald-500/40"
+                className="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold border border-emerald-200 cursor-pointer"
               >
                 Hoy
               </button>
             </div>
 
             {/* Días semana */}
-            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-600 py-1 border-b border-slate-200">
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-700 py-1 border-b border-slate-200">
               {DIAS_SEMANA_CORTOS.map((d) => (
                 <div key={d}>{d}</div>
               ))}
             </div>
 
-            {/* Grilla compacta */}
+            {/* Grilla compacta luminosa */}
             <div className="grid grid-cols-7 gap-1">
               {calendarCells.map((cell, idx) => {
                 const isToday = cell.dateStr === hoyStr;
@@ -2792,20 +2766,22 @@ export default function CalendarioSanitarioView({
                     onClick={() => setSelectedDateStr(cell.dateStr)}
                     className={`min-h-[70px] sm:min-h-[82px] p-1 rounded-lg border flex flex-col justify-between transition cursor-pointer ${
                       isSelected
-                        ? 'border-emerald-500 bg-emerald-950/30'
+                        ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/40'
                         : cell.isCurrentMonth
-                        ? 'border-slate-800/80 bg-slate-950/60 hover:border-slate-700'
-                        : 'border-slate-900 bg-slate-950/20 opacity-40'
+                        ? 'bg-white border-slate-200 text-slate-800 hover:border-emerald-400'
+                        : 'bg-slate-50 border-slate-100 text-slate-400'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span
                         className={`text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-md ${
                           isToday
-                            ? 'bg-emerald-500 text-slate-950 font-black'
+                            ? 'bg-emerald-700 text-white font-black'
                             : isSelected
-                            ? 'bg-emerald-600/30 text-emerald-300'
-                            : 'text-slate-300'
+                            ? 'bg-emerald-100 text-emerald-900 font-black'
+                            : cell.isCurrentMonth
+                            ? 'text-slate-800'
+                            : 'text-slate-400'
                         }`}
                       >
                         {cell.dayNumber}
@@ -2826,7 +2802,7 @@ export default function CalendarioSanitarioView({
                         </div>
                       ))}
                       {cell.events.length > 2 && (
-                        <span className="text-[8.5px] font-bold text-slate-400 block text-center">
+                        <span className="text-[8.5px] font-bold text-slate-600 block text-center">
                           +{cell.events.length - 2}
                         </span>
                       )}
@@ -2837,54 +2813,61 @@ export default function CalendarioSanitarioView({
             </div>
           </div>
 
-          {/* Columna Derecha: Tarjetas del Día Seleccionado */}
-          <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl shadow-sm p-4 sm:p-5 flex flex-col justify-between space-y-4">
-            <div>
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <div>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    Agenda del Día
-                  </span>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-emerald-400" />
-                    <span>{formatFechaAR(selectedDateStr)}</span>
-                  </h3>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
-                  className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer transition shadow-xs"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>+ Agregar</span>
-                </button>
+          {/* Columna Derecha: Agenda del Día limpia */}
+          <div className="lg:col-span-5 bg-white border border-slate-300/80 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div>
+                <span className="text-[10px] font-bold uppercase text-slate-600 block">
+                  Agenda del Día
+                </span>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-emerald-700" />
+                  <span>{formatFechaAR(selectedDateStr)}</span>
+                </h3>
               </div>
 
-              {/* Lista de eventos del día */}
-              <div className="mt-4 space-y-3 max-h-[580px] overflow-y-auto pr-1">
-                {eventosDiaSeleccionado.length === 0 ? (
-                  <div className="p-8 text-center border border-dashed border-slate-800 rounded-xl space-y-2">
-                    <CalendarDays className="w-8 h-8 text-slate-600 mx-auto" />
-                    <p className="text-xs text-slate-400">
-                      No hay eventos agendados para el día {formatFechaAR(selectedDateStr)}.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
-                      className="text-xs font-bold text-emerald-400 hover:underline cursor-pointer"
-                    >
-                      + Agendar tratamiento o labor en esta fecha
-                    </button>
-                  </div>
-                ) : (
-                  eventosDiaSeleccionado.map((item) => (
+              <button
+                type="button"
+                onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
+                className="px-2.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer transition shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Agregar</span>
+              </button>
+            </div>
+
+            {/* Lista de eventos del día */}
+            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+              {eventosDiaSeleccionado.length === 0 ? (
+                <div className="p-6 text-center border border-dashed border-slate-300 rounded-xl space-y-2 bg-slate-50/50">
+                  <CalendarDays className="w-7 h-7 text-slate-500 mx-auto" />
+                  <p className="text-xs text-slate-600 font-medium">
+                    No hay eventos agendados para el {formatFechaAR(selectedDateStr)}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
+                    className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                  >
+                    + Agendar tratamiento o labor en esta fecha
+                  </button>
+                </div>
+              ) : (
+                eventosDiaSeleccionado.map((item) => {
+                  const lineaSecundaria = [
+                    item.rodeo || item.categoria || null,
+                    item.producto ? `${item.producto}${item.dosis ? ` (${item.dosis})` : ''}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
                     <div
                       key={item.id}
-                      className={`p-3.5 rounded-xl border transition space-y-2.5 shadow-sm ${
+                      onClick={() => setModalEventDetail(item)}
+                      className={`p-3 rounded-xl border transition cursor-pointer space-y-1 ${
                         item.realizado
-                          ? 'bg-slate-50/70 border-slate-200'
-                          : 'bg-white border-slate-200 hover:border-slate-300'
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-white border-slate-300/80 hover:border-emerald-500'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -2905,7 +2888,7 @@ export default function CalendarioSanitarioView({
                         </span>
 
                         {item.realizado && (
-                          <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/15 px-1.5 py-0.2 rounded border border-emerald-500/30">
+                          <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                             ✓ Realizado
                           </span>
                         )}
@@ -2913,54 +2896,107 @@ export default function CalendarioSanitarioView({
 
                       <h4 className="text-sm font-bold text-slate-900 tracking-tight">{item.title}</h4>
 
-                      {item.producto && (
-                        <div className="text-xs text-slate-400">
-                          <strong className="text-slate-300 font-semibold">Producto:</strong>{' '}
-                          {item.producto} {item.dosis ? `(${item.dosis})` : ''}
-                        </div>
-                      )}
-
-                      {item.rodeo && (
-                        <div className="text-xs text-slate-400 flex items-center gap-1">
-                          <Users className="w-3.5 h-3.5 text-slate-500" />
-                          <span>{item.rodeo}</span>
-                        </div>
-                      )}
-
-                      {item.source === 'sanidad' && (
-                        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => setModalEventDetail(item)}
-                            className="text-xs font-semibold text-slate-400 hover:text-white"
-                          >
-                            Detalle
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleRealizado(item)}
-                            className={`px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition ${
-                              item.realizado
-                                ? 'bg-slate-800 text-slate-300'
-                                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs'
-                            }`}
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>{item.realizado ? 'Reabrir' : '✓ Realizado'}</span>
-                          </button>
-                        </div>
+                      {lineaSecundaria && (
+                        <p className="text-xs text-slate-600 truncate">{lineaSecundaria}</p>
                       )}
                     </div>
-                  ))
-                )}
-              </div>
+                  );
+                })
+              )}
             </div>
 
-            {/* Resumen del mes inferior */}
-            <div className="pt-3 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
+            <div className="pt-2.5 border-t border-slate-200 text-xs font-semibold text-slate-700 flex items-center justify-between">
               <span>{MESES[currentMonth]} {currentYear}</span>
               <span>{eventosMesActual.length} eventos en total</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODO 4: PLAN SANITARIO BASE (ANUAL) */}
+      {viewMode === 'plan_base' && (
+        <div className="bg-white border border-slate-300/80 rounded-2xl shadow-sm overflow-hidden p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 className="text-base font-black text-slate-900">
+                Plan Sanitario Base (Anual) — Establecimiento San José
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Calendario estructural de sanidad y manejo reproductivo del rodeo de cría y recría.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRestablecerCronograma}
+              className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Sincronizar Plan Base en Agenda</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {CRONOGRAMA_SAN_JOSE_2026.map((ev, idx) => {
+              const matchEnAgenda = (eventosSanitarios || []).find(
+                (s) =>
+                  String(s.titulo || '').toLowerCase() === String(ev.titulo || '').toLowerCase() &&
+                  String(s.fecha_programada || '').slice(0, 10) === String(ev.fecha_programada || '').slice(0, 10)
+              );
+              const realizado = Boolean(matchEnAgenda?.realizado || matchEnAgenda?.estado === 'Realizado');
+              const subInfo = [
+                ev.rodeo_aplicado || ev.categoria_destino || 'Todos los rodeos',
+                ev.producto ? `${ev.producto}${ev.dosis ? ` (${ev.dosis})` : ''}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+
+              return (
+                <div
+                  key={`${ev.titulo}-${idx}`}
+                  onClick={() => {
+                    if (matchEnAgenda) {
+                      setModalEventDetail({
+                        id: `sanidad-${matchEnAgenda.id}`,
+                        source: 'sanidad',
+                        originTable: 'eventos_sanitarios',
+                        raw: matchEnAgenda,
+                        title: matchEnAgenda.titulo,
+                        date: matchEnAgenda.fecha_programada,
+                        tipo: matchEnAgenda.tipo,
+                        producto: matchEnAgenda.producto,
+                        dosis: matchEnAgenda.dosis,
+                        rodeo: matchEnAgenda.rodeo_aplicado,
+                        categoria: matchEnAgenda.categoria_destino,
+                        observaciones: matchEnAgenda.observaciones,
+                        realizado,
+                      });
+                    } else {
+                      handleOpenNewEventOnDate(ev.fecha_programada);
+                    }
+                  }}
+                  className={`p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                    realizado
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'bg-white border-slate-300/80 hover:border-emerald-600'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-sm font-bold text-slate-900 leading-snug">
+                      {ev.titulo}
+                    </h3>
+                    <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0">
+                      {formatFechaAR(ev.fecha_programada)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-600 truncate">{subInfo}</p>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                      {ev.tipo || 'Sanidad'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

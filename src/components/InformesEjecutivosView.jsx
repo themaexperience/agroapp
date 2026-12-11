@@ -73,6 +73,10 @@ import {
   drawSanJoseSignatureFooter,
 } from '../utils/pdfHelper';
 import {
+  exportarDictamenEcoPDF,
+  exportarReporteEjecutivoEcoPDF,
+} from '../utils/pdfTheme.js';
+import {
   callGeminiApi,
   formatGeminiErrorMessage,
   auditarEsfuerzosInteranuales,
@@ -194,7 +198,16 @@ export default function InformesEjecutivosView({
   }, []);
 
   // Estados del Tablero Dinámica de Stock
-  const [periodoStock, setPeriodoStock] = useState('30d'); // '7d' | '30d' | '90d' | 'cortes'
+  const [periodoStock, setPeriodoStock] = useState('30d'); // '7d' | '30d' | '90d' | 'cortes' | 'personalizado'
+  const [customDesde, setCustomDesde] = useState(() => {
+    const base = fechaOperacion ? new Date(fechaOperacion + 'T12:00:00') : new Date();
+    const d = new Date(base.getTime() - 30 * 86400000);
+    return d.toISOString().slice(0, 10);
+  });
+  const [customHasta, setCustomHasta] = useState(
+    () => fechaOperacion || new Date().toISOString().slice(0, 10)
+  );
+  const [showFiltrosEficiencia, setShowFiltrosEficiencia] = useState(false);
   const [corteDesdeId, setCorteDesdeId] = useState('');
   const [corteHastaId, setCorteHastaId] = useState('ACTUAL');
   const [filtroTipoTablaStock, setFiltroTipoTablaStock] = useState('TODOS');
@@ -245,6 +258,20 @@ export default function InformesEjecutivosView({
       };
     }
 
+    if (periodoStock === 'personalizado') {
+      const dStr = customDesde || new Date(refDate.getTime() - 30 * 86400000).toISOString().slice(0, 10);
+      const hStr = customHasta || refDate.toISOString().slice(0, 10);
+      const desde = new Date(dStr + 'T00:00:00');
+      const hasta = new Date(hStr + 'T23:59:59');
+      return {
+        desde: isNaN(desde.getTime()) ? new Date(refDate.getTime() - 30 * 86400000) : desde,
+        hasta: isNaN(hasta.getTime()) ? refDate : hasta,
+        stockIni: null,
+        stockFin: totalCabezasActuales,
+        label: `Personalizado: ${formatFechaAR(dStr)} → ${formatFechaAR(hStr)}`,
+      };
+    }
+
     let dias = 30;
     let label = 'Últimos 30 días';
     if (periodoStock === '7d') {
@@ -264,7 +291,7 @@ export default function InformesEjecutivosView({
       stockFin: totalCabezasActuales,
       label,
     };
-  }, [periodoStock, fechaOperacion, snapshotsHacienda, corteDesdeId, corteHastaId, totalCabezasActuales]);
+  }, [periodoStock, customDesde, customHasta, fechaOperacion, snapshotsHacienda, corteDesdeId, corteHastaId, totalCabezasActuales]);
 
   // Cálculos consolidados para el Tablero de Dinámica de Stock
   const dinamicaStockData = useMemo(() => {
@@ -1520,9 +1547,83 @@ Datos en vivo de San José:
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                if (activeSubTab === 'dinamica_stock') {
+                  exportarReporteEjecutivoEcoPDF({
+                    title: 'REPORTE EJECUTIVO — DINÁMICA DE STOCK Y MOVIMIENTOS',
+                    periodoLabel: rangoStock.label,
+                    fechaOperacion,
+                    notify,
+                    kpis: [
+                      { label: 'Stock Actual', value: `${totalCabezasActuales.toLocaleString('es-AR')} cab.` },
+                      { label: 'Nacimientos / Altas', value: `+${dinamicaStockData.totalAltas}`, sub: `${dinamicaStockData.totalNacimientos} nacimientos` },
+                      { label: 'Bajas / Mortandad', value: `-${dinamicaStockData.totalBajas}` },
+                      { label: 'Ventas / Salidas', value: `-${dinamicaStockData.totalVentas}` },
+                    ],
+                    columns: [
+                      { header: 'Fecha', key: 'fecha', width: 24 },
+                      { header: 'Tipo', key: 'tipo', width: 32 },
+                      { header: 'Rodeo', key: 'rodeo', width: 42 },
+                      { header: 'Categoría', key: 'categoria', width: 30 },
+                      { header: 'Cab.', key: 'cabezas', width: 16, align: 'right' },
+                      { header: 'Detalle', key: 'detalle', width: 38 },
+                    ],
+                    rows: (dinamicaStockData.movimientos || []).slice(0, 80).map((m) => ({
+                      fecha: formatFechaAR(m.fecha || m.fecha_movimiento || m.created_at),
+                      tipo: m.tipo_movimiento || '-',
+                      rodeo: m.rodeo_nombre || 'Sin asignar',
+                      categoria: m.categoria_afectada || 'General',
+                      cabezas: String(m.cantidad_cabezas || 0),
+                      detalle: m.motivo_observaciones || m.observaciones || '-',
+                    })),
+                  });
+                } else {
+                  const rangoLbl =
+                    fechaDesdeInformes || fechaHastaInformes
+                      ? `Campaña ${campanaEficiencia} (${formatFechaAR(fechaDesdeInformes || 'Inicio')} → ${formatFechaAR(fechaHastaInformes || 'Hoy')})`
+                      : `Campaña ${campanaEficiencia}`;
+                  exportarReporteEjecutivoEcoPDF({
+                    title: 'REPORTE EJECUTIVO — COSTOS & EFICIENCIA GANADERA',
+                    periodoLabel: rangoLbl,
+                    fechaOperacion,
+                    notify,
+                    kpis: [
+                      {
+                        label: 'Costo Operativo Total',
+                        value: `USD $${Math.round(resumenEficiencia.costoTotalActual).toLocaleString('es-AR')}`,
+                        sub: incluirInfraestructuraMayor ? 'Incluye CAPEX' : 'OPEX Puro',
+                      },
+                      {
+                        label: 'Costo / Cabeza / Año',
+                        value: `USD $${resumenEficiencia.costoPorCabAno.toFixed(1)}`,
+                        sub: `${resumenEficiencia.cabezasActual} cab. activas`,
+                      },
+                      {
+                        label: 'Costo / Kg Producido',
+                        value: resumenEficiencia.kilosProducidos > 0 ? `USD $${resumenEficiencia.costoPorKg.toFixed(2)}/kg` : '—',
+                        sub: `${Math.round(resumenEficiencia.kilosProducidos).toLocaleString('es-AR')} kg vendidos`,
+                      },
+                      {
+                        label: 'Margen Bruto / ha útil',
+                        value: `USD $${resumenEficiencia.margenBrutoHaUtil.toFixed(1)}/ha`,
+                        sub: '1.653 ha útiles',
+                      },
+                    ],
+                    columns: [
+                      { header: 'Rubro / Centro de Costo', key: 'rubro', width: 88 },
+                      { header: 'Campaña Actual (USD)', key: 'actual', width: 47, align: 'right' },
+                      { header: 'Campaña Anterior (USD)', key: 'anterior', width: 47, align: 'right' },
+                    ],
+                    rows: (resumenEficiencia.desgloseRubros || []).map((r) => ({
+                      rubro: r.rubro || 'General',
+                      actual: `USD $${Math.round(r.actual || 0).toLocaleString('es-AR')}`,
+                      anterior: `USD $${Math.round(r.anterior || 0).toLocaleString('es-AR')}`,
+                    })),
+                  });
+                }
+              }}
               className="no-print px-4 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
-              title="Imprimir o guardar en PDF el reporte ejecutivo de la vista activa"
+              title="Generar Reporte Ejecutivo PDF Eco-Impresión del período activo"
             >
               <FileDown className="w-4 h-4 text-emerald-300" />
               <span>Exportar Reporte Ejecutivo PDF</span>
@@ -1648,8 +1749,45 @@ Datos en vivo de San José:
                   <History className="w-3.5 h-3.5" />
                   <span>Entre Cortes</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriodoStock('personalizado')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                    periodoStock === 'personalizado'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/80'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Personalizado</span>
+                </button>
               </div>
             </div>
+
+            {/* Sub-barra cuando periodoStock === 'personalizado' */}
+            {periodoStock === 'personalizado' && (
+              <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center gap-3 text-xs">
+                <span className="text-slate-700 font-bold">Rango personalizado:</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 font-semibold">Desde:</span>
+                  <input
+                    type="date"
+                    value={customDesde}
+                    onChange={(e) => setCustomDesde(e.target.value)}
+                    className="bg-white border border-slate-300 text-slate-900 font-bold rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 font-semibold">Hasta:</span>
+                  <input
+                    type="date"
+                    value={customHasta}
+                    onChange={(e) => setCustomHasta(e.target.value)}
+                    className="bg-white border border-slate-300 text-slate-900 font-bold rounded-lg px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Sub-barra cuando periodoStock === 'cortes' */}
             {periodoStock === 'cortes' && (
@@ -2293,89 +2431,114 @@ Datos en vivo de San José:
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Selector de Campaña */}
-            <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
-              <Calendar className="w-3.5 h-3.5 text-slate-600" />
-              <span className="text-[11px] font-semibold text-slate-600">Campaña (Consulta):</span>
-              <select
-                value={campanaEficiencia}
-                onChange={(e) => setCampanaEficiencia(e.target.value)}
-                className="bg-transparent text-xs font-bold text-emerald-800 focus:outline-none cursor-pointer"
-                title="Selector de consulta histórica exclusivo de Informes (no cambia la campaña operativa activa)"
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              {/* Selector de Campaña */}
+              <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
+                <Calendar className="w-3.5 h-3.5 text-slate-600" />
+                <span className="text-[11px] font-semibold text-slate-600">Campaña:</span>
+                <select
+                  value={campanaEficiencia}
+                  onChange={(e) => setCampanaEficiencia(e.target.value)}
+                  className="bg-transparent text-xs font-bold text-emerald-800 focus:outline-none cursor-pointer"
+                  title="Selector de consulta histórica exclusivo de Informes (no cambia la campaña operativa activa)"
+                >
+                  <option value="2026/2027" className="bg-white text-slate-900">2026/2027 (Activa)</option>
+                  <option value="2025/2026" className="bg-white text-slate-900">2025/2026 (Cerrada)</option>
+                  <option value="2024/2025" className="bg-white text-slate-900">2024/2025 (Cerrada)</option>
+                </select>
+              </div>
+
+              {/* Botón Colapsable Filtros (Desde/Hasta + Incluir Infraestructura) */}
+              {(() => {
+                const activeInfFilters =
+                  (fechaDesdeInformes || fechaHastaInformes ? 1 : 0) +
+                  (incluirInfraestructuraMayor ? 1 : 0);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setShowFiltrosEficiencia((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer print:hidden ${
+                      showFiltrosEficiencia || activeInfFilters > 0
+                        ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                        : 'bg-white text-slate-700 border-slate-300/80 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Filter className="w-3.5 h-3.5" />
+                    <span>Filtros{activeInfFilters > 0 ? ` · ${activeInfFilters}` : ''}</span>
+                  </button>
+                );
+              })()}
+
+              {/* Botón Auditar con IA */}
+              <button
+                type="button"
+                disabled={auditoriaIaLoading}
+                onClick={handleConsultarAuditoriaIA}
+                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-emerald-900/30 cursor-pointer transition active:scale-95 disabled:opacity-50 border border-emerald-400/30"
               >
-                <option value="2026/2027" className="bg-white text-slate-900">2026/2027 (Activa)</option>
-                <option value="2025/2026" className="bg-white text-slate-900">2025/2026 (Cerrada)</option>
-                <option value="2024/2025" className="bg-white text-slate-900">2024/2025 (Cerrada)</option>
-              </select>
+                {auditoriaIaLoading ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Auditando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-200 animate-pulse" />
+                    <span>✨ Auditar Esfuerzos con IA</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            {/* Filtro de Rango de Fechas (Desde — Hasta) junto a Campaña */}
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 print:hidden">
-              <span className="text-[11px] font-semibold text-slate-500">Desde:</span>
-              <input
-                type="date"
-                value={fechaDesdeInformes}
-                onChange={(e) => setFechaDesdeInformes(e.target.value)}
-                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-              />
-              <span className="text-[11px] font-semibold text-slate-400">—</span>
-              <span className="text-[11px] font-semibold text-slate-500">Hasta:</span>
-              <input
-                type="date"
-                value={fechaHastaInformes}
-                onChange={(e) => setFechaHastaInformes(e.target.value)}
-                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
-              />
-              {(fechaDesdeInformes || fechaHastaInformes) && (
+            {showFiltrosEficiencia && (
+              <div className="flex flex-wrap items-center justify-end gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5 print:hidden animate-in fade-in duration-150">
+                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1">
+                  <span className="text-[11px] font-semibold text-slate-600">Desde:</span>
+                  <input
+                    type="date"
+                    value={fechaDesdeInformes}
+                    onChange={(e) => setFechaDesdeInformes(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-500">—</span>
+                  <span className="text-[11px] font-semibold text-slate-600">Hasta:</span>
+                  <input
+                    type="date"
+                    value={fechaHastaInformes}
+                    onChange={(e) => setFechaHastaInformes(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+                  />
+                  {(fechaDesdeInformes || fechaHastaInformes) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFechaDesdeInformes('');
+                        setFechaHastaInformes('');
+                      }}
+                      className="ml-0.5 p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition cursor-pointer"
+                      title="Limpiar rango de fechas"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setFechaDesdeInformes('');
-                    setFechaHastaInformes('');
-                  }}
-                  className="ml-0.5 p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition cursor-pointer"
-                  title="Limpiar rango de fechas"
+                  onClick={() => setIncluirInfraestructuraMayor(!incluirInfraestructuraMayor)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+                    incluirInfraestructuraMayor
+                      ? 'bg-amber-100 text-amber-900 border-amber-300 font-bold'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  title="Alternar inclusión de inversiones de infraestructura mayor (alambrados nuevos, mangas, molinos)"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>{incluirInfraestructuraMayor ? '✓ Con Infraestructura' : '+ Incluir Infraestructura'}</span>
                 </button>
-              )}
-            </div>
-
-            {/* Switch Infraestructura Mayor (CAPEX) */}
-            <button
-              type="button"
-              onClick={() => setIncluirInfraestructuraMayor(!incluirInfraestructuraMayor)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-                incluirInfraestructuraMayor
-                  ? 'bg-amber-100 text-amber-900 border-amber-300 font-bold'
-                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 hover:text-slate-900'
-              }`}
-              title="Alternar inclusión de inversiones de infraestructura mayor (alambrados nuevos, mangas, molinos)"
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              <span>{incluirInfraestructuraMayor ? '✓ Con Infraestructura' : '+ Incluir Infraestructura'}</span>
-            </button>
-
-            {/* Botón Auditar con IA */}
-            <button
-              type="button"
-              disabled={auditoriaIaLoading}
-              onClick={handleConsultarAuditoriaIA}
-              className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 hover:from-emerald-500 hover:to-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-emerald-900/30 cursor-pointer transition active:scale-95 disabled:opacity-50 border border-emerald-400/30"
-            >
-              {auditoriaIaLoading ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Auditando...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-200 animate-pulse" />
-                  <span>✨ Auditar Esfuerzos con IA</span>
-                </>
-              )}
-            </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -2719,25 +2882,64 @@ Datos en vivo de San José:
 
         {/* 3. AUDITORÍA DE ESFUERZOS CON IA */}
         {auditoriaIaResult && (
-          <div className="bg-emerald-50/40 border border-emerald-300 rounded-2xl p-5 space-y-4 shadow-sm animate-in fade-in">
-            <div className="flex items-center justify-between pb-3 border-b border-emerald-200">
+          <div className="space-y-4 pt-2 animate-in fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-emerald-700 animate-pulse" />
+                <Sparkles className="w-5 h-5 text-emerald-700" />
                 <h4 className="text-sm font-black text-slate-900">
-                  Auditoría Financiera & Estratégica IA — Campaña {resumenEficiencia.campanaActual} vs. {resumenEficiencia.campanaAnterior}
+                  Auditoría Financiera &amp; Estratégica IA — Campaña {resumenEficiencia.campanaActual} vs. {resumenEficiencia.campanaAnterior}
                 </h4>
               </div>
-              <button
-                type="button"
-                onClick={() => setAuditoriaIaResult(null)}
-                className="text-slate-500 hover:text-slate-900 p-1 rounded-lg cursor-pointer transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rubrosTxt = (auditoriaIaResult.rubros_criticos_alerta || [])
+                      .map((rc) => `• ${rc.rubro} (${rc.desvio_pct}): ${rc.analisis}`)
+                      .join('\n');
+                    const palancasTxt = (auditoriaIaResult.palancas_reduccion_costo_kg || [])
+                      .map((p) => `• ${p.area} (${p.impacto_esperado}): ${p.recomendacion}`)
+                      .join('\n');
+                    const proyeccionZonalTxt =
+                      auditoriaIaResult.proyeccion_90d_zonal ||
+                      `Carga actual ${resumenEficiencia.cargaEvHaUtil.toFixed(2)} EV/ha útil frente a referencia de Cuenca del Salado (0.65–0.85 EV/ha). Costo unitario proyectado a 90 días con foco en dilución de estructura y retención estratégica de vientres.`;
+                    exportarDictamenEcoPDF({
+                      title: `DICTAMEN AUDITORÍA IA — CAMPAÑA ${resumenEficiencia.campanaActual}`,
+                      subtitle: 'Establecimiento San José · Agroganadera Rincón del Sur S.A. (2.068 ha)',
+                      metaLines: [
+                        `Comparativa: ${resumenEficiencia.campanaActual} vs. ${resumenEficiencia.campanaAnterior}`,
+                        `OPEX Actual: USD $${Math.round(resumenEficiencia.costoTotalActual).toLocaleString('es-AR')}`,
+                      ],
+                      sections: [
+                        { title: 'DIAGNÓSTICO EJECUTIVO DEL CICLO', body: auditoriaIaResult.diagnostico_ejecutivo, highlight: true },
+                        { title: 'CONCENTRACIÓN DEL ESFUERZO DE CAPITAL', body: auditoriaIaResult.concentracion_esfuerzo },
+                        { title: 'RUBROS CON MAYOR DESVÍO / ALERTA', body: rubrosTxt || 'Sin desvíos críticos.' },
+                        { title: 'PALANCAS PARA REDUCIR EL COSTO POR KILO', body: palancasTxt || 'Sin palancas registradas.' },
+                        { title: 'PROYECCIÓN 90 DÍAS / REFERENCIA ZONAL (CUENCA DEL SALADO)', body: proyeccionZonalTxt },
+                        { title: 'SÍNTESIS PARA EL DIRECTORIO', body: auditoriaIaResult.conclusion_directorio, highlight: true },
+                      ],
+                      fechaOperacion,
+                      fileName: `Auditoria_IA_San_Jose_${String(resumenEficiencia.campanaActual).replace('/', '-')}.pdf`,
+                      notify,
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Exportar Dictamen PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuditoriaIaResult(null)}
+                  className="text-slate-600 hover:text-slate-900 p-1 rounded-lg cursor-pointer transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Diagnóstico Ejecutivo */}
-            <div className="p-4 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed space-y-2 shadow-xs">
+            <div className="p-4 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed space-y-2">
               <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
                 Diagnóstico Ejecutivo del Ciclo
               </span>
@@ -2745,7 +2947,7 @@ Datos en vivo de San José:
             </div>
 
             {/* Concentración de Esfuerzo */}
-            <div className="p-4 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed shadow-xs">
+            <div className="p-4 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed">
               <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider block mb-1">
                 Concentración del Esfuerzo de Capital
               </span>
@@ -2755,16 +2957,16 @@ Datos en vivo de San José:
             {/* Rubros Críticos y Palancas */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               {/* Rubros Críticos */}
-              <div className="p-4 rounded-xl bg-white border border-amber-200 space-y-2.5 shadow-xs">
+              <div className="p-4 rounded-xl bg-white border border-amber-200 space-y-2.5">
                 <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">
                   Rubros con Mayor Desvío / Alerta
                 </span>
                 <div className="space-y-2">
                   {(auditoriaIaResult.rubros_criticos_alerta || []).map((rc, idx) => (
                     <div key={idx} className="p-2.5 rounded-lg bg-amber-50/50 border border-amber-200 space-y-1">
-                      <div className="flex items-center justify-between font-bold text-slate-900">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 font-bold text-slate-900">
                         <span>{rc.rubro}</span>
-                        <span className="text-amber-800 font-mono text-[11px]">{rc.desvio_pct}</span>
+                        <span className="text-amber-800 font-mono text-[11px] shrink-0">{rc.desvio_pct}</span>
                       </div>
                       <div className="text-[11px] text-slate-700">{rc.analisis}</div>
                     </div>
@@ -2773,16 +2975,18 @@ Datos en vivo de San José:
               </div>
 
               {/* Palancas Recomendadas */}
-              <div className="p-4 rounded-xl bg-white border border-emerald-200 space-y-2.5 shadow-xs">
+              <div className="p-4 rounded-xl bg-white border border-emerald-200 space-y-2.5">
                 <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">
                   Palancas para Reducir el Costo por Kilo
                 </span>
                 <div className="space-y-2">
                   {(auditoriaIaResult.palancas_reduccion_costo_kg || []).map((p, idx) => (
                     <div key={idx} className="p-2.5 rounded-lg bg-emerald-50/50 border border-emerald-200 space-y-1">
-                      <div className="flex items-center justify-between font-bold text-emerald-900 text-[11px]">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 font-bold text-emerald-900 text-[11px]">
                         <span>{p.area}</span>
-                        <span className="text-emerald-800 font-mono text-[10px] font-bold">{p.impacto_esperado}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-mono text-[10px] font-bold shrink-0">
+                          {p.impacto_esperado}
+                        </span>
                       </div>
                       <div className="text-[11px] text-slate-700">{p.recomendacion}</div>
                     </div>
@@ -2791,13 +2995,24 @@ Datos en vivo de San José:
               </div>
             </div>
 
+            {/* Proyección 90 días / Referencia Zonal (Cuenca del Salado) */}
+            <div className="p-4 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed space-y-1.5">
+              <span className="text-[10px] font-bold text-indigo-800 uppercase tracking-wider block">
+                Proyección 90 Días &amp; Referencia Zonal (Cuenca del Salado)
+              </span>
+              <p className="text-slate-700">
+                {auditoriaIaResult.proyeccion_90d_zonal ||
+                  `Carga actual del establecimiento: ${resumenEficiencia.cargaEvHaUtil.toFixed(2)} EV/ha útil (referencia zonal Cuenca del Salado: 0.65–0.85 EV/ha). Costo unitario de USD $${resumenEficiencia.costoPorCabMes.toFixed(1)}/cab/mes; sostener la dilución de estructura fija sobre ${resumenEficiencia.cabezasActual} cabezas activas y priorizar reservas forrajeras en los próximos 90 días.`}
+              </p>
+            </div>
+
             {/* Conclusión Directorio */}
             {auditoriaIaResult.conclusion_directorio && (
-              <div className="p-3.5 rounded-xl bg-emerald-950 border border-emerald-800 text-xs text-white shadow-sm">
+              <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white">
                 <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider block mb-1">
                   Síntesis para el Directorio de Agroganadera Rincón del Sur S.A.
                 </span>
-                <p className="font-medium italic leading-relaxed text-emerald-100">
+                <p className="font-medium italic leading-relaxed text-slate-100">
                   "{auditoriaIaResult.conclusion_directorio}"
                 </p>
               </div>

@@ -87,6 +87,7 @@ export default function MaquinariaTallerView({
   const [filterCategoria, setFilterCategoria] = useState('TODAS');
   const [filterEstado, setFilterEstado] = useState('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [showGeminiRepuestoModal, setShowGeminiRepuestoModal] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -942,28 +943,34 @@ export default function MaquinariaTallerView({
               </span>
             )}
             <div className="relative flex-1 min-w-[210px]">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Buscar máquina, repuesto, filtro, N° de parte..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-emerald-600"
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-300/80 bg-white text-slate-900 placeholder-slate-500 focus:outline-none focus:border-emerald-600"
               />
             </div>
 
-            <select
-              value={filterEstado}
-              onChange={(e) => setFilterEstado(e.target.value)}
-              className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700"
-            >
-              <option value="TODOS">Todos los estados</option>
-              {ESTADOS_MAQUINARIA.map((est) => (
-                <option key={est} value={est}>
-                  {est}
-                </option>
-              ))}
-            </select>
+            {(() => {
+              const activeMaqFilters =
+                (filterEstado !== 'TODOS' ? 1 : 0) + (filterCategoria !== 'TODAS' ? 1 : 0);
+              return (
+                <button
+                  type="button"
+                  onClick={() => setShowFilters((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                    showFilters || activeMaqFilters > 0
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                      : 'bg-white text-slate-700 border-slate-300/80 hover:bg-slate-50'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>Filtros{activeMaqFilters > 0 ? ` · ${activeMaqFilters}` : ''}</span>
+                </button>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -971,37 +978,60 @@ export default function MaquinariaTallerView({
       {/* SUB-TAB 1: INVENTARIO Y FICHAS POR MÁQUINA */}
       {subTab === 'inventario' && (
         <div className="space-y-4">
-          {/* Selector de las 3 Categorías Oficiales */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setFilterCategoria('TODAS')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                filterCategoria === 'TODAS'
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              Todas las Categorías ({maquinaria.length})
-            </button>
-            {CATEGORIAS_MAQUINARIA.map((cat) => {
-              const count = maquinaria.filter((m) => m.categoria === cat).length;
-              return (
+          {showFilters && (
+            <div className="bg-white rounded-2xl border border-slate-300/80 p-3 space-y-2.5 animate-in fade-in duration-150">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                  Estado:
+                </span>
+                <select
+                  value={filterEstado}
+                  onChange={(e) => setFilterEstado(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
+                >
+                  <option value="TODOS">Todos los estados</option>
+                  {ESTADOS_MAQUINARIA.map((est) => (
+                    <option key={est} value={est}>
+                      {est}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-700 pr-1">
+                  Categoría:
+                </span>
                 <button
-                  key={cat}
                   type="button"
-                  onClick={() => setFilterCategoria(cat)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                    filterCategoria === cat
-                      ? 'bg-emerald-800 text-white border-emerald-800 shadow-sm'
+                  onClick={() => setFilterCategoria('TODAS')}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    filterCategoria === 'TODAS'
+                      ? 'bg-slate-900 text-white border-slate-900'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
-                  {cat} ({count})
+                  Todas ({maquinaria.length})
                 </button>
-              );
-            })}
-          </div>
+                {CATEGORIAS_MAQUINARIA.map((cat) => {
+                  const count = maquinaria.filter((m) => m.categoria === cat).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFilterCategoria(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                        filterCategoria === cat
+                          ? 'bg-emerald-800 text-white border-emerald-800'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {cat} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Tabla de Equipos */}
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
