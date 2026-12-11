@@ -1,6 +1,8 @@
 // src/components/SiembrasView.jsx
-// Módulo Minimalista de Siembras & Lotes (Sprint 4)
-// Vista limpia por campaña/lote + Drawer único de carga/edición + Sincronización por ID con Agenda
+// Módulo de Siembras & Lotes:
+// 1. Drawer de Carga/Edición en 3 bloques (Datos del Lote, Receta Agronómica/ha, Laboreos/Maquinaria/ha)
+// 2. Ficha de Siembra al hacer clic (Pestaña 1: Ficha Técnica Operativa sin precios + Pestaña 2: Presupuesto Invertido en Modo Gestión + Imprimir Ficha)
+// 3. Sincronización automática por ID único con Agenda/Calendario
 
 import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
@@ -19,29 +21,38 @@ import {
   Package,
   Search,
   Archive,
+  Printer,
+  Tractor,
+  ClipboardList,
+  DollarSign,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR } from '../utils/dateHelper';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 
-const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En pastoreo'];
+const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
 
-const UNIDADES_INSUMO = [
-  'Bolsa 25 kg',
-  'Bolsa 50 kg',
-  'Bidón 20 L',
-  'Bidón 5 L',
-  'Litro',
-  'Kg',
-  'Unidad',
+const TIPOS_INSUMO = ['Semilla', 'Fertilizante', 'Agroquímico/Coadyuvante'];
+
+const UNIDADES_DOSIS = ['kg/ha', 'L/ha', 'cc/ha', 'bolsas/ha'];
+
+const LABORES_PRESET = [
+  'Disqueada',
+  'Rolo picador',
+  'Siembra',
+  'Pulverización',
+  'Fertilización al voleo',
+  'Picado / Confección',
 ];
+
+const MODALIDADES_LABOR = ['Propio', 'Contratista'];
 
 function normalizarEstadoSiembra(rawEstado) {
   const s = String(rawEstado || '').trim().toLowerCase();
   if (s.includes('planif') || s.includes('barbecho') || s.includes('pendiente')) return 'Planificada';
   if (s.includes('emerg')) return 'Emergida';
-  if (s.includes('pastor') || s.includes('cosech')) return 'En pastoreo';
+  if (s.includes('pastor') || s.includes('cosech')) return 'En Pastoreo';
   return 'Sembrada';
 }
 
@@ -53,14 +64,19 @@ function getEstadoBadgeClass(estadoNorm) {
       return 'bg-emerald-50 text-emerald-900 border-emerald-300';
     case 'Emergida':
       return 'bg-teal-50 text-teal-900 border-teal-300';
-    case 'En pastoreo':
+    case 'En Pastoreo':
       return 'bg-sky-50 text-sky-900 border-sky-300';
     default:
       return 'bg-slate-100 text-slate-800 border-slate-300';
   }
 }
 
-// Extrae las indicaciones de caldo/dilución si fueron guardadas en observaciones
+function getTipoInsumoBadge(tipo) {
+  if (tipo === 'Semilla') return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+  if (tipo === 'Fertilizante') return 'bg-amber-50 text-amber-800 border-amber-200';
+  return 'bg-sky-50 text-sky-800 border-sky-200';
+}
+
 function splitCaldoYNotas(observacionesRaw = '') {
   const raw = String(observacionesRaw || '').trim();
   if (!raw) return { caldo: '', notas: '' };
@@ -81,8 +97,74 @@ function joinCaldoYNotas(caldo = '', notas = '') {
   return n;
 }
 
-// Unifica insumos_json y receta_json legados en una sola lista limpia sin duplicados
-function normalizarInsumosLista(siembra) {
+function getUnidadBase(unidadDosis = 'kg/ha') {
+  const u = String(unidadDosis || '').toLowerCase();
+  if (u.startsWith('kg')) return 'kg';
+  if (u.startsWith('cc')) return 'cc';
+  if (u.startsWith('bolsa')) return 'bolsas';
+  if (u.startsWith('l')) return 'L';
+  return unidadDosis.replace(/\/ha$/i, '') || 'u.';
+}
+
+function normalizarUnidadDosis(rawUnidad = '') {
+  const u = String(rawUnidad || '').trim().toLowerCase();
+  if (u === 'kg/ha' || u === 'kg') return 'kg/ha';
+  if (u === 'l/ha' || u === 'litro' || u === 'litros' || u === 'bidón 20 l' || u === 'bidón 5 l') return 'L/ha';
+  if (u === 'cc/ha' || u === 'cc' || u === 'ml/ha') return 'cc/ha';
+  if (u.includes('bolsa')) return 'bolsas/ha';
+  return UNIDADES_DOSIS.includes(rawUnidad) ? rawUnidad : 'kg/ha';
+}
+
+function normalizarTipoInsumo(rawTipo = '', producto = '') {
+  if (TIPOS_INSUMO.includes(rawTipo)) return rawTipo;
+  const txt = `${rawTipo} ${producto}`.toLowerCase();
+  if (txt.includes('semill') || txt.includes('avena') || txt.includes('maíz') || txt.includes('maiz') || txt.includes('raigr') || txt.includes('festuca') || txt.includes('alfalfa') || txt.includes('trébol') || txt.includes('trebol') || txt.includes('sorgo')) {
+    return 'Semilla';
+  }
+  if (txt.includes('urea') || txt.includes('fosf') || txt.includes('fertil') || txt.includes('fda') || txt.includes('sps') || txt.includes('nitro')) {
+    return 'Fertilizante';
+  }
+  return 'Agroquímico/Coadyuvante';
+}
+
+// Calcula total de lote, costo/ha y subtotal de un insumo según dosis/ha y hectáreas
+function calcInsumoRow(row, ha) {
+  const hectareas = Number(ha) || 0;
+  const dosis = Number(row.dosis_ha) || 0;
+  const precio = Number(row.precio_unitario) || 0;
+  const unidad = row.unidad || 'kg/ha';
+  const totalLote = Math.round(dosis * hectareas * 1000) / 1000;
+  // Si la dosis está en cc/ha, el precio unitario se interpreta en $/L (1000 cc = 1 L)
+  const factorPrecio = unidad === 'cc/ha' ? 0.001 : 1;
+  const costoHa = Math.round(dosis * factorPrecio * precio * 100) / 100;
+  const subtotal = Math.round(costoHa * hectareas * 100) / 100;
+  return {
+    ...row,
+    total_lote: totalLote,
+    costo_ha: costoHa,
+    subtotal,
+  };
+}
+
+// Formatea el Total Lote de un insumo (para cc/ha muestra también equivalente en litros)
+function formatTotalLoteInsumo(totalLote, unidad) {
+  const val = Number(totalLote) || 0;
+  const base = getUnidadBase(unidad);
+  if (base === 'cc' && val >= 1000) {
+    const litros = val / 1000;
+    return `${litros.toLocaleString('es-AR', { maximumFractionDigits: 2 })} L (${val.toLocaleString('es-AR', { maximumFractionDigits: 0 })} cc)`;
+  }
+  return `${val.toLocaleString('es-AR', { maximumFractionDigits: 2 })} ${base}`;
+}
+
+function formatMoney(val) {
+  const num = Number(val) || 0;
+  return `$ ${num.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+}
+
+// Normaliza insumos_json / receta_json a la nueva estructura de Receta Agronómica por ha
+function normalizarRecetaInsumos(siembra, haOverride = null) {
+  const ha = Number(haOverride ?? siembra?.ha_sembradas ?? siembra?.hectareas ?? 0) || 0;
   const rawInsumos = Array.isArray(siembra?.insumos_json) ? siembra.insumos_json : [];
   const rawReceta = Array.isArray(siembra?.receta_json) ? siembra.receta_json : [];
   const source = rawInsumos.length > 0 ? rawInsumos : rawReceta;
@@ -90,18 +172,95 @@ function normalizarInsumosLista(siembra) {
   return source
     .filter((it) => it && (it.producto || it.nombre))
     .map((it, idx) => {
-      const cantidad = Number(it.cantidad ?? it.envases ?? it.total_lote ?? it.dosis_ha ?? 0) || 0;
-      const precioUnit = Number(it.precio_unitario_usd ?? it.precio_unitario ?? it.precio_usd ?? 0) || 0;
-      const subtotal = precioUnit > 0 ? Math.round(cantidad * precioUnit * 100) / 100 : 0;
+      const producto = String(it.producto || it.nombre || '').trim();
+      const tipo = normalizarTipoInsumo(it.tipo, producto);
+      const unidad = normalizarUnidadDosis(it.unidad || it.envase || 'kg/ha');
+
+      let dosisHa = 0;
+      if (it.dosis_ha != null && it.dosis_ha !== '') {
+        dosisHa = Number(it.dosis_ha) || 0;
+      } else {
+        // Compatibilidad con registros anteriores que guardaban cantidad total o dosis
+        const cant = Number(it.cantidad ?? it.envases ?? it.total_lote ?? 0) || 0;
+        dosisHa = ha > 0 && it.total_lote != null ? Math.round((cant / ha) * 1000) / 1000 : cant;
+      }
+
+      const precioUnit = Number(it.precio_unitario ?? it.precio_unitario_usd ?? it.precio_usd ?? 0) || 0;
+
+      return calcInsumoRow(
+        {
+          _key: it.id || `ins_${idx}_${Date.now()}`,
+          producto,
+          tipo,
+          dosis_ha: dosisHa,
+          unidad,
+          precio_unitario: precioUnit,
+        },
+        ha
+      );
+    });
+}
+
+// Normaliza labores_json a la nueva estructura de Laboreos / Maquinaria por ha
+function normalizarLaboreosLista(siembra, haOverride = null, fallbackFecha = '') {
+  const ha = Number(haOverride ?? siembra?.ha_sembradas ?? siembra?.hectareas ?? 0) || 0;
+  const rawLabores = Array.isArray(siembra?.labores_json) ? siembra.labores_json : [];
+
+  return rawLabores
+    .filter((lb) => lb && (lb.labor || lb.nombre || lb.tarea))
+    .map((lb, idx) => {
+      const labor = String(lb.labor || lb.nombre || lb.tarea || '').trim();
+      const modalidad =
+        String(lb.modalidad || '').toLowerCase().includes('contrat')
+          ? 'Contratista'
+          : 'Propio';
+      const fecha = lb.fecha || siembra?.fecha || fallbackFecha || '';
+      const costoHa = Number(lb.costo_ha ?? lb.precio_ha ?? lb.costo_unitario ?? 0) || 0;
+      const subtotal = Math.round(costoHa * ha * 100) / 100;
       return {
-        _key: it.id || `ins_${idx}_${Date.now()}`,
-        producto: String(it.producto || it.nombre || '').trim(),
-        unidad: String(it.unidad || it.envase || 'Litro').trim(),
-        dosis_o_cantidad: cantidad,
-        precio_unitario_usd: precioUnit,
-        subtotal_usd: subtotal,
+        _key: lb.id || `lab_${idx}_${Date.now()}`,
+        labor,
+        modalidad,
+        fecha,
+        costo_ha: costoHa,
+        subtotal,
       };
     });
+}
+
+function calcResumenEconomicoSiembra(siembra, haOverride = null) {
+  const ha = Number(haOverride ?? siembra?.ha_sembradas ?? siembra?.hectareas ?? 0) || 0;
+  const insumos = normalizarRecetaInsumos(siembra, ha);
+  const laboreos = normalizarLaboreosLista(siembra, ha);
+
+  const subtotalInsumos = Math.round(
+    insumos.reduce((acc, i) => acc + (Number(i.subtotal) || 0), 0) * 100
+  ) / 100;
+  const subtotalLaboreos = Math.round(
+    laboreos.reduce((acc, l) => acc + (Number(l.subtotal) || 0), 0) * 100
+  ) / 100;
+
+  const totalInsumos =
+    subtotalInsumos > 0 ? subtotalInsumos : Number(siembra?.costo_insumos_usd || 0);
+  const totalLaboreos =
+    subtotalLaboreos > 0 ? subtotalLaboreos : Number(siembra?.costo_labores_usd || 0);
+  const totalInvertido = Math.round((totalInsumos + totalLaboreos) * 100) / 100;
+
+  const insumosHa = ha > 0 ? Math.round((totalInsumos / ha) * 100) / 100 : 0;
+  const laboreosHa = ha > 0 ? Math.round((totalLaboreos / ha) * 100) / 100 : 0;
+  const totalHa = ha > 0 ? Math.round((totalInvertido / ha) * 100) / 100 : 0;
+
+  return {
+    ha,
+    insumos,
+    laboreos,
+    totalInsumos,
+    totalLaboreos,
+    totalInvertido,
+    insumosHa,
+    laboreosHa,
+    totalHa,
+  };
 }
 
 export default function SiembrasView({
@@ -120,14 +279,25 @@ export default function SiembrasView({
   const todayIso = fechaOperacion || new Date().toISOString().slice(0, 10);
   const showMoney = isAdmin && appMode !== 'produccion';
 
-  // Filtros limpios de la vista principal
+  // Filtros de la vista principal
   const [campanaFilter, setCampanaFilter] = useState('TODAS');
   const [estadoFilter, setEstadoFilter] = useState('TODOS');
   const [searchQuery, setSearchQuery] = useState('');
   const [mostrarHistoricas, setMostrarHistoricas] = useState(false);
   const [menuAccionesOpen, setMenuAccionesOpen] = useState(false);
 
-  // Estado del Drawer único (carga y edición)
+  // Estado de la Ficha de Siembra (Visualización en 2 pestañas + Imprimir)
+  const [fichaSiembraId, setFichaSiembraId] = useState(null);
+  const [fichaTab, setFichaTab] = useState('tecnica'); // 'tecnica' | 'presupuesto'
+
+  // Si se cambia a Modo Producción mientras está abierta la pestaña Presupuesto, volver a Ficha Técnica
+  useEffect(() => {
+    if (!showMoney && fichaTab === 'presupuesto') {
+      setFichaTab('tecnica');
+    }
+  }, [showMoney, fichaTab]);
+
+  // Estado del Drawer de Carga y Edición (3 Secciones)
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
@@ -143,6 +313,7 @@ export default function SiembrasView({
     insumos: [],
     indicaciones_caldo: '',
     notas: '',
+    laboreos: [],
   });
 
   // Campañas disponibles dinámicas
@@ -154,20 +325,44 @@ export default function SiembrasView({
     return Array.from(set).sort().reverse();
   }, [siembras]);
 
-  // Deep-linking desde Calendario u otros módulos (abre el Drawer por ID exacto)
+  // Deep-linking desde Calendario u otros módulos
   useEffect(() => {
     if (!navContext) return;
     if (navContext.siembraId != null) {
       const target = (siembras || []).find((s) => String(s.id) === String(navContext.siembraId));
       if (target) {
-        openEditDrawer(target);
+        setFichaSiembraId(target.id);
+        setFichaTab('tecnica');
       }
       onClearNavContext?.();
     } else if (navContext.action === 'nueva_siembra') {
       openNewDrawer();
       onClearNavContext?.();
     }
-  }, [navContext, siembras, onClearNavContext]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navContext, siembras]);
+
+  // Objeto fresco de la siembra abierta en Ficha
+  const fichaSiembra = useMemo(() => {
+    if (fichaSiembraId == null) return null;
+    return (siembras || []).find((s) => String(s.id) === String(fichaSiembraId)) || null;
+  }, [siembras, fichaSiembraId]);
+
+  const fichaData = useMemo(() => {
+    if (!fichaSiembra) return null;
+    const potObj = potreros.find((p) => Number(p.numero) === Number(fichaSiembra.potrero_numero));
+    const ha = Number(fichaSiembra.ha_sembradas || fichaSiembra.hectareas || potObj?.hectareas || 0);
+    const resumen = calcResumenEconomicoSiembra(fichaSiembra, ha);
+    const { caldo, notas } = splitCaldoYNotas(fichaSiembra.observaciones || '');
+    return {
+      siembra: fichaSiembra,
+      potObj,
+      estadoNorm: normalizarEstadoSiembra(fichaSiembra.estado),
+      caldo,
+      notas,
+      ...resumen,
+    };
+  }, [fichaSiembra, potreros]);
 
   // Listado filtrado
   const siembrasFiltradas = useMemo(() => {
@@ -190,18 +385,18 @@ export default function SiembrasView({
       .sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
   }, [siembras, potreros, mostrarHistoricas, campanaFilter, estadoFilter, searchQuery]);
 
-  // KPIs limpios
+  // KPIs globales de la vista
   const kpis = useMemo(() => {
     let totalHa = 0;
-    let totalUsd = 0;
-    const porEstado = { Planificada: 0, Sembrada: 0, Emergida: 0, 'En pastoreo': 0 };
+    let totalInvertido = 0;
+    const porEstado = { Planificada: 0, Sembrada: 0, Emergida: 0, 'En Pastoreo': 0 };
 
     siembrasFiltradas.forEach((s) => {
-      const ha = Number(s.ha_sembradas || s.hectareas) || 0;
+      const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
+      const ha = Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+      const resumen = calcResumenEconomicoSiembra(s, ha);
       totalHa += ha;
-      const ins = normalizarInsumosLista(s);
-      const sumIns = ins.reduce((acc, i) => acc + (Number(i.subtotal_usd) || 0), 0);
-      totalUsd += sumIns > 0 ? sumIns : Number(s.costo_insumos_usd || s.costo_total_usd || 0);
+      totalInvertido += resumen.totalInvertido;
       const est = normalizarEstadoSiembra(s.estado);
       if (porEstado[est] !== undefined) porEstado[est] += 1;
     });
@@ -209,13 +404,15 @@ export default function SiembrasView({
     return {
       lotes: siembrasFiltradas.length,
       totalHa,
-      totalUsd,
-      usdHa: totalHa > 0 ? totalUsd / totalHa : 0,
+      totalInvertido,
+      costoHaProm: totalHa > 0 ? totalInvertido / totalHa : 0,
       porEstado,
     };
-  }, [siembrasFiltradas]);
+  }, [siembrasFiltradas, potreros]);
 
-  // Abrir Drawer para Nueva Siembra
+  // =========================================================================
+  // APERTURA DEL DRAWER (NUEVA / EDITAR)
+  // =========================================================================
   function openNewDrawer() {
     setForm({
       id: null,
@@ -230,44 +427,66 @@ export default function SiembrasView({
       insumos: [],
       indicaciones_caldo: '',
       notas: '',
+      laboreos: [],
     });
     setDrawerOpen(true);
   }
 
-  // Abrir Drawer para Editar Siembra existente (siempre preservando id)
   function openEditDrawer(siembra) {
+    const potObj = potreros.find((p) => Number(p.numero) === Number(siembra.potrero_numero));
+    const ha = Number(siembra.ha_sembradas || siembra.hectareas || potObj?.hectareas || 0);
     const { caldo, notas } = splitCaldoYNotas(siembra.observaciones || '');
     setForm({
       id: siembra.id,
       potrero_numero: siembra.potrero_numero != null ? String(siembra.potrero_numero) : '',
-      ha_sembradas: Number(siembra.ha_sembradas || siembra.hectareas || 0),
+      ha_sembradas: ha,
       cultivo_variedad: siembra.cultivo_variedad || '',
       variedad_hibrido: siembra.variedad_hibrido || '',
       fecha: siembra.fecha || todayIso,
       estado: normalizarEstadoSiembra(siembra.estado),
       campana: siembra.campana || '2026/2027',
       vigencia: siembra.vigencia || (siembra.archivada ? 'Histórica' : 'Activa'),
-      insumos: normalizarInsumosLista(siembra),
+      insumos: normalizarRecetaInsumos(siembra, ha),
       indicaciones_caldo: caldo,
       notas,
+      laboreos: normalizarLaboreosLista(siembra, ha, siembra.fecha || todayIso),
     });
     setDrawerOpen(true);
   }
 
-  // Manipulación de filas de la tabla única de insumos
+  // Recalcular filas cuando cambian las hectáreas sembradas
+  function handleHaChange(newHa) {
+    const haNum = Number(newHa) || 0;
+    setForm((prev) => ({
+      ...prev,
+      ha_sembradas: newHa,
+      insumos: prev.insumos.map((row) => calcInsumoRow(row, haNum)),
+      laboreos: prev.laboreos.map((row) => ({
+        ...row,
+        subtotal: Math.round((Number(row.costo_ha) || 0) * haNum * 100) / 100,
+      })),
+    }));
+  }
+
+  // =========================================================================
+  // SECCIÓN 2: RECETA AGRONÓMICA (INSUMOS / HA)
+  // =========================================================================
   function handleAddInsumoRow() {
     setForm((prev) => ({
       ...prev,
       insumos: [
         ...prev.insumos,
-        {
-          _key: `ins_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          producto: '',
-          unidad: 'Litro',
-          dosis_o_cantidad: 0,
-          precio_unitario_usd: 0,
-          subtotal_usd: 0,
-        },
+        calcInsumoRow(
+          {
+            _key: `ins_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            producto: '',
+            tipo: 'Semilla',
+            dosis_ha: 0,
+            unidad: 'kg/ha',
+            precio_unitario: 0,
+          },
+          prev.ha_sembradas
+        ),
       ],
     }));
   }
@@ -275,11 +494,8 @@ export default function SiembrasView({
   function handleUpdateInsumoRow(idx, field, val) {
     setForm((prev) => {
       const next = [...prev.insumos];
-      const row = { ...next[idx], [field]: val };
-      const cant = Number(row.dosis_o_cantidad) || 0;
-      const precio = Number(row.precio_unitario_usd) || 0;
-      row.subtotal_usd = precio > 0 ? Math.round(cant * precio * 100) / 100 : 0;
-      next[idx] = row;
+      const updated = calcInsumoRow({ ...next[idx], [field]: val }, prev.ha_sembradas);
+      next[idx] = updated;
       return { ...prev, insumos: next };
     });
   }
@@ -291,12 +507,68 @@ export default function SiembrasView({
     }));
   }
 
-  // Total en vivo del Drawer
-  const drawerTotalUsd = useMemo(() => {
-    return form.insumos.reduce((sum, it) => sum + (Number(it.subtotal_usd) || 0), 0);
-  }, [form.insumos]);
+  // =========================================================================
+  // SECCIÓN 3: LABOREOS / MAQUINARIA (TRABAJOS / HA)
+  // =========================================================================
+  function handleAddLaborRow() {
+    setForm((prev) => ({
+      ...prev,
+      laboreos: [
+        ...prev.laboreos,
+        {
+          _key: `lab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          labor: 'Siembra',
+          modalidad: 'Propio',
+          fecha: prev.fecha || todayIso,
+          costo_ha: 0,
+          subtotal: 0,
+        },
+      ],
+    }));
+  }
 
-  // Guardar Siembra (UPDATE estricto por id si existe; INSERT si es nueva; sincroniza potreros + Agenda)
+  function handleUpdateLaborRow(idx, field, val) {
+    setForm((prev) => {
+      const ha = Number(prev.ha_sembradas) || 0;
+      const next = [...prev.laboreos];
+      const row = { ...next[idx], [field]: val };
+      row.subtotal = Math.round((Number(row.costo_ha) || 0) * ha * 100) / 100;
+      next[idx] = row;
+      return { ...prev, laboreos: next };
+    });
+  }
+
+  function handleRemoveLaborRow(idx) {
+    setForm((prev) => ({
+      ...prev,
+      laboreos: prev.laboreos.filter((_, i) => i !== idx),
+    }));
+  }
+
+  // Totales en vivo del Drawer
+  const drawerTotals = useMemo(() => {
+    const ha = Number(form.ha_sembradas) || 0;
+    const subtotalInsumos = Math.round(
+      form.insumos.reduce((sum, it) => sum + (Number(it.subtotal) || 0), 0) * 100
+    ) / 100;
+    const subtotalLaboreos = Math.round(
+      form.laboreos.reduce((sum, lb) => sum + (Number(lb.subtotal) || 0), 0) * 100
+    ) / 100;
+    const totalLote = Math.round((subtotalInsumos + subtotalLaboreos) * 100) / 100;
+    return {
+      ha,
+      subtotalInsumos,
+      insumosHa: ha > 0 ? Math.round((subtotalInsumos / ha) * 100) / 100 : 0,
+      subtotalLaboreos,
+      laboreosHa: ha > 0 ? Math.round((subtotalLaboreos / ha) * 100) / 100 : 0,
+      totalLote,
+      totalHa: ha > 0 ? Math.round((totalLote / ha) * 100) / 100 : 0,
+    };
+  }, [form.ha_sembradas, form.insumos, form.laboreos]);
+
+  // =========================================================================
+  // GUARDAR SIEMBRA (UPDATE ESTRICTO POR ID / INSERT + SYNC POTRERO Y AGENDA)
+  // =========================================================================
   async function handleSaveSiembra(e) {
     e.preventDefault();
     if (!form.potrero_numero) {
@@ -318,21 +590,43 @@ export default function SiembrasView({
       const insumosLimpios = (form.insumos || [])
         .filter((it) => String(it.producto || '').trim() !== '')
         .map((it) => {
-          const cant = Number(it.dosis_o_cantidad) || 0;
-          const precio = Number(it.precio_unitario_usd) || 0;
-          const sub = precio > 0 ? Math.round(cant * precio * 100) / 100 : 0;
+          const calc = calcInsumoRow(it, ha);
           return {
             producto: String(it.producto).trim(),
-            unidad: it.unidad || 'Litro',
-            cantidad: cant,
-            precio_unitario_usd: precio,
-            costo_usd: sub,
+            tipo: it.tipo || 'Semilla',
+            dosis_ha: Number(it.dosis_ha) || 0,
+            unidad: it.unidad || 'kg/ha',
+            total_lote: calc.total_lote,
+            cantidad: calc.total_lote,
+            precio_unitario: Number(it.precio_unitario) || 0,
+            precio_unitario_usd: Number(it.precio_unitario) || 0,
+            costo_ha: calc.costo_ha,
+            subtotal: calc.subtotal,
+            costo_usd: calc.subtotal,
           };
         });
 
-      const costoInsumosUsd = Math.round(
-        insumosLimpios.reduce((acc, it) => acc + (Number(it.costo_usd) || 0), 0) * 100
+      const laboreosLimpios = (form.laboreos || [])
+        .filter((lb) => String(lb.labor || '').trim() !== '')
+        .map((lb) => {
+          const costoHa = Number(lb.costo_ha) || 0;
+          const sub = Math.round(costoHa * ha * 100) / 100;
+          return {
+            labor: String(lb.labor).trim(),
+            modalidad: lb.modalidad === 'Contratista' ? 'Contratista' : 'Propio',
+            fecha: lb.fecha || form.fecha || todayIso,
+            costo_ha: costoHa,
+            subtotal: sub,
+          };
+        });
+
+      const costoInsumosTotal = Math.round(
+        insumosLimpios.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0) * 100
       ) / 100;
+      const costoLaboresTotal = Math.round(
+        laboreosLimpios.reduce((acc, lb) => acc + (Number(lb.subtotal) || 0), 0) * 100
+      ) / 100;
+      const costoTotalLote = Math.round((costoInsumosTotal + costoLaboresTotal) * 100) / 100;
 
       const obsFinal = joinCaldoYNotas(form.indicaciones_caldo, form.notas);
 
@@ -351,25 +645,25 @@ export default function SiembrasView({
         fecha: form.fecha || todayIso,
         tarea: 'Siembra',
         insumos_detalle: insumosLimpios
-          .map((i) => `${i.producto} (${i.cantidad} ${i.unidad})`)
+          .map((i) => `${i.producto} (${i.dosis_ha} ${i.unidad})`)
           .join(', '),
-        receta_json: [],
+        receta_json: insumosLimpios,
         insumos_json: insumosLimpios,
-        labores_json: [],
-        costo_insumos_usd: costoInsumosUsd,
-        costo_labores_usd: 0,
-        costo_total_usd: costoInsumosUsd,
+        labores_json: laboreosLimpios,
+        costo_insumos_usd: costoInsumosTotal,
+        costo_labores_usd: costoLaboresTotal,
+        costo_total_usd: costoTotalLote,
         costo_semilla: 0,
         costo_fertilizante: 0,
         costo_fumigacion: 0,
         costo_mano_obra: 0,
-        moneda: 'USD',
+        moneda: 'ARS',
         tipo_cambio: Number(dolarRef) || 1600,
         observaciones: obsFinal,
       };
 
       if (form.id != null) {
-        // UPDATE estricto por ID único: actualiza in-place en labores_siembras y en el Calendario/Agenda sin duplicar
+        // UPDATE estricto por ID único: sincroniza con Calendario/Agenda sin duplicar
         const { error } = await supabase
           .from('labores_siembras')
           .update(payload)
@@ -388,7 +682,6 @@ export default function SiembrasView({
         );
       }
 
-      // Sincronizar potrero activo en el mapa
       if (isActiva) {
         await supabase
           .from('potreros')
@@ -411,7 +704,7 @@ export default function SiembrasView({
     }
   }
 
-  // Cambio rápido de estado en la tarjeta (UPDATE por id)
+  // Cambio rápido de estado (UPDATE por ID)
   async function handleQuickEstado(siembra, nuevoEstado) {
     try {
       const { error } = await supabase
@@ -426,7 +719,7 @@ export default function SiembrasView({
     }
   }
 
-  // Eliminar siembra por id
+  // Eliminar siembra por ID
   async function handleDeleteSiembra(siembra) {
     const ok = await confirmAction({
       title: `¿Eliminar siembra de Potrero #${siembra.potrero_numero}?`,
@@ -441,11 +734,28 @@ export default function SiembrasView({
         .delete()
         .eq('id', siembra.id);
       if (error) throw error;
+      if (String(fichaSiembraId) === String(siembra.id)) setFichaSiembraId(null);
       notify?.('Siembra eliminada correctamente.', 'success');
       await onRefresh?.({ silent: true });
     } catch (err) {
       notify?.(`Error al eliminar: ${err.message}`, 'error');
     }
+  }
+
+  // Imprimir Ficha limpia (@media print)
+  function handlePrintFicha() {
+    if (typeof window === 'undefined') return;
+    document.body.classList.add('printing-siembra-ficha');
+    const cleanup = () => {
+      document.body.classList.remove('printing-siembra-ficha');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      // Fallback por si el navegador no dispara afterprint
+      setTimeout(cleanup, 1500);
+    }, 60);
   }
 
   // Exportar listado a Excel
@@ -457,24 +767,30 @@ export default function SiembrasView({
     try {
       const rows = siembrasFiltradas.map((s) => {
         const pot = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-        const ha = Number(s.ha_sembradas || s.hectareas) || 0;
-        const ins = normalizarInsumosLista(s);
-        const totalUsd = ins.reduce((acc, i) => acc + (Number(i.subtotal_usd) || 0), 0);
+        const ha = Number(s.ha_sembradas || s.hectareas || pot?.hectareas || 0);
+        const res = calcResumenEconomicoSiembra(s, ha);
         const { caldo } = splitCaldoYNotas(s.observaciones || '');
         const base = {
           Potrero: `P#${s.potrero_numero}${pot?.nombre ? ` · ${pot.nombre}` : ''}`,
           'Superficie (ha)': ha,
           'Cultivo / Recurso': s.cultivo_variedad || '',
-          Variedad: s.variedad_hibrido || '',
+          'Variedad / Híbrido': s.variedad_hibrido || '',
           Fecha: formatFechaAR(s.fecha),
           Estado: normalizarEstadoSiembra(s.estado),
           Campaña: s.campana || '2026/2027',
-          Insumos: ins.map((i) => `${i.producto} (${i.dosis_o_cantidad} ${i.unidad})`).join(' | '),
+          'Receta (Insumos/ha)': res.insumos
+            .map((i) => `${i.producto} (${i.dosis_ha} ${i.unidad})`)
+            .join(' | '),
+          'Laboreos / Maquinaria': res.laboreos
+            .map((l) => `${l.labor} (${l.modalidad})`)
+            .join(' | '),
           'Caldo / Dilución': caldo,
         };
         if (showMoney) {
-          base['Costo Insumos (USD)'] = totalUsd;
-          base['USD / ha'] = ha > 0 ? Math.round((totalUsd / ha) * 100) / 100 : 0;
+          base['Costo Insumos/ha ($)'] = res.insumosHa;
+          base['Costo Laboreos/ha ($)'] = res.laboreosHa;
+          base['Costo Total/ha ($)'] = res.totalHa;
+          base['Total Invertido Lote ($)'] = res.totalInvertido;
         }
         return base;
       });
@@ -489,635 +805,1518 @@ export default function SiembrasView({
   }
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-150">
-      {/* 1. CABECERA MINIMALISTA (1 ACCIÓN PRIMARIA + MENÚ DISCRETO) */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
-            <Sprout className="w-5 h-5" />
+    <>
+      {/* ================================================================= */}
+      {/* INTERFAZ EN PANTALLA                                              */}
+      {/* ================================================================= */}
+      <div className="siembra-screen-ui space-y-5 animate-in fade-in duration-150">
+        {/* 1. CABECERA MINIMALISTA */}
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-center shrink-0">
+              <Sprout className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-xl font-black text-slate-900 tracking-tight">
+                Siembras & Lotes
+              </h1>
+              <p className="text-xs text-slate-500 font-medium">
+                Receta agronómica por hectárea, laboreos, ficha técnica operativa y presupuesto invertido.
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xl font-black text-slate-900 tracking-tight">
-              Siembras & Lotes
-            </h1>
-            <p className="text-xs text-slate-500 font-medium">
-              Seguimiento simple de lotes sembrados, insumos aplicados y sincronización directa con Agenda.
-            </p>
-          </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Única Acción Primaria Visible */}
-          <button
-            type="button"
-            onClick={openNewDrawer}
-            className="px-4 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nueva Siembra</span>
-          </button>
-
-          {/* Menú Discreto de Acciones Secundarias */}
-          <div className="relative">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setMenuAccionesOpen((v) => !v)}
-              className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              onClick={openNewDrawer}
+              className="px-4 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
             >
-              <span>Acciones</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              <Plus className="w-4 h-4" />
+              <span>Nueva Siembra</span>
             </button>
 
-            {menuAccionesOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setMenuAccionesOpen(false)}
-                />
-                <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuAccionesOpen(false);
-                      handleExportExcel();
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700 font-semibold cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                    <span>Exportar Excel (.xlsx)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuAccionesOpen(false);
-                      setMostrarHistoricas((v) => !v);
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700 font-semibold cursor-pointer"
-                  >
-                    <Archive className="w-4 h-4 text-slate-500" />
-                    <span>{mostrarHistoricas ? 'Ocultar Históricas' : 'Mostrar Históricas'}</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuAccionesOpen((v) => !v)}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <span>Acciones</span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              </button>
 
-      {/* 2. KPIs COMPACTOS */}
-      <div className={`grid grid-cols-2 ${showMoney ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3.5`}>
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            Lotes en Seguimiento
-          </span>
-          <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{kpis.lotes}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5">
-            {kpis.porEstado.Planificada} planif. · {kpis.porEstado.Sembrada} sembr.
+              {menuAccionesOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setMenuAccionesOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-50 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuAccionesOpen(false);
+                        handleExportExcel();
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                      <span>Exportar Excel (.xlsx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuAccionesOpen(false);
+                        setMostrarHistoricas((v) => !v);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <Archive className="w-4 h-4 text-slate-500" />
+                      <span>{mostrarHistoricas ? 'Ocultar Históricas' : 'Mostrar Históricas'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            Superficie Total
-          </span>
-          <div className="text-2xl font-black text-emerald-900 mt-1 tabular-nums">
-            {kpis.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} <span className="text-sm font-bold text-slate-500">ha</span>
-          </div>
-          <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-            {kpis.porEstado.Emergida} emergidas · {kpis.porEstado['En pastoreo']} en pastoreo
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-            Ciclo Activo
-          </span>
-          <div className="text-sm font-black text-slate-800 mt-1.5">
-            Planificada → Sembrada → Emergida → En pastoreo
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            Sincronizado automáticamente con Agenda
-          </div>
-        </div>
-
-        {showMoney && (
+        {/* 2. KPIs COMPACTOS */}
+        <div className={`grid grid-cols-2 ${showMoney ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3.5`}>
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Insumos Valorizados
+              Lotes en Seguimiento
             </span>
-            <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
-              USD {kpis.totalUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+            <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{kpis.lotes}</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {kpis.porEstado.Planificada} planif. · {kpis.porEstado.Sembrada} sembr.
             </div>
-            <div className="text-[11px] text-emerald-800 font-bold mt-0.5 tabular-nums">
-              Promedio: USD {kpis.usdHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+              Superficie Total
+            </span>
+            <div className="text-2xl font-black text-emerald-900 mt-1 tabular-nums">
+              {kpis.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+              <span className="text-sm font-bold text-slate-500">ha</span>
+            </div>
+            <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+              {kpis.porEstado.Emergida} emergidas · {kpis.porEstado['En Pastoreo']} en pastoreo
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+              Ciclo Activo
+            </span>
+            <div className="text-sm font-black text-slate-800 mt-1.5">
+              Planificada → Sembrada → Emergida → En Pastoreo
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1">
+              Tocá cualquier lote para ver su Ficha Técnica
+            </div>
+          </div>
+
+          {showMoney && (
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Presupuesto Invertido
+              </span>
+              <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {formatMoney(kpis.totalInvertido)}
+              </div>
+              <div className="text-[11px] text-emerald-800 font-bold mt-0.5 tabular-nums">
+                Promedio: {formatMoney(kpis.costoHaProm)}/ha
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 3. BARRA DE FILTROS LIMPIA */}
+        <div className="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar potrero, cultivo o variedad..."
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <select
+            value={campanaFilter}
+            onChange={(e) => setCampanaFilter(e.target.value)}
+            className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+          >
+            <option value="TODAS">Todas las Campañas</option>
+            {campanasDisponibles.map((c) => (
+              <option key={c} value={c}>
+                Campaña {c}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
+            {['TODOS', ...ESTADOS_CICLO].map((est) => (
+              <button
+                key={est}
+                type="button"
+                onClick={() => setEstadoFilter(est)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
+                  estadoFilter === est
+                    ? 'bg-emerald-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {est === 'TODOS' ? 'Todos' : est}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 4. LISTADO PRINCIPAL DE SIEMBRAS (Clic en tarjeta abre Ficha de Siembra) */}
+        {siembrasFiltradas.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3 shadow-sm">
+            <Sprout className="w-10 h-10 text-emerald-300 mx-auto" />
+            <h3 className="text-base font-black text-slate-900">
+              No hay siembras registradas con estos filtros
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Cargá una nueva siembra o ajustá los filtros de campaña y estado.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {siembrasFiltradas.map((s) => {
+              const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
+              const ha = Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+              const estadoNorm = normalizarEstadoSiembra(s.estado);
+              const res = calcResumenEconomicoSiembra(s, ha);
+              const { caldo } = splitCaldoYNotas(s.observaciones || '');
+
+              return (
+                <div
+                  key={s.id}
+                  id={`siembra-card-${s.id}`}
+                  onClick={() => {
+                    setFichaSiembraId(s.id);
+                    setFichaTab('tecnica');
+                  }}
+                  className="bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-400 hover:shadow-md shadow-sm p-4 transition cursor-pointer group"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    {/* Izquierda: Potrero, Superficie, Cultivo y resumen operativo */}
+                    <div className="flex items-start sm:items-center gap-3 min-w-0">
+                      <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-black text-sm shrink-0 tabular-nums group-hover:bg-emerald-100 transition">
+                        P#{s.potrero_numero}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-black text-slate-900 truncate group-hover:text-emerald-900">
+                            {potObj?.nombre || `Potrero #${s.potrero_numero}`}
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 tabular-nums">
+                            {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                          </span>
+                          <span className="text-xs font-extrabold text-emerald-800">
+                            {s.cultivo_variedad}
+                          </span>
+                          {s.variedad_hibrido && (
+                            <span className="text-[11px] font-medium text-slate-500">
+                              ({s.variedad_hibrido})
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-slate-500 font-medium">
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                            <span>
+                              Siembra:{' '}
+                              <strong className="text-slate-700">{formatFechaAR(s.fecha)}</strong>
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Package className="w-3.5 h-3.5 text-slate-400" />
+                            <span>
+                              {res.insumos.length}{' '}
+                              {res.insumos.length === 1 ? 'insumo' : 'insumos'}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <Tractor className="w-3.5 h-3.5 text-slate-400" />
+                            <span>
+                              {res.laboreos.length}{' '}
+                              {res.laboreos.length === 1 ? 'labor' : 'laboreos'}
+                            </span>
+                          </span>
+                          {showMoney && res.totalInvertido > 0 && (
+                            <span className="font-bold text-emerald-800 tabular-nums">
+                              {formatMoney(res.totalInvertido)}
+                              {ha > 0 ? ` (${formatMoney(res.totalHa)}/ha)` : ''}
+                            </span>
+                          )}
+                          {caldo && (
+                            <span className="inline-flex items-center gap-1 text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                              <Droplets className="w-3 h-3" />
+                              <span className="truncate max-w-[200px]">{caldo}</span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Derecha: Estado rápido + Ficha/Editar + Agenda + Eliminar */}
+                    <div
+                      className="flex flex-wrap items-center gap-2 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <select
+                        value={estadoNorm}
+                        onChange={(e) => handleQuickEstado(s, e.target.value)}
+                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer focus:outline-none ${getEstadoBadgeClass(estadoNorm)}`}
+                        title="Cambiar estado de la siembra"
+                      >
+                        {ESTADOS_CICLO.map((st) => (
+                          <option key={st} value={st} className="bg-white text-slate-900">
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditDrawer(s)}
+                        className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-emerald-800" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onNavigate?.('calendario', { date: s.fecha })}
+                        className="p-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-500 hover:text-emerald-800 border border-slate-200 cursor-pointer transition"
+                        title="Ver fecha en Calendario / Agenda"
+                      >
+                        <Calendar className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSiembra(s)}
+                        className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer transition"
+                        title="Eliminar siembra"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* 5. FICHA DE SIEMBRA (2 PESTAÑAS + IMPRIMIR FICHA)                 */}
+        {/* ================================================================= */}
+        {fichaData && (
+          <div
+            className="fixed inset-0 z-[1050] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+            onClick={() => setFichaSiembraId(null)}
+          >
+            <div
+              className="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Encabezado de Ficha */}
+              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="px-3 py-2 rounded-xl bg-emerald-900 text-white font-black text-sm shrink-0 tabular-nums">
+                    P#{fichaData.siembra.potrero_numero}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-black text-slate-900 truncate">
+                        {fichaData.potObj?.nombre || `Potrero #${fichaData.siembra.potrero_numero}`}{' '}
+                        — {fichaData.siembra.cultivo_variedad}
+                      </h2>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${getEstadoBadgeClass(
+                          fichaData.estadoNorm
+                        )}`}
+                      >
+                        {fichaData.estadoNorm}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 font-medium mt-0.5 flex flex-wrap items-center gap-2.5">
+                      <span>
+                        <strong>{fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>
+                      </span>
+                      {fichaData.siembra.variedad_hibrido && (
+                        <span>· Var: {fichaData.siembra.variedad_hibrido}</span>
+                      )}
+                      <span>· Fecha: {formatFechaAR(fichaData.siembra.fecha)}</span>
+                      <span>· Campaña {fichaData.siembra.campana || '2026/2027'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handlePrintFicha}
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Imprimir Ficha</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = fichaData.siembra;
+                      setFichaSiembraId(null);
+                      openEditDrawer(target);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFichaSiembraId(null)}
+                    className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Selector de Pestañas (Presupuesto Invertido solo en Modo Gestión) */}
+              <div className="px-5 pt-3 bg-white border-b border-slate-200 flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFichaTab('tecnica')}
+                  className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition inline-flex items-center gap-1.5 cursor-pointer ${
+                    fichaTab === 'tecnica'
+                      ? 'border-emerald-700 text-emerald-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5" />
+                  <span>Ficha Técnica (Operativa)</span>
+                </button>
+
+                {showMoney && (
+                  <button
+                    type="button"
+                    onClick={() => setFichaTab('presupuesto')}
+                    className={`px-3.5 py-2 text-xs font-extrabold border-b-2 transition inline-flex items-center gap-1.5 cursor-pointer ${
+                      fichaTab === 'presupuesto'
+                        ? 'border-emerald-700 text-emerald-900'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    <DollarSign className="w-3.5 h-3.5" />
+                    <span>Presupuesto Invertido</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Contenido con Scroll */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+                {/* PESTAÑA 1: FICHA TÉCNICA (OPERATIVA — 0% PRECIOS) */}
+                {fichaTab === 'tecnica' && (
+                  <>
+                    {/* Resumen operativo del lote */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Potrero</div>
+                        <div className="text-sm font-black text-slate-900 mt-0.5">
+                          P#{fichaData.siembra.potrero_numero}{' '}
+                          {fichaData.potObj?.nombre ? `· ${fichaData.potObj.nombre}` : ''}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Superficie</div>
+                        <div className="text-sm font-black text-emerald-900 mt-0.5 tabular-nums">
+                          {fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Cultivo / Recurso</div>
+                        <div className="text-sm font-black text-slate-900 mt-0.5">
+                          {fichaData.siembra.cultivo_variedad}
+                          {fichaData.siembra.variedad_hibrido
+                            ? ` (${fichaData.siembra.variedad_hibrido})`
+                            : ''}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Estado / Fecha</div>
+                        <div className="text-sm font-black text-slate-900 mt-0.5">
+                          {fichaData.estadoNorm} · {formatFechaAR(fichaData.siembra.fecha)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Receta Agronómica (sin precios) */}
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-emerald-700" />
+                        <span>Receta Agronómica (Insumos a Aplicar)</span>
+                      </h3>
+                      {fichaData.insumos.length === 0 ? (
+                        <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
+                          No se cargaron insumos en la receta de este lote.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                              <tr>
+                                <th className="py-2.5 px-3">Producto</th>
+                                <th className="py-2.5 px-3">Tipo</th>
+                                <th className="py-2.5 px-3 text-right">Dosis / ha</th>
+                                <th className="py-2.5 px-3 text-right">Total a Aplicar ({fichaData.ha} ha)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {fichaData.insumos.map((ins, i) => (
+                                <tr key={ins._key || i} className="hover:bg-slate-50">
+                                  <td className="py-2.5 px-3 font-bold text-slate-900">
+                                    {ins.producto}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span
+                                      className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTipoInsumoBadge(
+                                        ins.tipo
+                                      )}`}
+                                    >
+                                      {ins.tipo}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-semibold text-slate-800 tabular-nums">
+                                    {Number(ins.dosis_ha || 0).toLocaleString('es-AR', {
+                                      maximumFractionDigits: 3,
+                                    })}{' '}
+                                    {ins.unidad}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-black text-emerald-900 tabular-nums">
+                                    {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Recuadro destacado: Caldo / Dilución y Orden de Mezcla */}
+                    {fichaData.caldo && (
+                      <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 space-y-1">
+                        <div className="text-[11px] font-black uppercase tracking-wider text-sky-900 flex items-center gap-1.5">
+                          <Droplets className="w-4 h-4 text-sky-700" />
+                          <span>Indicaciones de Caldo / Dilución y Orden de Mezcla</span>
+                        </div>
+                        <p className="text-xs font-semibold text-sky-950 whitespace-pre-line leading-relaxed">
+                          {fichaData.caldo}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Lista de Laboreos / Maquinaria (sin precios) */}
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Tractor className="w-4 h-4 text-emerald-700" />
+                        <span>Laboreos / Maquinaria</span>
+                      </h3>
+                      {fichaData.laboreos.length === 0 ? (
+                        <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
+                          No se registraron pasadas de maquinaria/laboreos para este lote.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                              <tr>
+                                <th className="py-2.5 px-3">Labor / Pasada</th>
+                                <th className="py-2.5 px-3">Modalidad</th>
+                                <th className="py-2.5 px-3 text-right">Fecha</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {fichaData.laboreos.map((lb, i) => (
+                                <tr key={lb._key || i} className="hover:bg-slate-50">
+                                  <td className="py-2.5 px-3 font-bold text-slate-900">
+                                    {lb.labor}
+                                  </td>
+                                  <td className="py-2.5 px-3">
+                                    <span
+                                      className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                        lb.modalidad === 'Contratista'
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      }`}
+                                    >
+                                      {lb.modalidad}
+                                    </span>
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right font-semibold text-slate-700">
+                                    {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {fichaData.notas && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          Notas de Campo
+                        </div>
+                        <p className="text-xs text-slate-700 whitespace-pre-line">{fichaData.notas}</p>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* PESTAÑA 2: PRESUPUESTO INVERTIDO (SOLO MODO GESTIÓN) */}
+                {showMoney && fichaTab === 'presupuesto' && (
+                  <>
+                    {/* 3 KPIs Financieros Superiores */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
+                          Costo Insumos / ha
+                        </div>
+                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums">
+                          {formatMoney(fichaData.insumosHa)}
+                          <span className="text-xs font-bold text-slate-500"> /ha</span>
+                        </div>
+                        <div className="text-[11px] text-emerald-800 font-semibold mt-0.5 tabular-nums">
+                          Total insumos: {formatMoney(fichaData.totalInsumos)}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-amber-800">
+                          Costo Laboreos / ha
+                        </div>
+                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums">
+                          {formatMoney(fichaData.laboreosHa)}
+                          <span className="text-xs font-bold text-slate-500"> /ha</span>
+                        </div>
+                        <div className="text-[11px] text-amber-900 font-semibold mt-0.5 tabular-nums">
+                          Total laboreos: {formatMoney(fichaData.totalLaboreos)}
+                        </div>
+                      </div>
+
+                      <div className="p-4 rounded-2xl bg-slate-900 text-white border border-slate-800">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                          Costo Total Implantación / ha
+                        </div>
+                        <div className="text-xl font-black text-white mt-1 tabular-nums">
+                          {formatMoney(fichaData.totalHa)}
+                          <span className="text-xs font-bold text-slate-300"> /ha</span>
+                        </div>
+                        <div className="text-[11px] text-emerald-300 font-bold mt-0.5 tabular-nums">
+                          Total invertido lote ({fichaData.ha} ha): {formatMoney(fichaData.totalInvertido)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Desglose Financiero de Insumos */}
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-emerald-700" />
+                        <span>Detalle de Insumos</span>
+                      </h3>
+                      {fichaData.insumos.length === 0 ? (
+                        <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
+                          Sin insumos registrados.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                              <tr>
+                                <th className="py-2 px-3">Producto</th>
+                                <th className="py-2 px-3">Tipo</th>
+                                <th className="py-2 px-3 text-right">Dosis/ha</th>
+                                <th className="py-2 px-3 text-right">Total Lote</th>
+                                <th className="py-2 px-3 text-right">Precio Unit.</th>
+                                <th className="py-2 px-3 text-right">Costo/ha</th>
+                                <th className="py-2 px-3 text-right">Subtotal ($)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {fichaData.insumos.map((ins, i) => (
+                                <tr key={ins._key || i} className="hover:bg-slate-50">
+                                  <td className="py-2 px-3 font-bold text-slate-900">
+                                    {ins.producto}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-600">{ins.tipo}</td>
+                                  <td className="py-2 px-3 text-right tabular-nums">
+                                    {ins.dosis_ha} {ins.unidad}
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums">
+                                    {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums">
+                                    {formatMoney(ins.precio_unitario)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-semibold tabular-nums">
+                                    {formatMoney(ins.costo_ha)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-black text-emerald-900 tabular-nums">
+                                    {formatMoney(ins.subtotal)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Desglose Financiero de Laboreos */}
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                        <Tractor className="w-4 h-4 text-amber-700" />
+                        <span>Detalle de Laboreos / Maquinaria</span>
+                      </h3>
+                      {fichaData.laboreos.length === 0 ? (
+                        <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
+                          Sin laboreos registrados.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto rounded-xl border border-slate-200">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                              <tr>
+                                <th className="py-2 px-3">Labor</th>
+                                <th className="py-2 px-3">Modalidad</th>
+                                <th className="py-2 px-3">Fecha</th>
+                                <th className="py-2 px-3 text-right">Costo/ha ($)</th>
+                                <th className="py-2 px-3 text-right">Subtotal Labor ($)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200">
+                              {fichaData.laboreos.map((lb, i) => (
+                                <tr key={lb._key || i} className="hover:bg-slate-50">
+                                  <td className="py-2 px-3 font-bold text-slate-900">{lb.labor}</td>
+                                  <td className="py-2 px-3 text-slate-600">{lb.modalidad}</td>
+                                  <td className="py-2 px-3 text-slate-600">
+                                    {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-semibold tabular-nums">
+                                    {formatMoney(lb.costo_ha)}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-black text-amber-900 tabular-nums">
+                                    {formatMoney(lb.subtotal)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* 6. DRAWER LATERAL DE CARGA Y EDICIÓN (3 SECCIONES CLARAS)         */}
+        {/* ================================================================= */}
+        {drawerOpen && (
+          <div
+            className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
+            onClick={() => !saving && setDrawerOpen(false)}
+          >
+            <div
+              className="bg-white w-full max-w-4xl h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header Drawer */}
+              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
+                    <Sprout className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-black text-slate-900">
+                      {form.id != null
+                        ? `Editar Siembra · Potrero #${form.potrero_numero}`
+                        : 'Nueva Siembra'}
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Carga en 3 bloques: Lote, Receta Agronómica/ha y Laboreos/ha. Sincronizado con Agenda.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setDrawerOpen(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Formulario 3 Secciones con Scroll */}
+              <form
+                id="siembra-drawer-form"
+                onSubmit={handleSaveSiembra}
+                className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs"
+              >
+                {/* SECCIÓN 1: DATOS DEL LOTE */}
+                <div className="space-y-3 bg-slate-50/70 p-4 rounded-2xl border border-slate-200">
+                  <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Sección 1 — Datos del Lote</span>
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Potrero / Lote *
+                      </label>
+                      <select
+                        required
+                        value={form.potrero_numero}
+                        onChange={(e) => {
+                          const pNum = e.target.value;
+                          const pObj = potreros.find((p) => String(p.numero) === pNum);
+                          const haVal = pObj ? Number(pObj.hectareas || 0) : form.ha_sembradas;
+                          setForm((prev) => ({
+                            ...prev,
+                            potrero_numero: pNum,
+                            ha_sembradas: haVal,
+                            insumos: prev.insumos.map((row) => calcInsumoRow(row, haVal)),
+                            laboreos: prev.laboreos.map((row) => ({
+                              ...row,
+                              subtotal:
+                                Math.round((Number(row.costo_ha) || 0) * (Number(haVal) || 0) * 100) /
+                                100,
+                            })),
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      >
+                        <option value="">Seleccionar potrero...</option>
+                        {potreros.map((p) => (
+                          <option key={p.numero} value={p.numero}>
+                            P#{p.numero} · {p.nombre || `Potrero ${p.numero}`} (
+                            {Number(p.hectareas || 0)} ha)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Superficie Sembrada (ha) *
+                      </label>
+                      <NumericInput
+                        value={form.ha_sembradas}
+                        onChange={handleHaChange}
+                        allowDecimals={true}
+                        maxDecimals={1}
+                        placeholder="Ej: 45,5"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 text-right tabular-nums focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Cultivo / Recurso *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={form.cultivo_variedad}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, cultivo_variedad: e.target.value }))
+                        }
+                        placeholder="Ej: Avena, Raigrás, Pastura, Maíz..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Variedad / Híbrido (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.variedad_hibrido}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, variedad_hibrido: e.target.value }))
+                        }
+                        placeholder="Ej: Bonaerense Payé / Festuca"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Fecha *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={form.fecha}
+                        onChange={(e) => setForm((prev) => ({ ...prev, fecha: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Campaña
+                        </label>
+                        <input
+                          type="text"
+                          value={form.campana}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, campana: e.target.value }))
+                          }
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Estado
+                        </label>
+                        <select
+                          value={form.estado}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, estado: e.target.value }))
+                          }
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900"
+                        >
+                          {ESTADOS_CICLO.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SECCIÓN 2: RECETA AGRONÓMICA (INSUMOS / HA) */}
+                <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Sección 2 — Receta Agronómica (Insumos / ha)</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={handleAddInsumoRow}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Insumo</span>
+                    </button>
+                  </div>
+
+                  {form.insumos.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      Sin insumos cargados. Tocá &quot;Agregar Insumo&quot; para cargar semillas, fertilizantes o agroquímicos por hectárea.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500 text-left">
+                            <th className="py-1.5 pr-1.5 min-w-[140px]">Producto</th>
+                            <th className="py-1.5 px-1 min-w-[130px]">Tipo</th>
+                            <th className="py-1.5 px-1 w-20 text-right">Dosis/ha</th>
+                            <th className="py-1.5 px-1 w-24">Unidad</th>
+                            <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total Lote</th>
+                            {showMoney && (
+                              <>
+                                <th className="py-1.5 px-1 w-24 text-right">Precio Unit.</th>
+                                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Costo/ha</th>
+                                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Subtotal ($)</th>
+                              </>
+                            )}
+                            <th className="py-1.5 pl-1 w-7" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {form.insumos.map((item, idx) => (
+                            <tr key={item._key || idx}>
+                              <td className="py-1.5 pr-1.5">
+                                <input
+                                  type="text"
+                                  value={item.producto}
+                                  onChange={(e) =>
+                                    handleUpdateInsumoRow(idx, 'producto', e.target.value)
+                                  }
+                                  placeholder="Ej: Semilla Avena / Glifosato"
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1">
+                                <select
+                                  value={item.tipo}
+                                  onChange={(e) =>
+                                    handleUpdateInsumoRow(idx, 'tipo', e.target.value)
+                                  }
+                                  className="w-full px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                >
+                                  {TIPOS_INSUMO.map((t) => (
+                                    <option key={t} value={t}>
+                                      {t}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-1.5 px-1">
+                                <NumericInput
+                                  value={item.dosis_ha}
+                                  onChange={(val) =>
+                                    handleUpdateInsumoRow(idx, 'dosis_ha', val)
+                                  }
+                                  allowDecimals={true}
+                                  maxDecimals={3}
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-bold tabular-nums"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1">
+                                <select
+                                  value={item.unidad}
+                                  onChange={(e) =>
+                                    handleUpdateInsumoRow(idx, 'unidad', e.target.value)
+                                  }
+                                  className="w-full px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                                >
+                                  {UNIDADES_DOSIS.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-1.5 px-1.5 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                                {formatTotalLoteInsumo(item.total_lote, item.unidad)}
+                              </td>
+                              {showMoney && (
+                                <>
+                                  <td className="py-1.5 px-1">
+                                    <NumericInput
+                                      value={item.precio_unitario}
+                                      onChange={(val) =>
+                                        handleUpdateInsumoRow(idx, 'precio_unitario', val)
+                                      }
+                                      allowDecimals={true}
+                                      maxDecimals={2}
+                                      placeholder="$/kg o $/L"
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right text-slate-700 font-semibold tabular-nums whitespace-nowrap">
+                                    {formatMoney(item.costo_ha)}
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right font-black text-emerald-900 tabular-nums whitespace-nowrap">
+                                    {formatMoney(item.subtotal)}
+                                  </td>
+                                </>
+                              )}
+                              <td className="py-1.5 pl-1 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveInsumoRow(idx)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Quitar insumo"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {showMoney && form.insumos.length > 0 && (
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-600">Subtotal Insumos</span>
+                      <span className="font-black text-emerald-900 tabular-nums">
+                        {formatMoney(drawerTotals.insumosHa)}/ha · Total Lote:{' '}
+                        {formatMoney(drawerTotals.subtotalInsumos)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Indicaciones de Caldo / Dilución y Orden de Mezcla */}
+                  <div className="pt-2 border-t border-slate-100">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                      <Droplets className="w-3.5 h-3.5 text-sky-600" />
+                      <span>Indicaciones de Caldo / Dilución y Orden de Mezcla</span>
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={form.indicaciones_caldo}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, indicaciones_caldo: e.target.value }))
+                      }
+                      placeholder="Ej: 80 L agua/ha · Orden de mezcla: corrector pH → herbicida → coadyuvante"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-sky-50/30 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+
+                {/* SECCIÓN 3: LABOREOS / MAQUINARIA (TRABAJOS / HA) */}
+                <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <Tractor className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Sección 3 — Laboreos / Maquinaria (Trabajos / ha)</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={handleAddLaborRow}
+                      className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Labor</span>
+                    </button>
+                  </div>
+
+                  <datalist id="labores-preset-list">
+                    {LABORES_PRESET.map((l) => (
+                      <option key={l} value={l} />
+                    ))}
+                  </datalist>
+
+                  {form.laboreos.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      Sin laboreos cargados. Tocá &quot;Agregar Labor&quot; para registrar pasadas (Disqueada, Rolo picador, Siembra, Pulverización, etc.).
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500 text-left">
+                            <th className="py-1.5 pr-1.5 min-w-[170px]">Labor / Pasada</th>
+                            <th className="py-1.5 px-1.5 w-32">Modalidad</th>
+                            <th className="py-1.5 px-1.5 w-32">Fecha</th>
+                            {showMoney && (
+                              <>
+                                <th className="py-1.5 px-1.5 w-28 text-right">Costo / ha ($)</th>
+                                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">
+                                  Subtotal Labor ($)
+                                </th>
+                              </>
+                            )}
+                            <th className="py-1.5 pl-1 w-7" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {form.laboreos.map((lb, idx) => (
+                            <tr key={lb._key || idx}>
+                              <td className="py-1.5 pr-1.5">
+                                <input
+                                  type="text"
+                                  list="labores-preset-list"
+                                  value={lb.labor}
+                                  onChange={(e) =>
+                                    handleUpdateLaborRow(idx, 'labor', e.target.value)
+                                  }
+                                  placeholder="Elegir o escribir labor..."
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
+                                />
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <select
+                                  value={lb.modalidad}
+                                  onChange={(e) =>
+                                    handleUpdateLaborRow(idx, 'modalidad', e.target.value)
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                                >
+                                  {MODALIDADES_LABOR.map((m) => (
+                                    <option key={m} value={m}>
+                                      {m}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-1.5 px-1.5">
+                                <input
+                                  type="date"
+                                  value={lb.fecha}
+                                  onChange={(e) =>
+                                    handleUpdateLaborRow(idx, 'fecha', e.target.value)
+                                  }
+                                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                />
+                              </td>
+                              {showMoney && (
+                                <>
+                                  <td className="py-1.5 px-1.5">
+                                    <NumericInput
+                                      value={lb.costo_ha}
+                                      onChange={(val) =>
+                                        handleUpdateLaborRow(idx, 'costo_ha', val)
+                                      }
+                                      allowDecimals={true}
+                                      maxDecimals={2}
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 px-1.5 text-right font-black text-amber-900 tabular-nums whitespace-nowrap">
+                                    {formatMoney(lb.subtotal)}
+                                  </td>
+                                </>
+                              )}
+                              <td className="py-1.5 pl-1 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveLaborRow(idx)}
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  title="Quitar labor"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {showMoney && form.laboreos.length > 0 && (
+                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-600">Subtotal Laboreos</span>
+                      <span className="font-black text-amber-900 tabular-nums">
+                        {formatMoney(drawerTotals.laboreosHa)}/ha · Total Lote:{' '}
+                        {formatMoney(drawerTotals.subtotalLaboreos)}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Notas de campo opcionales */}
+                  <div className="pt-2 border-t border-slate-100">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Notas de Campo (opcional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={form.notas}
+                      onChange={(e) => setForm((prev) => ({ ...prev, notas: e.target.value }))}
+                      placeholder="Humedad de suelo, contratista, densidad de siembra..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                </div>
+              </form>
+
+              {/* Footer fijo del Drawer */}
+              <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="text-xs">
+                  {showMoney && (
+                    <span className="font-bold text-slate-700">
+                      Implantación Total:{' '}
+                      <strong className="text-emerald-900 tabular-nums">
+                        {formatMoney(drawerTotals.totalHa)}/ha
+                      </strong>{' '}
+                      <span className="text-slate-500">
+                        (Lote: {formatMoney(drawerTotals.totalLote)})
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setDrawerOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    form="siembra-drawer-form"
+                    disabled={saving}
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>
+                      {saving
+                        ? 'Guardando...'
+                        : form.id != null
+                        ? 'Guardar Cambios'
+                        : 'Guardar Siembra'}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* 3. BARRA DE FILTROS LIMPIA */}
-      <div className="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar potrero, cultivo o variedad..."
-            className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-          />
-        </div>
-
-        <select
-          value={campanaFilter}
-          onChange={(e) => setCampanaFilter(e.target.value)}
-          className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
-        >
-          <option value="TODAS">Todas las Campañas</option>
-          {campanasDisponibles.map((c) => (
-            <option key={c} value={c}>
-              Campaña {c}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
-          {['TODOS', ...ESTADOS_CICLO].map((est) => (
-            <button
-              key={est}
-              type="button"
-              onClick={() => setEstadoFilter(est)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
-                estadoFilter === est
-                  ? 'bg-emerald-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {est === 'TODOS' ? 'Todos' : est}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 4. LISTADO PRINCIPAL LIMPIO DE SIEMBRAS */}
-      {siembrasFiltradas.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3 shadow-sm">
-          <Sprout className="w-10 h-10 text-emerald-300 mx-auto" />
-          <h3 className="text-base font-black text-slate-900">
-            No hay siembras registradas con estos filtros
-          </h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Cargá una nueva siembra o ajustá los filtros de campaña y estado.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {siembrasFiltradas.map((s) => {
-            const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-            const ha = Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
-            const estadoNorm = normalizarEstadoSiembra(s.estado);
-            const insumosLista = normalizarInsumosLista(s);
-            const totalUsd = insumosLista.reduce((acc, i) => acc + (Number(i.subtotal_usd) || 0), 0);
-            const { caldo } = splitCaldoYNotas(s.observaciones || '');
-
-            return (
-              <div
-                key={s.id}
-                id={`siembra-card-${s.id}`}
-                className="bg-white rounded-2xl border border-slate-200/90 hover:border-slate-300 shadow-sm p-4 transition"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  {/* Izquierda: Potrero, Superficie, Cultivo y Fecha */}
-                  <div className="flex items-start sm:items-center gap-3 min-w-0">
-                    <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-black text-sm shrink-0 tabular-nums">
-                      P#{s.potrero_numero}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-black text-slate-900 truncate">
-                          {potObj?.nombre || `Potrero #${s.potrero_numero}`}
-                        </h3>
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 tabular-nums">
-                          {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
-                        </span>
-                        <span className="text-xs font-extrabold text-emerald-800">
-                          {s.cultivo_variedad}
-                        </span>
-                        {s.variedad_hibrido && (
-                          <span className="text-[11px] font-medium text-slate-500">
-                            ({s.variedad_hibrido})
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-slate-500 font-medium">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Siembra: <strong className="text-slate-700">{formatFechaAR(s.fecha)}</strong></span>
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Package className="w-3.5 h-3.5 text-slate-400" />
-                          <span>
-                            {insumosLista.length} {insumosLista.length === 1 ? 'insumo' : 'insumos'}
-                          </span>
-                        </span>
-                        {showMoney && totalUsd > 0 && (
-                          <span className="font-bold text-emerald-800 tabular-nums">
-                            USD {totalUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                            {ha > 0 ? ` (${(totalUsd / ha).toFixed(1)} USD/ha)` : ''}
-                          </span>
-                        )}
-                        {caldo && (
-                          <span className="inline-flex items-center gap-1 text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
-                            <Droplets className="w-3 h-3" />
-                            <span className="truncate max-w-[240px]">{caldo}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Derecha: Estado rápido + Editar + Agenda + Eliminar */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
-                      value={estadoNorm}
-                      onChange={(e) => handleQuickEstado(s, e.target.value)}
-                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer focus:outline-none ${getEstadoBadgeClass(estadoNorm)}`}
-                      title="Cambiar estado de la siembra"
-                    >
-                      {ESTADOS_CICLO.map((st) => (
-                        <option key={st} value={st} className="bg-white text-slate-900">
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => openEditDrawer(s)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-emerald-800" />
-                      <span>Editar</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onNavigate?.('calendario', { date: s.fecha })}
-                      className="p-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-500 hover:text-emerald-800 border border-slate-200 cursor-pointer transition"
-                      title="Ver fecha en Calendario / Agenda"
-                    >
-                      <Calendar className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSiembra(s)}
-                      className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer transition"
-                      title="Eliminar siembra"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+      {/* ================================================================= */}
+      {/* HOJA DE IMPRESIÓN LIMPIA (@media print)                           */}
+      {/* ================================================================= */}
+      {fichaData && (
+        <div className="siembra-ficha-print-sheet p-4 text-slate-900">
+          <div className="border-b-2 border-emerald-900 pb-3 mb-4 flex items-end justify-between">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-800">
+                Establecimiento San José · Agroganadera Rincón del Sur S.A.
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* 5. DRAWER LATERAL ÚNICO DE CARGA Y EDICIÓN */}
-      {drawerOpen && (
-        <div
-          className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
-          onClick={() => !saving && setDrawerOpen(false)}
-        >
-          <div
-            className="bg-white w-full max-w-2xl h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header Drawer */}
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
-                  <Sprout className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-black text-slate-900">
-                    {form.id != null ? `Editar Siembra · Potrero #${form.potrero_numero}` : 'Nueva Siembra'}
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
-                    Los cambios de fecha y estado se sincronizan automáticamente en la Agenda.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setDrawerOpen(false)}
-                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <h1 className="text-xl font-black text-slate-900 mt-0.5">
+                {fichaTab === 'presupuesto' && showMoney
+                  ? 'Presupuesto Invertido de Siembra'
+                  : 'Ficha Técnica Operativa de Siembra'}
+              </h1>
             </div>
-
-            {/* Formulario con Scroll */}
-            <form
-              id="siembra-drawer-form"
-              onSubmit={handleSaveSiembra}
-              className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs"
-            >
-              {/* BLOQUE 1: DATOS DEL LOTE */}
-              <div className="space-y-3 bg-slate-50/70 p-4 rounded-2xl border border-slate-200">
-                <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>1. Datos del Lote</span>
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Potrero / Lote *
-                    </label>
-                    <select
-                      required
-                      value={form.potrero_numero}
-                      onChange={(e) => {
-                        const pNum = e.target.value;
-                        const pObj = potreros.find((p) => String(p.numero) === pNum);
-                        setForm((prev) => ({
-                          ...prev,
-                          potrero_numero: pNum,
-                          ha_sembradas: pObj ? Number(pObj.hectareas || 0) : prev.ha_sembradas,
-                        }));
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
-                    >
-                      <option value="">Seleccionar potrero...</option>
-                      {potreros.map((p) => (
-                        <option key={p.numero} value={p.numero}>
-                          P#{p.numero} · {p.nombre || `Potrero ${p.numero}`} ({Number(p.hectareas || 0)} ha)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Superficie (ha) *
-                    </label>
-                    <NumericInput
-                      value={form.ha_sembradas}
-                      onChange={(val) => setForm((prev) => ({ ...prev, ha_sembradas: val }))}
-                      allowDecimals={true}
-                      maxDecimals={1}
-                      placeholder="Ej: 45,5"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 text-right tabular-nums focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Cultivo / Recurso *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.cultivo_variedad}
-                      onChange={(e) => setForm((prev) => ({ ...prev, cultivo_variedad: e.target.value }))}
-                      placeholder="Ej: Avena, Raigrás, Pastura Consociada, Maíz..."
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Variedad / Híbrido (opcional)
-                    </label>
-                    <input
-                      type="text"
-                      value={form.variedad_hibrido}
-                      onChange={(e) => setForm((prev) => ({ ...prev, variedad_hibrido: e.target.value }))}
-                      placeholder="Ej: Bonaerense Payé / Festuca"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Fecha de Siembra *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={form.fecha}
-                      onChange={(e) => setForm((prev) => ({ ...prev, fecha: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Estado
-                      </label>
-                      <select
-                        value={form.estado}
-                        onChange={(e) => setForm((prev) => ({ ...prev, estado: e.target.value }))}
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900"
-                      >
-                        {ESTADOS_CICLO.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Campaña
-                      </label>
-                      <input
-                        type="text"
-                        value={form.campana}
-                        onChange={(e) => setForm((prev) => ({ ...prev, campana: e.target.value }))}
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-900"
-                      />
-                    </div>
-                  </div>
-                </div>
+            <div className="text-right text-xs">
+              <div className="font-black text-slate-900">
+                Potrero #{fichaData.siembra.potrero_numero}{' '}
+                {fichaData.potObj?.nombre ? `· ${fichaData.potObj.nombre}` : ''}
               </div>
-
-              {/* BLOQUE 2: TABLA ÚNICA DE INSUMOS DEL LOTE */}
-              <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                    <Package className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>2. Insumos del Lote</span>
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={handleAddInsumoRow}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Agregar Insumo</span>
-                  </button>
-                </div>
-
-                {form.insumos.length === 0 ? (
-                  <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                    Sin insumos cargados. Tocá &quot;Agregar Insumo&quot; para detallar semillas, fertilizantes o fitosanitarios.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-[10px] uppercase text-slate-500 text-left">
-                          <th className="py-1.5 pr-2">Producto</th>
-                          <th className="py-1.5 px-1.5 w-28">Envase / Unidad</th>
-                          <th className="py-1.5 px-1.5 w-24 text-right">Cant. / Dosis</th>
-                          {showMoney && (
-                            <>
-                              <th className="py-1.5 px-1.5 w-24 text-right">Precio USD</th>
-                              <th className="py-1.5 px-1.5 w-24 text-right">Subtotal</th>
-                            </>
-                          )}
-                          <th className="py-1.5 pl-1 w-8" />
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {form.insumos.map((item, idx) => (
-                          <tr key={item._key || idx}>
-                            <td className="py-1.5 pr-2">
-                              <input
-                                type="text"
-                                value={item.producto}
-                                onChange={(e) => handleUpdateInsumoRow(idx, 'producto', e.target.value)}
-                                placeholder="Ej: Glifosato / Semilla Avena"
-                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
-                              />
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <select
-                                value={item.unidad}
-                                onChange={(e) => handleUpdateInsumoRow(idx, 'unidad', e.target.value)}
-                                className="w-full px-1.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
-                              >
-                                {UNIDADES_INSUMO.map((u) => (
-                                  <option key={u} value={u}>
-                                    {u}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-1.5 px-1.5">
-                              <NumericInput
-                                value={item.dosis_o_cantidad}
-                                onChange={(val) => handleUpdateInsumoRow(idx, 'dosis_o_cantidad', val)}
-                                allowDecimals={true}
-                                maxDecimals={2}
-                                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-bold tabular-nums"
-                              />
-                            </td>
-                            {showMoney && (
-                              <>
-                                <td className="py-1.5 px-1.5">
-                                  <NumericInput
-                                    value={item.precio_unitario_usd}
-                                    onChange={(val) => handleUpdateInsumoRow(idx, 'precio_unitario_usd', val)}
-                                    allowDecimals={true}
-                                    maxDecimals={2}
-                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
-                                  />
-                                </td>
-                                <td className="py-1.5 px-1.5 text-right font-black text-emerald-900 tabular-nums whitespace-nowrap">
-                                  USD {Number(item.subtotal_usd || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}
-                                </td>
-                              </>
-                            )}
-                            <td className="py-1.5 pl-1 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveInsumoRow(idx)}
-                                className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                title="Quitar insumo"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {showMoney && form.insumos.length > 0 && (
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-600">Total Insumos del Lote</span>
-                    <span className="font-black text-emerald-900 tabular-nums">
-                      USD {drawerTotalUsd.toLocaleString('es-AR', { maximumFractionDigits: 2 })}
-                      {Number(form.ha_sembradas) > 0
-                        ? ` (${(drawerTotalUsd / Number(form.ha_sembradas)).toFixed(1)} USD/ha)`
-                        : ''}
-                    </span>
-                  </div>
-                )}
-
-                {/* Campo opcional: Indicaciones de Caldo / Dilución */}
-                <div className="pt-2 border-t border-slate-100">
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-                    <Droplets className="w-3.5 h-3.5 text-sky-600" />
-                    <span>Indicaciones de Caldo / Dilución (opcional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={form.indicaciones_caldo}
-                    onChange={(e) => setForm((prev) => ({ ...prev, indicaciones_caldo: e.target.value }))}
-                    placeholder="Ej: 80 L agua/ha · Orden: corrector + herbicida + coadyuvante"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Notas de Campo (opcional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={form.notas}
-                    onChange={(e) => setForm((prev) => ({ ...prev, notas: e.target.value }))}
-                    placeholder="Humedad de suelo, contratista, densidad de siembra..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-                  />
-                </div>
+              <div className="text-slate-600">
+                {fichaData.ha} ha · {fichaData.siembra.cultivo_variedad}
+                {fichaData.siembra.variedad_hibrido
+                  ? ` (${fichaData.siembra.variedad_hibrido})`
+                  : ''}{' '}
+                · {fichaData.estadoNorm} · {formatFechaAR(fichaData.siembra.fecha)}
               </div>
-            </form>
-
-            {/* Footer fijo */}
-            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5 shrink-0">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setDrawerOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                form="siembra-drawer-form"
-                disabled={saving}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
-              >
-                <Check className="w-4 h-4" />
-                <span>{saving ? 'Guardando...' : form.id != null ? 'Guardar Cambios' : 'Guardar Siembra'}</span>
-              </button>
             </div>
           </div>
+
+          {/* Impresión Pestaña 1: Ficha Técnica (0% precios) */}
+          {(!showMoney || fichaTab === 'tecnica') && (
+            <div className="space-y-4 text-xs">
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1.5">
+                  Receta Agronómica (Insumos a Aplicar)
+                </h2>
+                <table className="w-full border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                      <th className="py-1.5 px-2.5">Producto</th>
+                      <th className="py-1.5 px-2.5">Tipo</th>
+                      <th className="py-1.5 px-2.5 text-right">Dosis / ha</th>
+                      <th className="py-1.5 px-2.5 text-right">Total a Aplicar ({fichaData.ha} ha)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fichaData.insumos.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-3 text-center text-slate-500">
+                          Sin insumos registrados.
+                        </td>
+                      </tr>
+                    ) : (
+                      fichaData.insumos.map((ins, i) => (
+                        <tr key={i} className="border-b border-slate-200">
+                          <td className="py-1.5 px-2.5 font-bold">{ins.producto}</td>
+                          <td className="py-1.5 px-2.5">{ins.tipo}</td>
+                          <td className="py-1.5 px-2.5 text-right">
+                            {ins.dosis_ha} {ins.unidad}
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right font-black">
+                            {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {fichaData.caldo && (
+                <div className="p-3 border border-sky-400 bg-sky-50 rounded-lg">
+                  <div className="text-[10px] font-black uppercase text-sky-900 mb-0.5">
+                    Indicaciones de Caldo / Dilución y Orden de Mezcla
+                  </div>
+                  <div className="text-xs font-semibold text-slate-900 whitespace-pre-line">
+                    {fichaData.caldo}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1.5">
+                  Laboreos / Maquinaria
+                </h2>
+                <table className="w-full border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                      <th className="py-1.5 px-2.5">Labor / Pasada</th>
+                      <th className="py-1.5 px-2.5">Modalidad</th>
+                      <th className="py-1.5 px-2.5 text-right">Fecha</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fichaData.laboreos.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="py-3 text-center text-slate-500">
+                          Sin laboreos registrados.
+                        </td>
+                      </tr>
+                    ) : (
+                      fichaData.laboreos.map((lb, i) => (
+                        <tr key={i} className="border-b border-slate-200">
+                          <td className="py-1.5 px-2.5 font-bold">{lb.labor}</td>
+                          <td className="py-1.5 px-2.5">{lb.modalidad}</td>
+                          <td className="py-1.5 px-2.5 text-right">
+                            {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {fichaData.notas && (
+                <div className="p-2.5 border border-slate-300 rounded-lg">
+                  <div className="text-[10px] font-bold uppercase text-slate-600">Notas de Campo</div>
+                  <div className="text-xs mt-0.5 whitespace-pre-line">{fichaData.notas}</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Impresión Pestaña 2: Presupuesto Invertido (solo en Modo Gestión) */}
+          {showMoney && fichaTab === 'presupuesto' && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="p-3 border border-slate-300 rounded-lg">
+                  <div className="text-[10px] font-bold uppercase text-slate-600">
+                    Costo Insumos / ha
+                  </div>
+                  <div className="text-base font-black">{formatMoney(fichaData.insumosHa)}/ha</div>
+                  <div className="text-[11px] text-slate-600">
+                    Subtotal: {formatMoney(fichaData.totalInsumos)}
+                  </div>
+                </div>
+                <div className="p-3 border border-slate-300 rounded-lg">
+                  <div className="text-[10px] font-bold uppercase text-slate-600">
+                    Costo Laboreos / ha
+                  </div>
+                  <div className="text-base font-black">{formatMoney(fichaData.laboreosHa)}/ha</div>
+                  <div className="text-[11px] text-slate-600">
+                    Subtotal: {formatMoney(fichaData.totalLaboreos)}
+                  </div>
+                </div>
+                <div className="p-3 border-2 border-slate-900 rounded-lg">
+                  <div className="text-[10px] font-bold uppercase text-slate-700">
+                    Costo Total Implantación / ha
+                  </div>
+                  <div className="text-base font-black">{formatMoney(fichaData.totalHa)}/ha</div>
+                  <div className="text-[11px] font-bold">
+                    Total Invertido: {formatMoney(fichaData.totalInvertido)}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1">
+                  Desglose de Insumos
+                </h2>
+                <table className="w-full border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                      <th className="py-1.5 px-2">Producto</th>
+                      <th className="py-1.5 px-2">Tipo</th>
+                      <th className="py-1.5 px-2 text-right">Dosis/ha</th>
+                      <th className="py-1.5 px-2 text-right">Total Lote</th>
+                      <th className="py-1.5 px-2 text-right">Precio Unit.</th>
+                      <th className="py-1.5 px-2 text-right">Costo/ha</th>
+                      <th className="py-1.5 px-2 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fichaData.insumos.map((ins, i) => (
+                      <tr key={i} className="border-b border-slate-200">
+                        <td className="py-1.5 px-2 font-bold">{ins.producto}</td>
+                        <td className="py-1.5 px-2">{ins.tipo}</td>
+                        <td className="py-1.5 px-2 text-right">
+                          {ins.dosis_ha} {ins.unidad}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {formatMoney(ins.precio_unitario)}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">{formatMoney(ins.costo_ha)}</td>
+                        <td className="py-1.5 px-2 text-right font-bold">
+                          {formatMoney(ins.subtotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1">
+                  Desglose de Laboreos / Maquinaria
+                </h2>
+                <table className="w-full border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                      <th className="py-1.5 px-2">Labor</th>
+                      <th className="py-1.5 px-2">Modalidad</th>
+                      <th className="py-1.5 px-2">Fecha</th>
+                      <th className="py-1.5 px-2 text-right">Costo/ha</th>
+                      <th className="py-1.5 px-2 text-right">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fichaData.laboreos.map((lb, i) => (
+                      <tr key={i} className="border-b border-slate-200">
+                        <td className="py-1.5 px-2 font-bold">{lb.labor}</td>
+                        <td className="py-1.5 px-2">{lb.modalidad}</td>
+                        <td className="py-1.5 px-2">
+                          {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">{formatMoney(lb.costo_ha)}</td>
+                        <td className="py-1.5 px-2 text-right font-bold">
+                          {formatMoney(lb.subtotal)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
-    </div>
+    </>
   );
 }

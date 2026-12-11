@@ -238,8 +238,9 @@ body,
   background: rgba(15, 23, 42, 0.4);
 }
 
-/* Configuración de Impresión Limpia (Planilla de Campo & Calendario San José) */
-.calendario-print-sheet {
+/* Configuración de Impresión Limpia (Planilla de Campo, Calendario & Ficha de Siembra) */
+.calendario-print-sheet,
+.siembra-ficha-print-sheet {
   display: none;
 }
 
@@ -271,7 +272,14 @@ body,
   body.printing-calendario .calendario-print-sheet {
     display: block !important;
   }
-  .calendario-print-sheet tr {
+  body.printing-siembra-ficha .siembra-screen-ui {
+    display: none !important;
+  }
+  body.printing-siembra-ficha .siembra-ficha-print-sheet {
+    display: block !important;
+  }
+  .calendario-print-sheet tr,
+  .siembra-ficha-print-sheet tr {
     break-inside: avoid;
     page-break-inside: avoid;
   }
