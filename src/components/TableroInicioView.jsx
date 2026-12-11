@@ -170,9 +170,16 @@ export default function TableroInicioView({
     }
   }, [campanaKpi]);
 
-  // 1. KPIs Reales calculados desde Supabase (conciliados con los 15 rodeos = 2.024 cabezas)
+  // 1. KPIs Reales calculados desde Supabase (sincronizados con Mapa, Rodeos y Padrón Caravanas)
   const totalHectareas = potreros.reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0);
-  const animalesActivos = animales.filter((a) => (a.estado || 'En campo') === 'En campo');
+  const animalesActivos = (animales || []).filter((a) => {
+    const estCar = String(a.estado_caravana || '').toUpperCase();
+    const est = String(a.estado || '').toLowerCase();
+    if (estCar === 'EN_CAJA' || estCar.startsWith('BAJA') || est === 'disponible' || est === 'baja') {
+      return false;
+    }
+    return estCar === 'PUESTA_CAMPO' || est === 'en campo' || est === 'activa en campo';
+  });
 
   const resumenRodeos = useMemo(() => calcResumenRodeosOficial(rodeos), [rodeos]);
 
@@ -883,6 +890,7 @@ export default function TableroInicioView({
   }
 
   const [quickViewTarea, setQuickViewTarea] = useState(null);
+  const [showAvisosPopover, setShowAvisosPopover] = useState(false);
 
   // Decisiones & Ventanas Críticas (Envejecimiento <= 5 días o vencidas desde Gestión & Decisiones)
   const decisionesCriticas = useMemo(() => {
@@ -902,68 +910,41 @@ export default function TableroInicioView({
       .sort((a, b) => (a._aging?.diffDays ?? 0) - (b._aging?.diffDays ?? 0));
   }, [tareas, fechaOperacion]);
 
+  // Columna derecha unificada y deduplicada: Tareas Urgentes & Decisiones Críticas
+  const tareasYDecisionesUnificadas = useMemo(() => {
+    const seen = new Set();
+    const merged = [];
+    for (const dec of decisionesCriticas) {
+      if (!seen.has(dec.id)) {
+        seen.add(dec.id);
+        merged.push(dec);
+      }
+    }
+    for (const t of tareasUrgentesVencidas) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        merged.push({
+          ...t,
+          _meta: parseTareaMeta(t),
+          _aging:
+            parseTareaMeta(t).tipo_registro === 'Gestión & Decisiones' && t.fecha_limite
+              ? getDecisionAgingStatus(t.fecha_limite, fechaOperacion)
+              : null,
+        });
+      }
+    }
+    return merged.slice(0, 6);
+  }, [decisionesCriticas, tareasUrgentesVencidas, fechaOperacion]);
+
+  const totalAvisosCampana =
+    decisionesCriticas.length +
+    infraEnAlerta.length +
+    alertasActivas.length +
+    proveedoresEsperadosPendientes.length;
+
   return (
     <div className="space-y-6 w-full max-w-full overflow-x-hidden">
-      {/* Bloque Compacto: Decisiones & Ventanas Críticas (<= 5 días o vencidas) */}
-      {decisionesCriticas.length > 0 && (
-        <div className="bg-rose-50/90 border border-rose-300 rounded-2xl p-4 shadow-sm space-y-2.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
-              <h3 className="text-xs sm:text-sm font-black text-rose-950 uppercase tracking-wide">
-                Decisiones & Ventanas Críticas ({decisionesCriticas.length})
-              </h3>
-              <span className="text-[11px] font-semibold text-rose-700 hidden sm:inline">
-                · Vencen en ≤ 5 días o requieren resolución inmediata
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate?.('tareas')}
-              className="text-[11px] font-extrabold text-rose-800 hover:text-rose-950 underline cursor-pointer"
-            >
-              Ver en Cuaderno →
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {decisionesCriticas.map((dec) => (
-              <div
-                key={dec.id}
-                onClick={() => setQuickViewTarea(dec)}
-                className="bg-white rounded-xl border border-rose-200 hover:border-rose-400 px-3 py-2.5 flex items-center justify-between gap-2.5 shadow-2xs cursor-pointer transition"
-                title="Clic para ver ficha completa de esta decisión"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black animate-pulse">
-                      {dec._aging?.label}
-                    </span>
-                    <span className="text-xs font-black text-slate-900 truncate">{dec.titulo}</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                    {dec.fecha_limite ? `Límite: ${formatFechaAR(dec.fecha_limite)}` : ''}
-                    {dec._meta?.observacionesLimpias ? ` · ${dec._meta.observacionesLimpias}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleQuickTarea(dec);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
-                  title="Marcar decisión como resuelta"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Resuelta</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Encabezado Ejecutivo del Tablero */}
+      {/* Encabezado Ejecutivo del Tablero (con botón de campana desplegable en lugar de banners intrusivos) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-900/10 text-emerald-900 text-xs font-bold mb-2">
@@ -982,76 +963,171 @@ export default function TableroInicioView({
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-black border border-slate-200">
             <span className="w-2 h-2 rounded-full bg-emerald-600" />
-            Campaña 2026/2027
+            Campaña {campanaGlobal && campanaGlobal !== 'TODAS' ? campanaGlobal : '2026/2027'}
           </div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 text-emerald-900 text-xs font-bold border border-emerald-200/80">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Operaciones al día</span>
+
+          {/* Botón Compacto de Campana / Avisos Desplegable */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowAvisosPopover((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                decisionesCriticas.length > 0
+                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-900 border-rose-300'
+                  : totalAvisosCampana > 0
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+              }`}
+              title="Ver decisiones críticas y avisos operativos activos"
+            >
+              <span>🔔</span>
+              <span>
+                {totalAvisosCampana > 0 ? `${totalAvisosCampana} avisos` : 'Sin avisos'}
+              </span>
+            </button>
+
+            {showAvisosPopover && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowAvisosPopover(false)}
+                />
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
+                      🔔 Avisos & Decisiones Activas
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAvisosPopover(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {decisionesCriticas.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-700 block">
+                        Decisiones en Ventana Crítica ({decisionesCriticas.length})
+                      </span>
+                      {decisionesCriticas.map((dec) => (
+                        <div
+                          key={dec.id}
+                          onClick={() => {
+                            setShowAvisosPopover(false);
+                            setQuickViewTarea(dec);
+                          }}
+                          className="p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 cursor-pointer transition"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-black text-slate-900 truncate">{dec.titulo}</div>
+                            <span className="text-[10px] font-bold text-rose-700">
+                              {dec._aging?.label} · {dec.fecha_limite ? formatFechaAR(dec.fecha_limite) : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleQuickTarea(dec);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black shrink-0 cursor-pointer"
+                          >
+                            ✓
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+                      Estado Operativo
+                    </span>
+                    {infraEnAlerta.length === 0 &&
+                    alertasActivas.length === 0 &&
+                    proveedoresEsperadosPendientes.length === 0 &&
+                    decisionesCriticas.length === 0 ? (
+                      <p className="text-xs text-slate-500 italic py-2 text-center">
+                        Todo al día. Sin alertas ni avisos pendientes.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 text-xs">
+                        {infraEnAlerta.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAvisosPopover(false);
+                              if (onSelectInfraInMap) onSelectInfraInMap(infraEnAlerta[0]);
+                              else onNavigate('mapa');
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-slate-800 font-bold flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Droplets className="w-3.5 h-3.5 text-amber-600" />
+                              {infraEnAlerta.length} aguada(s) a revisar
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                          </button>
+                        )}
+                        {alertasActivas.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAvisosPopover(false);
+                              onNavigate('mapa');
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-slate-800 font-bold flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                              {alertasActivas.length} post-it(s) en mapa
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                          </button>
+                        )}
+                        {proveedoresEsperadosPendientes.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAvisosPopover(false);
+                              onNavigate('insumos', { subTab: 'proveedores' });
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 text-slate-800 font-bold flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Truck className="w-3.5 h-3.5 text-amber-600" />
+                              {proveedoresEsperadosPendientes.length} entrega(s) esperada(s)
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                          </button>
+                        )}
+                        {tareasPendientes.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAvisosPopover(false);
+                              onNavigate('tareas');
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 text-slate-800 font-bold flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
+                              {tareasPendientes.length} tarea(s) abierta(s) en Cuaderno
+                            </span>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
-
-      {/* BARRA DE AVISOS OPERATIVOS ACTIVOS (POST-ITS EN MAPA, TAREAS PENDIENTES, ENTREGAS/SERVICIOS ESPERADOS) */}
-      {(infraEnAlerta.length > 0 ||
-        alertasActivas.length > 0 ||
-        tareasPendientes.length > 0 ||
-        proveedoresEsperadosPendientes.length > 0) && (
-        <div className="bg-amber-50/90 border border-amber-300/90 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
-          <div className="flex items-center gap-2 text-xs font-black text-amber-950">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Avisos operativos activos:</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {infraEnAlerta.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (onSelectInfraInMap) {
-                    onSelectInfraInMap(infraEnAlerta[0]);
-                  } else {
-                    onNavigate('mapa');
-                  }
-                }}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <Droplets className="w-3.5 h-3.5 text-amber-700" />
-                <span>{infraEnAlerta.length} aguada(s) a revisar</span>
-              </button>
-            )}
-            {alertasActivas.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('mapa')}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <StickyNote className="w-3.5 h-3.5 text-amber-700" />
-                <span>{alertasActivas.length} post-it(s) en mapa</span>
-              </button>
-            )}
-            {tareasPendientes.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('tareas')}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <ClipboardList className="w-3.5 h-3.5 text-amber-700" />
-                <span>{tareasPendientes.length} tarea(s) pendiente(s)</span>
-              </button>
-            )}
-            {proveedoresEsperadosPendientes.length > 0 && (
-              <button
-                type="button"
-                onClick={() => onNavigate('calendario')}
-                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-                title="Ver entregas y servicios de logística esperados en el calendario"
-              >
-                <Truck className="w-3.5 h-3.5 text-amber-700" />
-                <span>{proveedoresEsperadosPendientes.length} entrega(s) / servicio(s) esperado(s)</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* BANNER / TARJETA DESTACADA DE HOJA DE RUTA ACTIVA DEL DÍA */}
       {activeCuadrillaRoute && (
@@ -1231,27 +1307,42 @@ export default function TableroInicioView({
                   <Clock className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900">Tareas Urgentes & Vencidas</h3>
-                  <p className="text-[11px] text-slate-500">Acción requerida a campo</p>
+                  <h3 className="text-sm font-black text-slate-900">Tareas Urgentes & Decisiones</h3>
+                  <p className="text-[11px] text-slate-500">Acción prioritaria y ventanas críticas (≤ 5d)</p>
                 </div>
               </div>
               <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                tareasUrgentesVencidas.length > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
+                tareasYDecisionesUnificadas.length > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
               }`}>
-                {tareasUrgentesVencidas.length}
+                {tareasYDecisionesUnificadas.length}
               </span>
             </div>
 
             <div className="mt-3 space-y-2">
-              {tareasUrgentesVencidas.length === 0 ? (
+              {tareasYDecisionesUnificadas.length === 0 ? (
                 <div className="p-4 text-center text-xs text-slate-600 font-medium italic bg-slate-50 rounded-xl">
-                  Sin tareas urgentes vencidas ni prioritarias
+                  Sin tareas urgentes ni decisiones críticas pendientes
                 </div>
               ) : (
-                tareasUrgentesVencidas.map((t) => {
+                tareasYDecisionesUnificadas.map((t) => {
                   const today = fechaOperacion || new Date().toISOString().slice(0, 10);
                   const isOverdue = t.fecha_limite && t.fecha_limite < today;
                   const rel = formatRelativeDate(t.fecha_limite, today);
+                  const tipoReg = t._meta?.tipo_registro || parseTareaMeta(t).tipo_registro;
+                  const shortTipo =
+                    tipoReg === 'Gestión & Decisiones'
+                      ? 'Decisión'
+                      : tipoReg === 'Lista de Compras'
+                      ? 'Compra'
+                      : tipoReg === 'Consultas & Notas'
+                      ? 'Consulta'
+                      : 'Campo';
+                  const tipoBadgeCls =
+                    shortTipo === 'Decisión'
+                      ? 'bg-indigo-100 text-indigo-900'
+                      : shortTipo === 'Compra'
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-emerald-50 text-emerald-900';
                   return (
                     <div
                       key={t.id}
@@ -1272,12 +1363,15 @@ export default function TableroInicioView({
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${tipoBadgeCls}`}>
+                            {shortTipo}
+                          </span>
                           <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
-                            t.prioridad === 'Urgente'
+                            t._aging?.level === 'critica' || t.prioridad === 'Urgente'
                               ? 'bg-rose-100 text-rose-800'
                               : 'bg-amber-100 text-amber-800'
                           }`}>
-                            {t.prioridad || 'Alta'}
+                            {t._aging?.level === 'critica' ? t._aging.label : (t.prioridad || 'Alta')}
                           </span>
                           <span className="text-xs font-bold text-slate-900 truncate">
                             {t.titulo}

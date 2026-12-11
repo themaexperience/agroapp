@@ -2125,37 +2125,24 @@ export default function App() {
       {/* CONTENIDO PRINCIPAL */}
       <div className="flex-1 min-w-0 flex flex-col max-w-full pt-0">
         <header className="hidden md:flex bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 h-12 items-center justify-between gap-2 sticky top-0 z-30 shadow-xs max-w-full overflow-visible transition-all">
-          {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): HITOS, FECHA DE OPERACIÓN, COTIZACIÓN DÓLAR */}
+          {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): FECHA, DÓLAR Y MAG (estilo neutro homogéneo) */}
           <div className="flex items-center gap-2 shrink-0 min-w-0">
-            {/* 1. PÍLDORA DE HITOS (Navega a Calendario) */}
-            {kpis.sanidadPendiente + kpis.tareasPendientes + (kpis.proveedoresPendientes || 0) > 0 && (
-              <button
-                type="button"
-                onClick={() => navigateTab('calendario')}
-                className="h-8 px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
-                title="Ver Calendario de Hitos, Sanidad y Logística"
-              >
-                <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span>{kpis.sanidadPendiente + kpis.tareasPendientes + (kpis.proveedoresPendientes || 0)} hitos</span>
-              </button>
-            )}
-
-            {/* 2. SELECTOR DE FECHA DE OPERACIÓN */}
-            <div className="h-8 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 shrink-0 inline-flex items-center gap-1.5 text-xs font-medium shadow-2xs">
-              <Calendar className="w-3.5 h-3.5 text-emerald-800 shrink-0" />
+            {/* 1. SELECTOR DE FECHA DE OPERACIÓN */}
+            <div className="h-8 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 shrink-0 inline-flex items-center gap-1.5 text-xs font-medium">
+              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <input
                 id="global-fecha-operacion"
                 type="date"
                 value={fechaOperacion}
                 onChange={(e) => setFechaOperacion(e.target.value)}
-                className="bg-white h-6 px-1.5 rounded-lg border border-emerald-300 font-bold text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                className="bg-transparent h-6 px-1 rounded-lg font-bold text-xs text-slate-800 focus:outline-none"
                 title="Fecha de Operación de Campo"
               />
               {fechaOperacion !== todayIso && (
                 <button
                   type="button"
                   onClick={() => setFechaOperacion(todayIso)}
-                  className="h-5 px-1.5 rounded bg-emerald-800 text-white text-[10px] font-bold hover:bg-emerald-900 transition cursor-pointer"
+                  className="h-5 px-1.5 rounded bg-slate-800 text-white text-[10px] font-bold hover:bg-slate-900 transition cursor-pointer"
                   title="Volver a la fecha de hoy"
                 >
                   Hoy
@@ -2163,14 +2150,14 @@ export default function App() {
               )}
             </div>
 
-            {/* 3. COTIZACIÓN DÓLAR COMPACTA (Solo Modo Admin / Gestión) */}
+            {/* 2. COTIZACIÓN DÓLAR COMPACTA (Solo Modo Admin / Gestión) */}
             {isEconomicMode && (
               <div className="relative shrink-0">
                 <div
-                  className="h-8 px-2.5 py-1 rounded-xl bg-amber-50/90 hover:bg-amber-50 border border-amber-300 text-amber-950 shadow-2xs transition inline-flex items-center gap-1.5 text-xs font-medium"
+                  className="h-8 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200 text-slate-700 transition inline-flex items-center gap-1.5 text-xs font-medium"
                   title={`Cotización Dólar Blue: ${dolarModoManual ? 'Modo Manual' : 'Auto diario'} · Act. ${formatDolarTime(blueInfo?.fechaActualizacion || blueInfo?.timestamp) || '12:00'} · Fuente: DolarApi.com / Ámbito`}
                 >
-                  <DollarSign className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                  <DollarSign className="w-3.5 h-3.5 text-slate-500 shrink-0" />
 
                   {!dolarModoManual ? (
                     <span
@@ -2178,21 +2165,21 @@ export default function App() {
                         setDolarModoManual(true);
                         try { localStorage.setItem('sanjose_dolar_manual_locked', 'manual'); } catch {}
                       }}
-                      className="font-black text-xs text-slate-900 tracking-tight tabular-nums select-none cursor-pointer hover:text-amber-800 transition hover:underline"
+                      className="font-extrabold text-xs text-slate-800 tracking-tight tabular-nums select-none cursor-pointer hover:text-slate-950 transition hover:underline"
                       title="Cotización oficial automática del día (clic para fijar o editar manualmente)"
                     >
                       $ {Number(dolarRef || 1600).toLocaleString('es-AR')}
                     </span>
                   ) : (
                     <div className="inline-flex items-center gap-0.5">
-                      <span className="text-xs font-bold text-amber-900">$</span>
+                      <span className="text-xs font-bold text-slate-700">$</span>
                       <NumericInput
                         id="global-dolar-ref"
                         value={dolarRef}
                         onChange={(val) => handleChangeDolarRef(val)}
                         allowDecimals={true}
                         maxDecimals={2}
-                        className="w-20 h-6 bg-white px-1.5 rounded-lg border border-amber-400 font-extrabold text-xs text-slate-900 text-right focus:outline-none focus:ring-1 focus:ring-amber-600 tabular-nums shadow-inner"
+                        className="w-20 h-6 bg-white px-1.5 rounded-lg border border-slate-300 font-extrabold text-xs text-slate-900 text-right focus:outline-none focus:ring-1 focus:ring-slate-500 tabular-nums"
                         title="Tipo de Cambio manual ($/USD)"
                         autoFocus
                       />
@@ -2202,7 +2189,7 @@ export default function App() {
                   {/* Sub-texto sutil de Compra y Venta (visible solo en 2xl para no saturar Tablet ni PC) */}
                   {blueInfo && (
                     <span
-                      className="hidden 2xl:inline-block text-[10px] font-semibold text-amber-800/80 pl-1 border-l border-amber-300/80 whitespace-nowrap tabular-nums"
+                      className="hidden 2xl:inline-block text-[10px] font-semibold text-slate-500 pl-1 border-l border-slate-200 whitespace-nowrap tabular-nums"
                       title={`Dólar Blue en Vivo\nCompra: $${Number(blueInfo.compra || 0).toLocaleString('es-AR')}\nVenta: $${Number(blueInfo.venta || 0).toLocaleString('es-AR')}`}
                     >
                       C: ${Number(blueInfo.compra || 0).toLocaleString('es-AR')} · V: ${Number(blueInfo.venta || 0).toLocaleString('es-AR')}
@@ -2215,8 +2202,8 @@ export default function App() {
                     onClick={handleToggleDolarCandado}
                     className={`p-1 rounded-lg transition active:scale-90 cursor-pointer ${
                       dolarModoManual
-                        ? 'bg-amber-200/90 text-amber-950 hover:bg-amber-300 border border-amber-400'
-                        : 'text-amber-800/70 hover:text-amber-950 hover:bg-amber-200/50'
+                        ? 'bg-slate-200 text-slate-900 hover:bg-slate-300 border border-slate-300'
+                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-200/70'
                     }`}
                     title={
                       dolarModoManual
@@ -2225,9 +2212,9 @@ export default function App() {
                     }
                   >
                     {dolarModoManual ? (
-                      <Unlock className="w-3 h-3 text-amber-900" />
+                      <Unlock className="w-3 h-3 text-slate-800" />
                     ) : (
-                      <Lock className="w-3 h-3 text-amber-800" />
+                      <Lock className="w-3 h-3 text-slate-500" />
                     )}
                   </button>
 
@@ -2236,16 +2223,16 @@ export default function App() {
                     type="button"
                     onClick={() => handleActualizarBlue(true)}
                     disabled={actualizandoBlue}
-                    className="p-1 rounded-lg text-amber-800/70 hover:text-amber-950 hover:bg-amber-200/50 transition active:scale-90 disabled:opacity-40 cursor-pointer"
+                    className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 transition active:scale-90 disabled:opacity-40 cursor-pointer"
                     title="Refrescar cotización del Dólar Blue ahora (DolarApi.com / Ámbito)"
                   >
-                    <RefreshCw className={`w-3 h-3 text-amber-900 ${actualizandoBlue ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3 h-3 text-slate-600 ${actualizandoBlue ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
               </div>
             )}
 
-            {/* 3.b PIZARRA HACIENDA DE REFERENCIA (MAG CAÑUELAS / ROSGAN) (Solo Modo Admin / Gestión) */}
+            {/* 3. PIZARRA HACIENDA DE REFERENCIA (MAG CAÑUELAS / ROSGAN) (Solo Modo Admin / Gestión) */}
             {isEconomicMode && (
               <div className="relative shrink-0">
                 <button
@@ -2254,21 +2241,21 @@ export default function App() {
                     setEditandoPreciosHacienda({ ...preciosHacienda });
                     setShowPreciosHaciendaModal((prev) => !prev);
                   }}
-                  className="h-8 px-2.5 py-1 rounded-xl bg-emerald-50/90 hover:bg-emerald-100/90 border border-emerald-300 text-emerald-950 shadow-2xs transition inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                  className="h-8 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200 text-slate-700 transition inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                   title="Pizarra de Precios de Hacienda (MAG Cañuelas / Rosgan) · Clic para ver o editar"
                 >
                   <span className="text-xs">🐄</span>
-                  <span className="font-extrabold text-xs text-slate-900 tracking-tight">
-                    <span className="hidden xl:inline text-emerald-800">MAG: </span>
-                    <span className="text-emerald-900 font-black">T: ${Number(preciosHacienda.ternero_kg_ars || 6300).toLocaleString('es-AR')}</span>
-                    <span className="text-slate-400 mx-1">·</span>
-                    <span className="text-slate-800 font-bold">V: ${Number(preciosHacienda.vaca_kg_ars || 3100).toLocaleString('es-AR')}</span>
+                  <span className="font-bold text-xs text-slate-800 tracking-tight">
+                    <span className="hidden xl:inline text-slate-500 font-semibold">MAG: </span>
+                    <span className="text-slate-900 font-extrabold">T: ${Number(preciosHacienda.ternero_kg_ars || 6300).toLocaleString('es-AR')}</span>
+                    <span className="text-slate-300 mx-1">·</span>
+                    <span className="text-slate-700 font-bold">V: ${Number(preciosHacienda.vaca_kg_ars || 3100).toLocaleString('es-AR')}</span>
                     <span className="hidden 2xl:inline">
-                      <span className="text-slate-400 mx-1">·</span>
-                      <span className="text-slate-700 font-semibold">Toro: ${Number(preciosHacienda.toro_kg_ars || 3300).toLocaleString('es-AR')}</span>
+                      <span className="text-slate-300 mx-1">·</span>
+                      <span className="text-slate-600 font-semibold">Toro: ${Number(preciosHacienda.toro_kg_ars || 3300).toLocaleString('es-AR')}</span>
                     </span>
                   </span>
-                  <Edit2 className="w-2.5 h-2.5 text-emerald-700 opacity-60" />
+                  <Edit2 className="w-2.5 h-2.5 text-slate-400" />
                 </button>
 
                 {/* Popover Flotante Global con z-[9999] para evitar cualquier recorte de overflow */}
@@ -2438,22 +2425,8 @@ export default function App() {
             )}
           </div>
 
-          {/* GRUPO DERECHA (MODOS Y ASISTENTE): CAMPAÑA GLOBAL, TOGGLE PRODUCCIÓN/ADMIN, COPILOTO IA */}
+          {/* GRUPO DERECHA (MODOS Y ASISTENTE): TOGGLE PRODUCCIÓN/ADMIN, COPILOTO IA */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* 3.5 BADGE FIJO DE CAMPAÑA ACTIVA (SOLO LECTURA · 01/09–31/08) */}
-            <div
-              className="h-8 px-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200/90 shrink-0 inline-flex items-center gap-1.5 shadow-2xs select-none"
-              title={`Ejercicio productivo y contable activo (${campanaGlobal}: 01/09 al 31/08). Para consultar campañas cerradas ingresá a Informes.`}
-            >
-              <Calendar className="w-3.5 h-3.5 text-emerald-700 shrink-0 hidden sm:inline" />
-              <span className="text-xs font-extrabold text-emerald-950 whitespace-nowrap">
-                {campanaGlobal} Activa
-              </span>
-              <span className="hidden lg:inline text-[10px] font-bold text-emerald-700/90 whitespace-nowrap">
-                · 01/09–31/08
-              </span>
-            </div>
-
             {/* 4. SWITCH GLOBAL: PRODUCCIÓN / ADMINISTRACIÓN */}
             <div className="h-8 p-0.5 rounded-xl bg-slate-100 border border-slate-300 shrink-0 inline-flex items-center shadow-2xs">
               <button
