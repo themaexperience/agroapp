@@ -37,7 +37,7 @@ import {
   Compass,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR } from '../utils/dateHelper';
+import { formatFechaAR, parseTareaMeta, getDecisionAgingStatus } from '../utils/dateHelper';
 import {
   DEFAULT_DOLAR_VENTA,
   resolveDolarVenta,
@@ -862,8 +862,80 @@ export default function TableroInicioView({
     }
   }
 
+  // Decisiones & Ventanas Críticas (Envejecimiento <= 5 días o vencidas desde Gestión & Decisiones)
+  const decisionesCriticas = useMemo(() => {
+    return (tareas || [])
+      .filter((t) => {
+        if (t.completada || t.estado === 'completada' || t.estado === 'Completada') return false;
+        const meta = parseTareaMeta(t);
+        if (meta.tipo_registro !== 'Gestión & Decisiones') return false;
+        const aging = getDecisionAgingStatus(t.fecha_limite, fechaOperacion);
+        return Boolean(aging && aging.level === 'critica');
+      })
+      .map((t) => ({
+        ...t,
+        _meta: parseTareaMeta(t),
+        _aging: getDecisionAgingStatus(t.fecha_limite, fechaOperacion),
+      }))
+      .sort((a, b) => (a._aging?.diffDays ?? 0) - (b._aging?.diffDays ?? 0));
+  }, [tareas, fechaOperacion]);
+
   return (
     <div className="space-y-6 w-full max-w-full overflow-x-hidden">
+      {/* Bloque Compacto: Decisiones & Ventanas Críticas (<= 5 días o vencidas) */}
+      {decisionesCriticas.length > 0 && (
+        <div className="bg-rose-50/90 border border-rose-300 rounded-2xl p-4 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
+              <h3 className="text-xs sm:text-sm font-black text-rose-950 uppercase tracking-wide">
+                Decisiones & Ventanas Críticas ({decisionesCriticas.length})
+              </h3>
+              <span className="text-[11px] font-semibold text-rose-700 hidden sm:inline">
+                · Vencen en ≤ 5 días o requieren resolución inmediata
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('tareas')}
+              className="text-[11px] font-extrabold text-rose-800 hover:text-rose-950 underline cursor-pointer"
+            >
+              Ver en Cuaderno →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {decisionesCriticas.map((dec) => (
+              <div
+                key={dec.id}
+                className="bg-white rounded-xl border border-rose-200 px-3 py-2.5 flex items-center justify-between gap-2.5 shadow-2xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-black animate-pulse">
+                      {dec._aging?.label}
+                    </span>
+                    <span className="text-xs font-black text-slate-900 truncate">{dec.titulo}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                    {dec.fecha_limite ? `Límite: ${formatFechaAR(dec.fecha_limite)}` : ''}
+                    {dec._meta?.observacionesLimpias ? ` · ${dec._meta.observacionesLimpias}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleQuickTarea(dec)}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
+                  title="Marcar decisión como resuelta"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Resuelta</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Encabezado Ejecutivo del Tablero */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div>

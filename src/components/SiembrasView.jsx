@@ -27,7 +27,12 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
+import {
+  formatFechaAR,
+  confirmarEscrituraEjercicioCerrado,
+  parseSiembraVentana,
+  encodeSiembraVentanaObs,
+} from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
@@ -480,7 +485,8 @@ export default function SiembrasView({
   function openEditDrawer(siembra) {
     const potObj = potreros.find((p) => Number(p.numero) === Number(siembra.potrero_numero));
     const ha = Number(siembra.ha_sembradas || siembra.hectareas || potObj?.hectareas || 0);
-    const { caldo, notas } = splitCaldoYNotas(siembra.observaciones || '');
+    const vent = parseSiembraVentana(siembra);
+    const { caldo, notas } = splitCaldoYNotas(vent.observacionesLimpias || '');
     const editForm = {
       id: siembra.id,
       potrero_numero: siembra.potrero_numero != null ? String(siembra.potrero_numero) : '',
@@ -488,6 +494,9 @@ export default function SiembrasView({
       cultivo_variedad: siembra.cultivo_variedad || '',
       variedad_hibrido: siembra.variedad_hibrido || '',
       fecha: siembra.fecha || todayIso,
+      ventana_desde: vent.ventana_desde || '',
+      ventana_hasta: vent.ventana_hasta || '',
+      contratista_equipo: vent.contratista_equipo || '',
       estado: normalizarEstadoSiembra(siembra.estado),
       campana: siembra.campana || '2026/2027',
       vigencia: siembra.vigencia || (siembra.archivada ? 'Histórica' : 'Activa'),
@@ -689,7 +698,12 @@ export default function SiembrasView({
       ) / 100;
       const costoTotalLote = Math.round((costoInsumosTotal + costoLaboresTotal) * 100) / 100;
 
-      const obsFinal = joinCaldoYNotas(form.indicaciones_caldo, form.notas);
+      const obsBase = joinCaldoYNotas(form.indicaciones_caldo, form.notas);
+      const obsFinal = encodeSiembraVentanaObs(obsBase, {
+        ventana_desde: form.ventana_desde || '',
+        ventana_hasta: form.ventana_hasta || '',
+        contratista_equipo: form.contratista_equipo || '',
+      });
 
       const payload = {
         potrero_numero: potNum,
@@ -1770,6 +1784,50 @@ export default function SiembrasView({
                           ))}
                         </select>
                       </div>
+                    </div>
+
+                    {/* Ventana de Siembra (Desde -> Hasta) + Contratista/Equipo opcional (proyectada en Calendario) */}
+                    <div>
+                      <label className="block text-[11px] font-bold text-sky-900 mb-1">
+                        Ventana de Siembra Desde
+                      </label>
+                      <input
+                        type="date"
+                        value={form.ventana_desde || ''}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, ventana_desde: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 font-semibold text-slate-900 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-sky-900 mb-1">
+                        Ventana de Siembra Hasta
+                      </label>
+                      <input
+                        type="date"
+                        value={form.ventana_hasta || ''}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, ventana_hasta: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 font-semibold text-slate-900 focus:outline-none focus:border-sky-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Contratista / Equipo (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: Sembradora propia / Contratista..."
+                        value={form.contratista_equipo || ''}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, contratista_equipo: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
                     </div>
                   </div>
                 </div>

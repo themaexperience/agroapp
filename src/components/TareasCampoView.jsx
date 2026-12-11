@@ -45,8 +45,10 @@ import {
   formatFechaAR,
   buildGoogleCalendarUrl,
   TIPOS_REGISTRO_CUADERNO,
+  DURACIONES_TAREA,
   parseTareaMeta,
   encodeTareaObservaciones,
+  getDecisionAgingStatus,
 } from '../utils/dateHelper';
 import { exportarHojaTareasPDF, drawSanJosePdfHeader } from '../utils/pdfHelper';
 import { transcribirHojaCuadernoVeterinarioIA } from '../lib/geminiService';
@@ -173,6 +175,8 @@ export default function TareasCampoView({
   const [form, setForm] = useState({
     titulo: '',
     tipo_registro: 'Campo & Mantenimiento',
+    ambito_ejecucion: 'Empleados',
+    duracion_estimada: '',
     categoria: 'Aguadas',
     potrero_numero: '',
     infraestructura_nombre: '',
@@ -407,6 +411,8 @@ export default function TareasCampoView({
         tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
         agendar_calendario: Boolean(form.agendar_calendario),
         plazo_compra: form.tipo_registro === 'Lista de Compras' ? form.plazo_compra : '',
+        ambito_ejecucion: form.ambito_ejecucion || 'Empleados',
+        duracion_estimada: form.duracion_estimada || '',
       });
       const payload = {
         titulo: form.titulo.trim(),
@@ -442,6 +448,8 @@ export default function TareasCampoView({
       setForm({
         titulo: '',
         tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
+        ambito_ejecucion: form.ambito_ejecucion || 'Empleados',
+        duracion_estimada: '',
         categoria: 'Aguadas',
         potrero_numero: '',
         infraestructura_nombre: '',
@@ -1650,6 +1658,8 @@ export default function TareasCampoView({
                         setForm((prev) => ({
                           ...prev,
                           tipo_registro: tipoOpt,
+                          ambito_ejecucion:
+                            tipoOpt === 'Campo & Mantenimiento' ? 'Empleados' : 'Administración',
                           agendar_calendario:
                             tipoOpt !== 'Lista de Compras' && tipoOpt !== 'Consultas & Notas',
                         }))
@@ -1664,6 +1674,50 @@ export default function TareasCampoView({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Selector Segmentado: Administración / Propia vs. Empleados / Campo + Duración Estimada */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, ambito_ejecucion: 'Administración' }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                      form.ambito_ejecucion === 'Administración'
+                        ? 'bg-indigo-700 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    👔 Administración / Propia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, ambito_ejecucion: 'Empleados' }))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                      form.ambito_ejecucion === 'Empleados'
+                        ? 'bg-emerald-800 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    🚜 Empleados / Campo
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold text-slate-600">Duración:</span>
+                  <select
+                    value={form.duracion_estimada}
+                    onChange={(e) => setForm((prev) => ({ ...prev, duracion_estimada: e.target.value }))}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                  >
+                    <option value="">Sin definir</option>
+                    {DURACIONES_TAREA.filter(Boolean).map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
@@ -2231,6 +2285,42 @@ export default function TareasCampoView({
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
                               {metaTarea.tipo_registro}
                             </span>
+
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${
+                                metaTarea.ambito_ejecucion === 'Administración'
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                              }`}
+                            >
+                              {metaTarea.ambito_ejecucion === 'Administración'
+                                ? '👔 Administración'
+                                : '🚜 Empleados'}
+                            </span>
+
+                            {metaTarea.duracion_estimada && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-900 border border-sky-200">
+                                ⏱ {metaTarea.duracion_estimada}
+                              </span>
+                            )}
+
+                            {!isCompletada &&
+                              metaTarea.tipo_registro === 'Gestión & Decisiones' &&
+                              t.fecha_limite && (() => {
+                                const aging = getDecisionAgingStatus(t.fecha_limite, fechaOperacion);
+                                if (!aging) return null;
+                                const cls =
+                                  aging.level === 'critica'
+                                    ? 'bg-red-600 text-white border-red-700 animate-pulse'
+                                    : aging.level === 'proxima'
+                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200';
+                                return (
+                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${cls}`}>
+                                    {aging.label}
+                                  </span>
+                                );
+                              })()}
 
                             {metaTarea.plazo_compra && (
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">

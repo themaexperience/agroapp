@@ -45,6 +45,7 @@ import { supabase } from '../lib/supabase';
 import { confirmAction } from './ConfirmDialog';
 import { crearSystemSnapshot } from '../utils/systemSnapshots';
 import { drawSanJosePdfHeader } from '../utils/pdfHelper';
+import { parseTareaMeta } from '../utils/dateHelper';
 import {
   DEFAULT_DOLAR_VENTA,
   resolveDolarVenta,
@@ -959,8 +960,54 @@ export default function CopilotoSanJoseDrawer({
   const [selectedArtefactoIdx, setSelectedArtefactoIdx] = useState(null);
   const [mobileFullTab, setMobileFullTab] = useState('chat'); // 'chat' | 'lienzo'
 
+  // Prompt dinámico del Planificador de Jornada (lee tareas abiertas por ámbito + potreros + clima/caminos)
+  const buildPlanJornadaPrompt = () => {
+    const abiertas = (tareas || []).filter(
+      (t) => !t.completada && t.estado !== 'completada' && t.estado !== 'Completada'
+    );
+    const adminList = [];
+    const empList = [];
+    abiertas.forEach((t) => {
+      const m = parseTareaMeta(t);
+      const line = `- [${t.prioridad || 'Media'}] ${t.titulo}${
+        t.potrero_numero != null ? ` (Potrero #${t.potrero_numero})` : ''
+      }${t.infraestructura_nombre ? ` [${t.infraestructura_nombre}]` : ''}${
+        m.duracion_estimada ? ` · Duración: ${m.duracion_estimada}` : ''
+      }${t.fecha_limite ? ` · Vence: ${t.fecha_limite}` : ''}${
+        m.observacionesLimpias ? ` · Obs: ${m.observacionesLimpias}` : ''
+      }`;
+      if (m.ambito_ejecucion === 'Administración') adminList.push(line);
+      else empList.push(line);
+    });
+
+    const ultimasLluvias = (registrosLluvias || [])
+      .slice(0, 3)
+      .map((l) => `${l.fecha || ''}: ${l.milimetros ?? l.mm ?? 0}mm`)
+      .join(', ');
+
+    return `Armá un PLAN DE JORNADA realista para hoy en Establecimiento San José (Estado de caminos: ${caminosEstado}${
+      ultimasLluvias ? ` · Últimas lluvias: ${ultimasLluvias}` : ''
+    }).
+
+TAREAS ABIERTAS DE ADMINISTRACIÓN / PROPIA (${adminList.length}):
+${adminList.length > 0 ? adminList.join('\n') : '- Sin tareas abiertas de Administración.'}
+
+TAREAS ABIERTAS DE EMPLEADOS / CAMPO (${empList.length}):
+${empList.length > 0 ? empList.join('\n') : '- Sin tareas abiertas de Empleados / Campo.'}
+
+FORMATO OBLIGATORIO DE RESPUESTA:
+1. **Agenda Administración (Propia):** Ordenada por impacto y vencimiento, indicando qué resolver primero hoy.
+2. **Hoja de Ruta Empleados / Campo (~7-8 hs):** Agrupada por cercanía lógica de potreros e infraestructura (teniendo en cuenta caminos y duración estimada) para no desperdiciar gasoil ni viajes.
+3. **Mensaje listo para copiar a WhatsApp** (bloque de texto breve y claro con viñetas para enviar directo al encargado/personal).`;
+  };
+
   // Disparadores estratégicos de alto impacto
   const DISPARADORES_ESTRATEGICOS = [
+    {
+      label: 'Armar Plan de Jornada',
+      icono: '🗓️',
+      prompt: buildPlanJornadaPrompt(),
+    },
     {
       label: 'Carga y Pastoreo',
       icono: '🌾',

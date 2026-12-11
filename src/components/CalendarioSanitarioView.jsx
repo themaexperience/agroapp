@@ -41,6 +41,7 @@ import {
   calcularRangoSemanal,
   formatRangoProveedorAR,
   parseTareaMeta,
+  parseSiembraVentana,
 } from '../utils/dateHelper';
 import {
   getSanJoseLogoDataUrl,
@@ -265,10 +266,13 @@ export default function CalendarioSanitarioView({
       });
     });
 
-    // 3. Siembras y Labores Agrícolas (Azul / Cian)
+    // 3. Siembras y Labores Agrícolas + Ventanas de Siembra (Azul / Cian)
     if (layers.siembras) {
       siembras.forEach((s) => {
-        if (!s.fecha) return;
+        const vent = parseSiembraVentana(s);
+        const tieneVentana = Boolean(vent.ventana_desde && vent.ventana_hasta);
+        const fechaBase = vent.ventana_desde || s.fecha;
+        if (!fechaBase) return;
         const potreroHa = potreros.find((p) => p.numero === s.potrero_numero)?.hectareas || 0;
         const ha = Number(s.ha_sembradas || s.hectareas) || potreroHa || 0;
         const estLower = String(s.estado || '').toLowerCase();
@@ -285,17 +289,25 @@ export default function CalendarioSanitarioView({
           source: 'siembra',
           categoryGroup: 'siembras',
           colorCategory: 'cyan',
-          badge: 'Siembras & Labores',
-          tipo: 'Labor / Siembra Agrícola',
-          title: `P#${s.potrero_numero} · ${s.cultivo_variedad} (${ha.toFixed(1)} ha)`,
-          date: s.fecha,
+          badge: tieneVentana ? 'Ventana de Siembra' : 'Siembras & Labores',
+          tipo: tieneVentana ? 'Ventana de Siembra' : 'Labor / Siembra Agrícola',
+          title: `P#${s.potrero_numero} · ${s.cultivo_variedad} (${ha.toFixed(1)} ha)${
+            vent.contratista_equipo ? ` · ${vent.contratista_equipo}` : ''
+          }`,
+          date: fechaBase,
+          fechaInicio: tieneVentana ? vent.ventana_desde : fechaBase,
+          fechaFin: tieneVentana ? vent.ventana_hasta : fechaBase,
+          esSemanaORango: tieneVentana,
+          labelRango: tieneVentana
+            ? `Ventana: ${formatFechaAR(vent.ventana_desde)} → ${formatFechaAR(vent.ventana_hasta)}`
+            : formatFechaAR(fechaBase),
           realizado: isPastoreoOrDone,
-          producto: s.variedad_hibrido || s.cultivo_variedad,
+          producto: vent.contratista_equipo || s.variedad_hibrido || s.cultivo_variedad,
           categoria: `Superficie: ${ha.toFixed(1)} ha`,
           rodeo: `Potrero #${s.potrero_numero}`,
           dosis: s.campana || '2026/2027',
           mes_epoca: s.estado || 'Siembra',
-          observaciones: s.observaciones || s.insumos_detalle || '',
+          observaciones: vent.observacionesLimpias || s.insumos_detalle || '',
           raw: s,
         });
       });

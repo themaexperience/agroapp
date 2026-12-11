@@ -395,15 +395,27 @@ export const TIPOS_REGISTRO_CUADERNO = [
   'Consultas & Notas',
 ];
 
+export const AMBITOS_TAREA = ['Administración', 'Empleados'];
+
+export const DURACIONES_TAREA = [
+  '',
+  '1h',
+  '2h',
+  '4h / Media jornada',
+  '8h / Día completo',
+];
+
 /**
- * Extrae metadatos estructurados (tipo_registro, agendar_calendario, plazo_compra, observacionesLimpias)
- * desde una tarea de `tareas_campo` sin requerir columnas adicionales en Supabase.
+ * Extrae metadatos estructurados (tipo_registro, agendar_calendario, plazo_compra,
+ * ambito_ejecucion, duracion_estimada, observacionesLimpias) desde `tareas_campo.observaciones`.
  */
 export function parseTareaMeta(tarea) {
   const obsRaw = String(tarea?.observaciones || '');
   const tipoMatch = obsRaw.match(/\[TIPO:([^\]]+)\]/i);
   const calMatch = obsRaw.match(/\[CAL:(SI|NO)\]/i);
   const plazoMatch = obsRaw.match(/\[PLAZO:([^\]]+)\]/i);
+  const ambitoMatch = obsRaw.match(/\[AMBITO:([^\]]+)\]/i);
+  const durMatch = obsRaw.match(/\[DUR:([^\]]+)\]/i);
 
   let tipo_registro = tipoMatch ? tipoMatch[1].trim() : null;
   if (!tipo_registro) {
@@ -420,16 +432,24 @@ export function parseTareaMeta(tarea) {
   if (calMatch) {
     agendar_calendario = calMatch[1].toUpperCase() === 'SI';
   } else {
-    // Por defecto no saturar el calendario con compras ni notas sueltas
     agendar_calendario =
       tipo_registro !== 'Lista de Compras' && tipo_registro !== 'Consultas & Notas';
   }
 
+  let ambito_ejecucion = ambitoMatch ? ambitoMatch[1].trim() : null;
+  if (!ambito_ejecucion) {
+    ambito_ejecucion =
+      tipo_registro === 'Campo & Mantenimiento' ? 'Empleados' : 'Administración';
+  }
+
+  const duracion_estimada = durMatch ? durMatch[1].trim() : '';
   const plazo_compra = plazoMatch ? plazoMatch[1].trim() : '';
   const observacionesLimpias = obsRaw
     .replace(/\[TIPO:[^\]]+\]/gi, '')
     .replace(/\[CAL:(?:SI|NO)\]/gi, '')
     .replace(/\[PLAZO:[^\]]+\]/gi, '')
+    .replace(/\[AMBITO:[^\]]+\]/gi, '')
+    .replace(/\[DUR:[^\]]+\]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -437,6 +457,8 @@ export function parseTareaMeta(tarea) {
     tipo_registro,
     agendar_calendario,
     plazo_compra,
+    ambito_ejecucion,
+    duracion_estimada,
     observacionesLimpias,
   };
 }
@@ -446,9 +468,22 @@ export function parseTareaMeta(tarea) {
  */
 export function encodeTareaObservaciones(
   observacionesLimpias = '',
-  { tipo_registro = 'Campo & Mantenimiento', agendar_calendario = true, plazo_compra = '' } = {}
+  {
+    tipo_registro = 'Campo & Mantenimiento',
+    agendar_calendario = true,
+    plazo_compra = '',
+    ambito_ejecucion = 'Empleados',
+    duracion_estimada = '',
+  } = {}
 ) {
-  const tags = [`[TIPO:${tipo_registro}]`, `[CAL:${agendar_calendario ? 'SI' : 'NO'}]`];
+  const tags = [
+    `[TIPO:${tipo_registro}]`,
+    `[CAL:${agendar_calendario ? 'SI' : 'NO'}]`,
+    `[AMBITO:${ambito_ejecucion || 'Empleados'}]`,
+  ];
+  if (duracion_estimada && String(duracion_estimada).trim()) {
+    tags.push(`[DUR:${String(duracion_estimada).trim()}]`);
+  }
   if (plazo_compra && String(plazo_compra).trim()) {
     tags.push(`[PLAZO:${String(plazo_compra).trim()}]`);
   }
@@ -456,6 +491,88 @@ export function encodeTareaObservaciones(
     .replace(/\[TIPO:[^\]]+\]/gi, '')
     .replace(/\[CAL:(?:SI|NO)\]/gi, '')
     .replace(/\[PLAZO:[^\]]+\]/gi, '')
+    .replace(/\[AMBITO:[^\]]+\]/gi, '')
+    .replace(/\[DUR:[^\]]+\]/gi, '')
+    .trim();
+  return [clean, tags.join(' ')].filter(Boolean).join(' ').trim();
+}
+
+/**
+ * Calcula el envejecimiento progresivo de una tarea de Gestión & Decisiones con fecha límite:
+ * - > 15 días: 'en_tiempo'
+ * - 6 a 15 días: 'proxima'
+ * - <= 5 días o vencida: 'critica'
+ */
+export function getDecisionAgingStatus(fechaLimite, hoyIso = null) {
+  if (!fechaLimite) return null;
+  const isoLim = String(fechaLimite).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoLim)) return null;
+  const hoy = hoyIso ? String(hoyIso).slice(0, 10) : getLocalTodayIso();
+
+  const dLim = new Date(`${isoLim}T12:00:00`);
+  const dHoy = new Date(`${hoy}T12:00:00`);
+  if (Number.isNaN(dLim.getTime()) || Number.isNaN(dHoy.getTime())) return null;
+
+  const diffDays = Math.round((dLim.getTime() - dHoy.getTime()) / 86400000);
+  if (diffDays > 15) {
+    return { level: 'en_tiempo', label: `En tiempo (${diffDays}d)`, diffDays };
+  }
+  if (diffDays >= 6) {
+    return { level: 'proxima', label: `Próxima (${diffDays}d)`, diffDays };
+  }
+  if (diffDays < 0) {
+    return { level: 'critica', label: `Vencida (${Math.abs(diffDays)}d)`, diffDays };
+  }
+  return {
+    level: 'critica',
+    label: diffDays === 0 ? 'Ventana Crítica (Hoy)' : `Ventana Crítica (${diffDays}d)`,
+    diffDays,
+  };
+}
+
+/**
+ * Extrae Ventana de Siembra (Desde -> Hasta) y Contratista/Equipo desde `labores_siembras.observaciones`.
+ */
+export function parseSiembraVentana(siembra) {
+  const obsRaw = String(siembra?.observaciones || '');
+  const ventMatch = obsRaw.match(/\[VENTANA:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})\]/i);
+  const eqMatch = obsRaw.match(/\[EQUIPO:([^\]]+)\]/i);
+
+  const ventana_desde = siembra?.ventana_desde || (ventMatch ? ventMatch[1] : '');
+  const ventana_hasta = siembra?.ventana_hasta || (ventMatch ? ventMatch[2] : '');
+  const contratista_equipo = siembra?.contratista_equipo || (eqMatch ? eqMatch[1].trim() : '');
+
+  const observacionesLimpias = obsRaw
+    .replace(/\[VENTANA:[^\]]+\]/gi, '')
+    .replace(/\[EQUIPO:[^\]]+\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return {
+    ventana_desde,
+    ventana_hasta,
+    contratista_equipo,
+    observacionesLimpias,
+  };
+}
+
+/**
+ * Empaqueta observaciones de siembra + Ventana de Siembra (Desde -> Hasta) y Contratista/Equipo.
+ */
+export function encodeSiembraVentanaObs(
+  observacionesLimpias = '',
+  { ventana_desde = '', ventana_hasta = '', contratista_equipo = '' } = {}
+) {
+  const tags = [];
+  if (ventana_desde && ventana_hasta) {
+    tags.push(`[VENTANA:${String(ventana_desde).slice(0, 10)}..${String(ventana_hasta).slice(0, 10)}]`);
+  }
+  if (contratista_equipo && String(contratista_equipo).trim()) {
+    tags.push(`[EQUIPO:${String(contratista_equipo).trim()}]`);
+  }
+  const clean = String(observacionesLimpias || '')
+    .replace(/\[VENTANA:[^\]]+\]/gi, '')
+    .replace(/\[EQUIPO:[^\]]+\]/gi, '')
     .trim();
   return [clean, tags.join(' ')].filter(Boolean).join(' ').trim();
 }
@@ -472,8 +589,13 @@ export default {
   isFechaEnEjercicioCerrado,
   confirmarEscrituraEjercicioCerrado,
   TIPOS_REGISTRO_CUADERNO,
+  AMBITOS_TAREA,
+  DURACIONES_TAREA,
   parseTareaMeta,
   encodeTareaObservaciones,
+  getDecisionAgingStatus,
+  parseSiembraVentana,
+  encodeSiembraVentanaObs,
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,
