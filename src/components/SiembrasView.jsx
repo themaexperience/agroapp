@@ -1010,8 +1010,8 @@ export default function SiembrasView({
           )}
         </div>
 
-        {/* 3. BARRA DE FILTROS LIMPIA */}
-        <div className="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-sm flex flex-wrap items-center gap-2.5">
+        {/* 3. BARRA DE FILTROS LIMPIA (sobre fondo general, sin tarjeta anidada) */}
+        <div className="pb-3 border-b border-slate-200 flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -1019,7 +1019,7 @@ export default function SiembrasView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Buscar potrero, cultivo o variedad..."
-              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+              className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
             />
           </div>
 

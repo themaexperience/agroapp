@@ -117,6 +117,7 @@ export default function TareasCampoView({
   // ESTADO SOLAPA 1: TAREAS OPERATIVAS
   // ==========================================
   const [saving, setSaving] = useState(false);
+  const [showNewForm, setShowNewForm] = useState(false);
   const [quickViewTarea, setQuickViewTarea] = useState(null);
   const [openRowMenuId, setOpenRowMenuId] = useState(null);
   const [editingTarea, setEditingTarea] = useState(null);
@@ -195,6 +196,7 @@ export default function TareasCampoView({
   useEffect(() => {
     if (draftTarea) {
       setActiveSolapa('tareas');
+      setShowNewForm(true);
       setForm((prev) => ({
         ...prev,
         titulo: draftTarea.titulo || prev.titulo,
@@ -464,6 +466,7 @@ export default function TareasCampoView({
         agendar_calendario:
           form.tipo_registro !== 'Lista de Compras' && form.tipo_registro !== 'Consultas & Notas',
       });
+      setShowNewForm(false);
       await onRefresh?.();
     } catch (err) {
       console.error('Error creando tarea:', err);
@@ -1361,25 +1364,25 @@ export default function TareasCampoView({
 
   return (
     <div className="space-y-6">
-      {/* ENCABEZADO PRINCIPAL DEL CUADERNO DE CAMPO */}
-      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* ENCABEZADO PRINCIPAL DEL CUADERNO DE CAMPO (Limpio sobre fondo general, sin tarjeta anidada) */}
+      <div className="pb-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-3 rounded-2xl bg-emerald-950 text-emerald-300 shadow-sm">
-            <BookOpen className="w-7 h-7" />
+          <div className="p-2.5 rounded-xl bg-emerald-950 text-emerald-300">
+            <BookOpen className="w-6 h-6" />
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <span>Cuaderno de Campo</span>
             </h1>
-            <p className="text-xs text-slate-500 font-semibold mt-0.5">
-              Establecimiento San José · Labores diarias, cuaderno sanitario de manga y órdenes de movimientos.
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              Establecimiento San José · Labores diarias, compras, cuaderno sanitario y órdenes de movimientos.
             </p>
           </div>
         </div>
 
-        {/* Botonera Estandarizada: 3 Controles Limpios */}
+        {/* Botonera Estandarizada: 1 Botón Primario Sólido + Secundarios Limpios */}
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-          {/* Control 1: Botón Primario de Carga Manual */}
+          {/* Control 1: Único Botón Primario Sólido */}
           <button
             type="button"
             onClick={() => {
@@ -1387,23 +1390,42 @@ export default function TareasCampoView({
                 handleOpenNewVet();
               } else {
                 setActiveSolapa('tareas');
-                setTimeout(() => {
-                  const inputEl = document.getElementById('input-titulo-nueva-tarea');
-                  if (inputEl) {
-                    inputEl.focus();
-                    inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setShowNewForm((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setTimeout(() => {
+                      const inputEl = document.getElementById('input-titulo-nueva-tarea');
+                      if (inputEl) {
+                        inputEl.focus();
+                        inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      }
+                    }, 80);
                   }
-                }, 100);
+                  return next;
+                });
               }
             }}
-            className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f3e21] text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
+            className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f3e21] text-white font-extrabold text-xs inline-flex items-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0"
           >
-            <Plus className="w-4 h-4 text-emerald-300" />
-            {activeSolapa === 'veterinario' ? '+ Nueva Entrada Sanitaria' : '+ Nueva Tarea'}
+            {activeSolapa !== 'veterinario' && showNewForm ? (
+              <>
+                <X className="w-4 h-4 text-emerald-200" />
+                <span>Cerrar Formulario</span>
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4 text-emerald-300" />
+                <span>
+                  {activeSolapa === 'veterinario'
+                    ? 'Nueva Entrada Sanitaria'
+                    : 'Nueva Tarea / Registro'}
+                </span>
+              </>
+            )}
           </button>
 
-          {/* Control Secundario Discreto: Importar con IA */}
-          <label className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-300 shadow-2xs transition active:scale-95 cursor-pointer shrink-0">
+          {/* Control Secundario Limpio: Importar con IA */}
+          <label className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-200 transition active:scale-95 cursor-pointer shrink-0">
             <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
             <span>{scanningVetIA ? 'Transcribiendo...' : 'Importar IA'}</span>
             <input
@@ -1607,20 +1629,20 @@ export default function TareasCampoView({
             </div>
           </div>
 
-          {/* Formulario para Crear Nueva Tarea de Campo */}
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6 space-y-5">
+          {/* Formulario Colapsable para Crear Nuevo Registro (cerrado por defecto) */}
+          {showNewForm && (
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5 animate-in fade-in slide-in-from-top-2 duration-150">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
-                <div className="p-3 rounded-xl bg-emerald-900/10 text-emerald-900 border border-emerald-200">
-                  <Wrench className="w-6 h-6" />
+                <div className="p-2.5 rounded-xl bg-emerald-900/10 text-emerald-900 border border-emerald-200">
+                  <Wrench className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-extrabold text-slate-900">
-                    Gestor de Tareas Operativas Semanal / Mensual
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    Nuevo Registro en Cuaderno de Campo
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Vinculá trabajos para el personal con Potrero/Ubicación, Responsable, Prioridad y
-                    exportá la Hoja de Tareas en PDF con casillas [ ] para tildar a lapicera y firmar.
+                    Elegí el tipo de gestión, ámbito (Administración o Empleados), plazo/duración y si va al Calendario.
                   </p>
                 </div>
               </div>
@@ -1629,11 +1651,11 @@ export default function TareasCampoView({
                 <button
                   type="button"
                   onClick={() => onOpenCuadrilla && onOpenCuadrilla()}
-                  className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition active:scale-95 cursor-pointer"
+                  className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   title="Planificar ruta óptima y checklist de camioneta para la cuadrilla"
                 >
-                  <Truck className="w-4 h-4 text-amber-200 shrink-0" />
-                  <span>🛻 Armar Cuadrilla</span>
+                  <Truck className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Armar Cuadrilla</span>
                 </button>
 
                 <button
@@ -1651,10 +1673,19 @@ export default function TareasCampoView({
                       notify,
                     })
                   }
-                  className="flex-1 sm:flex-initial px-3.5 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+                  className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                 >
-                  <FileDown className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>Exportar Hoja (PDF)</span>
+                  <FileDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span>Exportar PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowNewForm(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  title="Cerrar formulario"
+                >
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -1906,21 +1937,31 @@ export default function TareasCampoView({
                   </span>
                 </label>
 
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-extrabold text-xs flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{saving ? 'Guardando...' : 'Guardar Registro'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewForm(false)}
+                    className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f3e21] text-white font-extrabold text-xs flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{saving ? 'Guardando...' : 'Guardar Registro'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
+          )}
 
-          {/* Pestañas por Tipo de Registro + Botón Matriz Eisenhower + Barra sutil de filtros */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-            <div className="p-3 sm:px-4 sm:py-3 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Pestañas por Tipo de Registro + Filtros directamente sobre fondo general (sin cajas anidadas) */}
+          <div className="space-y-3">
+            <div className="pb-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 {['TODAS', ...TIPOS_REGISTRO_CUADERNO].map((tr) => {
                   const isAct = filterTipoRegistro === tr;
@@ -1931,16 +1972,16 @@ export default function TareasCampoView({
                       key={tr}
                       type="button"
                       onClick={() => setFilterTipoRegistro(tr)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
                         isAct
-                          ? 'bg-emerald-900 text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                          ? 'bg-slate-900 text-white'
+                          : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                       }`}
                     >
                       <span>{label}</span>
                       <span
-                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                          isAct ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700'
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                          isAct ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-700'
                         }`}
                       >
                         {count}
@@ -1955,9 +1996,9 @@ export default function TareasCampoView({
                   <button
                     type="button"
                     onClick={handleExportarListaComprasPDF}
-                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                   >
-                    <FileDown className="w-3.5 h-3.5" />
+                    <FileDown className="w-3.5 h-3.5 text-slate-500" />
                     <span>Descargar PDF Lista de Compras</span>
                   </button>
                 )}
@@ -1965,10 +2006,10 @@ export default function TareasCampoView({
                 <button
                   type="button"
                   onClick={() => setVistaEisenhower((v) => !v)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
                     vistaEisenhower
-                      ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
-                      : 'bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
@@ -1977,20 +2018,16 @@ export default function TareasCampoView({
               </div>
             </div>
 
-            {/* Franja sutil de filtros secundarios (sin doble recuadro pesado) */}
-            <div className="px-3.5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            {/* Filtros secundarios apoyados directo sobre el fondo con borde divisor sutil */}
+            <div className="pb-2.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                  <Filter className="w-3 h-3" />
-                </span>
-
-                <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200/80 text-[11px] font-bold flex-wrap">
+                <div className="inline-flex rounded-lg bg-slate-200/60 p-0.5 text-[11px] font-bold flex-wrap">
                   <button
                     type="button"
                     onClick={() => setFilterEstado('PENDIENTES')}
-                    className={`px-2 py-1 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       filterEstado === 'PENDIENTES'
-                        ? 'bg-slate-900 text-white font-black'
+                        ? 'bg-white text-slate-900 font-black'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1999,20 +2036,20 @@ export default function TareasCampoView({
                   <button
                     type="button"
                     onClick={() => setFilterEstado('EN_CURSO')}
-                    className={`px-2 py-1 rounded-md transition cursor-pointer flex items-center gap-1 ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       filterEstado === 'EN_CURSO'
-                        ? 'bg-blue-600 text-white font-black'
-                        : 'text-blue-900 hover:bg-blue-50'
+                        ? 'bg-white text-blue-900 font-black'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <span>🚧 En Curso ({stats.enCursoCount})</span>
+                    🚧 En Curso ({stats.enCursoCount})
                   </button>
                   <button
                     type="button"
                     onClick={() => setFilterEstado('COMPLETADAS')}
-                    className={`px-2 py-1 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       filterEstado === 'COMPLETADAS'
-                        ? 'bg-emerald-700 text-white font-black'
+                        ? 'bg-white text-emerald-900 font-black'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -2021,9 +2058,9 @@ export default function TareasCampoView({
                   <button
                     type="button"
                     onClick={() => setFilterEstado('TODAS')}
-                    className={`px-2 py-1 rounded-md transition cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
                       filterEstado === 'TODAS'
-                        ? 'bg-slate-900 text-white font-black'
+                        ? 'bg-white text-slate-900 font-black'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -2034,17 +2071,17 @@ export default function TareasCampoView({
                 <select
                   value={filterHorizonte}
                   onChange={(e) => setFilterHorizonte(e.target.value)}
-                  className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
                 >
-                  <option value="TODAS">📅 Horizonte: Todo</option>
-                  <option value="SEMANAL">🗓️ Próximos 7d</option>
-                  <option value="MENSUAL">📆 Próximos 30d</option>
+                  <option value="TODAS">Horizonte: Todo</option>
+                  <option value="SEMANAL">Próximos 7d</option>
+                  <option value="MENSUAL">Próximos 30d</option>
                 </select>
 
                 <select
                   value={filterCategoria}
                   onChange={(e) => setFilterCategoria(e.target.value)}
-                  className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
                 >
                   <option value="TODAS">Categoría: Todas</option>
                   {CATEGORIAS_TAREA.map((c) => (
@@ -2057,7 +2094,7 @@ export default function TareasCampoView({
                 <select
                   value={filterPrioridad}
                   onChange={(e) => setFilterPrioridad(e.target.value)}
-                  className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-[11px] bg-white font-semibold text-slate-700"
                 >
                   <option value="TODAS">Prioridad: Todas</option>
                   {PRIORIDADES_TAREA.map((p) => (
@@ -2068,7 +2105,7 @@ export default function TareasCampoView({
                 </select>
               </div>
 
-              <div className="text-[11px] text-slate-500 font-semibold">
+              <div className="text-[11px] text-slate-500 font-medium">
                 <strong className="text-slate-800">{tareasFiltradas.length}</strong> de {tareas.length} registros
               </div>
             </div>
@@ -2234,14 +2271,14 @@ export default function TareasCampoView({
                   <div
                     key={t.id}
                     id={`tarea-item-${t.id}`}
-                    className={`bg-white rounded-2xl p-4 sm:p-5 border transition shadow-sm hover:shadow-md flex flex-col gap-3.5 ${
+                    className={`bg-white rounded-2xl p-4 sm:p-5 border transition shadow-none hover:border-slate-300 flex flex-col gap-3.5 ${
                       isCompletada
-                        ? 'border-emerald-200 bg-emerald-50/20 opacity-85'
+                        ? 'border-emerald-200/80 bg-emerald-50/20 opacity-85'
                         : isEnCurso
-                        ? 'border-blue-300 bg-blue-50/15 ring-1 ring-blue-300/60 shadow-blue-50'
+                        ? 'border-blue-300/80 bg-blue-50/15'
                         : esVencida
-                        ? 'border-red-300 bg-red-50/20'
-                        : 'border-slate-200/90'
+                        ? 'border-red-300/80 bg-red-50/20'
+                        : 'border-slate-200/80'
                     }`}
                   >
                     {/* Fila Principal: Checkbox + Título + Badges + Controles */}
