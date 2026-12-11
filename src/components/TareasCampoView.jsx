@@ -242,18 +242,48 @@ export default function TareasCampoView({
     };
   }, [tareas]);
 
-  // Conteos por Tipo de Registro
+  // Conteos por Tipo de Registro (filtrados primero por el Estado activo para coincidir 100% con las tarjetas visibles)
   const tipoCounts = useMemo(() => {
-    const counts = { TODAS: tareas.length };
+    const porEstado = tareas.filter((t) => {
+      const est = getTareaEstado(t);
+      if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
+      if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
+      if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
+      return true;
+    });
+    const counts = { TODAS: porEstado.length };
     TIPOS_REGISTRO_CUADERNO.forEach((tr) => {
       counts[tr] = 0;
     });
-    tareas.forEach((t) => {
+    porEstado.forEach((t) => {
       const { tipo_registro } = parseTareaMeta(t);
       counts[tipo_registro] = (counts[tipo_registro] || 0) + 1;
     });
     return counts;
-  }, [tareas]);
+  }, [tareas, filterEstado]);
+
+  // Conteos por Estado (calculados sobre la pestaña de Tipo activa)
+  const estadoCounts = useMemo(() => {
+    const porTipo = tareas.filter((t) => {
+      if (filterTipoRegistro === 'TODAS') return true;
+      return parseTareaMeta(t).tipo_registro === filterTipoRegistro;
+    });
+    let pendientes = 0;
+    let enCurso = 0;
+    let completadas = 0;
+    porTipo.forEach((t) => {
+      const est = getTareaEstado(t);
+      if (est === 'pendiente') pendientes++;
+      else if (est === 'en_curso') enCurso++;
+      else if (est === 'completada') completadas++;
+    });
+    return {
+      pendientes,
+      enCurso,
+      completadas,
+      total: porTipo.length,
+    };
+  }, [tareas, filterTipoRegistro]);
 
   // Filtrado de Tareas
   const tareasFiltradas = useMemo(() => {
@@ -2031,7 +2061,7 @@ export default function TareasCampoView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Pendientes ({stats.pendientesCount})
+                    Pendientes ({estadoCounts.pendientes})
                   </button>
                   <button
                     type="button"
@@ -2042,7 +2072,7 @@ export default function TareasCampoView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    🚧 En Curso ({stats.enCursoCount})
+                    🚧 En Curso ({estadoCounts.enCurso})
                   </button>
                   <button
                     type="button"
@@ -2053,7 +2083,7 @@ export default function TareasCampoView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    ✅ Completadas ({stats.completadasCount})
+                    ✅ Completadas ({estadoCounts.completadas})
                   </button>
                   <button
                     type="button"
@@ -2064,7 +2094,7 @@ export default function TareasCampoView({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    Todas ({tareas.length})
+                    Todas ({estadoCounts.total})
                   </button>
                 </div>
 
@@ -2106,7 +2136,11 @@ export default function TareasCampoView({
               </div>
 
               <div className="text-[11px] text-slate-500 font-medium">
-                <strong className="text-slate-800">{tareasFiltradas.length}</strong> de {tareas.length} registros
+                Mostrando <strong className="text-slate-800">{tareasFiltradas.length}</strong> de{' '}
+                <strong className="text-slate-800">{estadoCounts.total}</strong> en{' '}
+                <strong className="text-slate-700">
+                  {filterTipoRegistro === 'TODAS' ? 'Todas' : filterTipoRegistro}
+                </strong>
               </div>
             </div>
           </div>
