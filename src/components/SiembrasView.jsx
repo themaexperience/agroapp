@@ -297,9 +297,11 @@ export default function SiembrasView({
     }
   }, [showMoney, fichaTab]);
 
-  // Estado del Drawer de Carga y Edición (3 Secciones)
+  // Estado del Modal Centrado de Carga y Edición (3 Secciones) + Borrador y detección de cambios
+  const DRAFT_STORAGE_KEY = 'draft_nueva_siembra';
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [initialFormSnapshot, setInitialFormSnapshot] = useState('');
   const [form, setForm] = useState({
     id: null,
     potrero_numero: '',
@@ -315,6 +317,14 @@ export default function SiembrasView({
     notas: '',
     laboreos: [],
   });
+
+  // Autoguardado de borrador temporal en localStorage mientras se carga una Nueva Siembra
+  useEffect(() => {
+    if (!drawerOpen || form.id != null) return;
+    try {
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(form));
+    } catch {}
+  }, [drawerOpen, form]);
 
   // Campañas disponibles dinámicas
   const campanasDisponibles = useMemo(() => {
@@ -411,10 +421,16 @@ export default function SiembrasView({
   }, [siembrasFiltradas, potreros]);
 
   // =========================================================================
-  // APERTURA DEL DRAWER (NUEVA / EDITAR)
+  // APERTURA Y CIERRE PROTEGIDO DEL MODAL DE CARGA / EDICIÓN
   // =========================================================================
+  function clearNuevaSiembraDraft() {
+    try {
+      localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {}
+  }
+
   function openNewDrawer() {
-    setForm({
+    const emptyForm = {
       id: null,
       potrero_numero: '',
       ha_sembradas: '',
@@ -428,7 +444,31 @@ export default function SiembrasView({
       indicaciones_caldo: '',
       notas: '',
       laboreos: [],
-    });
+    };
+
+    let restoredForm = emptyForm;
+    try {
+      const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (rawDraft) {
+        const parsed = JSON.parse(rawDraft);
+        const hasContent =
+          parsed &&
+          parsed.id == null &&
+          (parsed.potrero_numero ||
+            parsed.cultivo_variedad ||
+            (Array.isArray(parsed.insumos) && parsed.insumos.length > 0) ||
+            (Array.isArray(parsed.laboreos) && parsed.laboreos.length > 0) ||
+            parsed.indicaciones_caldo ||
+            parsed.notas);
+        if (hasContent) {
+          restoredForm = { ...emptyForm, ...parsed, id: null };
+          notify?.('Se recuperó el borrador temporal de tu Nueva Siembra.', 'info');
+        }
+      }
+    } catch {}
+
+    setForm(restoredForm);
+    setInitialFormSnapshot(JSON.stringify(emptyForm));
     setDrawerOpen(true);
   }
 
@@ -436,7 +476,7 @@ export default function SiembrasView({
     const potObj = potreros.find((p) => Number(p.numero) === Number(siembra.potrero_numero));
     const ha = Number(siembra.ha_sembradas || siembra.hectareas || potObj?.hectareas || 0);
     const { caldo, notas } = splitCaldoYNotas(siembra.observaciones || '');
-    setForm({
+    const editForm = {
       id: siembra.id,
       potrero_numero: siembra.potrero_numero != null ? String(siembra.potrero_numero) : '',
       ha_sembradas: ha,
@@ -450,8 +490,23 @@ export default function SiembrasView({
       indicaciones_caldo: caldo,
       notas,
       laboreos: normalizarLaboreosLista(siembra, ha, siembra.fecha || todayIso),
-    });
+    };
+    setForm(editForm);
+    setInitialFormSnapshot(JSON.stringify(editForm));
     setDrawerOpen(true);
+  }
+
+  function handleRequestCloseModal() {
+    if (saving) return;
+    const isDirty = initialFormSnapshot !== '' && JSON.stringify(form) !== initialFormSnapshot;
+    if (isDirty) {
+      const ok = window.confirm('Tenés cambios sin guardar. ¿Querés salir y descartarlos?');
+      if (!ok) return;
+    }
+    if (form.id == null) {
+      clearNuevaSiembraDraft();
+    }
+    setDrawerOpen(false);
   }
 
   // Recalcular filas cuando cambian las hectáreas sembradas
@@ -694,6 +749,7 @@ export default function SiembrasView({
           .eq('numero', potNum);
       }
 
+      clearNuevaSiembraDraft();
       setDrawerOpen(false);
       await onRefresh?.({ silent: true });
     } catch (err) {
@@ -1126,14 +1182,8 @@ export default function SiembrasView({
         {/* 5. FICHA DE SIEMBRA (2 PESTAÑAS + IMPRIMIR FICHA)                 */}
         {/* ================================================================= */}
         {fichaData && (
-          <div
-            className="fixed inset-0 z-[1050] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
-            onClick={() => setFichaSiembraId(null)}
-          >
-            <div
-              className="bg-white w-full max-w-4xl max-h-[92vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
+          <div className="fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-white w-full max-w-4xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
               {/* Encabezado de Ficha */}
               <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
@@ -1541,18 +1591,12 @@ export default function SiembrasView({
         )}
 
         {/* ================================================================= */}
-        {/* 6. DRAWER LATERAL DE CARGA Y EDICIÓN (3 SECCIONES CLARAS)         */}
+        {/* 6. MODAL CENTRADO AMPLIO DE CARGA Y EDICIÓN (3 SECCIONES CLARAS)  */}
         {/* ================================================================= */}
         {drawerOpen && (
-          <div
-            className="fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex justify-end animate-in fade-in duration-150"
-            onClick={() => !saving && setDrawerOpen(false)}
-          >
-            <div
-              className="bg-white w-full max-w-4xl h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Header Drawer */}
+          <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs z-[1100] animate-in fade-in duration-150">
+            <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+              {/* Header fijo del Modal */}
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
@@ -1572,8 +1616,9 @@ export default function SiembrasView({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setDrawerOpen(false)}
+                  onClick={handleRequestCloseModal}
                   className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  title="Cerrar formulario"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -2056,7 +2101,7 @@ export default function SiembrasView({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => setDrawerOpen(false)}
+                    onClick={handleRequestCloseModal}
                     className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer transition"
                   >
                     Cancelar
