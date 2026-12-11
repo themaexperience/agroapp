@@ -50,6 +50,7 @@ import {
   FileText,
   Upload,
   Users,
+  Printer,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR, formatFechaHoraCorteAR } from '../utils/dateHelper';
@@ -493,6 +494,48 @@ export default function RodeosCaravanasView({
   const [filterMovTipo, setFilterMovTipo] = useState('TODOS');
   const [searchMov, setSearchMov] = useState('');
   const [movSortBy, setMovSortBy] = useState('recientes'); // 'recientes' | 'antiguos' | 'rodeo_asc' | 'rodeo_desc' | 'cabezas_desc' | 'cabezas_asc'
+  const [movFechaDesde, setMovFechaDesde] = useState('');
+  const [movFechaHasta, setMovFechaHasta] = useState('');
+  const [movDatePreset, setMovDatePreset] = useState('TODO'); // 'TODO' | '30D' | '90D' | 'MES' | 'CUSTOM'
+
+  function applyMovDatePreset(preset) {
+    setMovDatePreset(preset);
+    if (preset === 'TODO') {
+      setMovFechaDesde('');
+      setMovFechaHasta('');
+      return;
+    }
+    const baseIso = fechaOperacion || new Date().toISOString().slice(0, 10);
+    const refDate = new Date(`${baseIso}T12:00:00`);
+    const toIso = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    if (preset === 'MES') {
+      const firstDay = new Date(refDate.getFullYear(), refDate.getMonth(), 1);
+      setMovFechaDesde(toIso(firstDay));
+      setMovFechaHasta(baseIso);
+      return;
+    }
+    const days = preset === '90D' ? 90 : 30;
+    const fromDate = new Date(refDate);
+    fromDate.setDate(fromDate.getDate() - days);
+    setMovFechaDesde(toIso(fromDate));
+    setMovFechaHasta(baseIso);
+  }
+
+  function handlePrintMovimientosPdf() {
+    if (typeof window === 'undefined') return;
+    document.body.classList.add('printing-movimientos');
+    const cleanup = () => {
+      document.body.classList.remove('printing-movimientos');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1500);
+    }, 60);
+  }
   const [confirmDeleteMovModal, setConfirmDeleteMovModal] = useState(null);
   const [deletingMovState, setDeletingMovState] = useState(false);
 
@@ -1128,36 +1171,7 @@ export default function RodeosCaravanasView({
     return `${day}/${month}/${year} · ${hours}:${mins}`;
   }, [rodeos, movimientosHacienda, ventas]);
 
-  // KPIs de Movimientos, Ventas y Bajas
-  const movKpis = useMemo(() => {
-    let cabVendidas = 0;
-    let cabCompradas = 0;
-    let cabNacidas = 0;
-    let cabMuertas = 0;
-
-    movimientosHacienda.forEach((m) => {
-      const tipo = (m.tipo_movimiento || '').toLowerCase();
-      const cab = Number(m.cantidad_cabezas) || 0;
-      if (tipo.includes('venta')) cabVendidas += cab;
-      else if (tipo.includes('compra') || tipo.includes('ingreso')) cabCompradas += cab;
-      else if (tipo.includes('nacimiento')) cabNacidas += cab;
-      else if (tipo.includes('mortandad') || tipo.includes('baja') || tipo.includes('muert')) cabMuertas += cab;
-    });
-
-    const totalCab = totalesRodeos.total || 2024;
-    const pctMortandad = totalCab > 0 ? ((cabMuertas / totalCab) * 100).toFixed(1) : '0.0';
-
-    return {
-      totalMovimientos: movimientosHacienda.length,
-      cabVendidas,
-      cabCompradas,
-      cabNacidas,
-      cabMuertas,
-      pctMortandad,
-    };
-  }, [movimientosHacienda, totalesRodeos.total]);
-
-  // Lista filtrable de movimientos reales con ordenamiento cronológico estricto y configurable
+  // Lista filtrable de movimientos reales (Tipo + Búsqueda + Rango de Fechas) con ordenamiento configurable
   const filteredMovimientos = useMemo(() => {
     const list = (movimientosHacienda || []).filter((m) => {
       if (filterMovTipo !== 'TODOS') {
@@ -1168,8 +1182,21 @@ export default function RodeosCaravanasView({
         if (filterMovTipo === 'Destete' && !tipo.includes('destet')) return false;
         if (filterMovTipo === 'Fusión de Rodeos' && !tipo.includes('fusi') && !tipo.includes('reinteg')) return false;
         if (filterMovTipo === 'Aparte / Nuevo Rodeo' && !tipo.includes('apart') && !tipo.includes('nuevo')) return false;
-        if (filterMovTipo === 'Mortandad / Consumo' && (!tipo.includes('mortandad') && !tipo.includes('baja') && !tipo.includes('muert') && !tipo.includes('consumo'))) return false;
+        if (
+          (filterMovTipo === 'Mortandad' || filterMovTipo === 'Mortandad / Consumo') &&
+          !tipo.includes('mortandad') &&
+          !tipo.includes('baja') &&
+          !tipo.includes('muert') &&
+          !tipo.includes('consumo')
+        ) {
+          return false;
+        }
         if (filterMovTipo === 'Cambio de Potrero' && !tipo.includes('potrero') && !tipo.includes('cambio')) return false;
+      }
+      if (movFechaDesde || movFechaHasta) {
+        const normDate = getNormalizedDateStr(m);
+        if (movFechaDesde && normDate < movFechaDesde) return false;
+        if (movFechaHasta && normDate > movFechaHasta) return false;
       }
       if (searchMov.trim()) {
         const q = searchMov.toLowerCase();
@@ -1212,7 +1239,36 @@ export default function RodeosCaravanasView({
     });
 
     return list;
-  }, [movimientosHacienda, filterMovTipo, searchMov, movSortBy]);
+  }, [movimientosHacienda, filterMovTipo, searchMov, movSortBy, movFechaDesde, movFechaHasta]);
+
+  // KPIs de Movimientos, Ventas y Bajas recalculados en base a los movimientos filtrados
+  const movKpis = useMemo(() => {
+    let cabVendidas = 0;
+    let cabCompradas = 0;
+    let cabNacidas = 0;
+    let cabMuertas = 0;
+
+    filteredMovimientos.forEach((m) => {
+      const tipo = (m.tipo_movimiento || '').toLowerCase();
+      const cab = Number(m.cantidad_cabezas) || 0;
+      if (tipo.includes('venta')) cabVendidas += cab;
+      else if (tipo.includes('compra') || tipo.includes('ingreso')) cabCompradas += cab;
+      else if (tipo.includes('nacimiento')) cabNacidas += cab;
+      else if (tipo.includes('mortandad') || tipo.includes('baja') || tipo.includes('muert')) cabMuertas += cab;
+    });
+
+    const totalCab = totalesRodeos.total || 2024;
+    const pctMortandad = totalCab > 0 ? ((cabMuertas / totalCab) * 100).toFixed(1) : '0.0';
+
+    return {
+      totalMovimientos: filteredMovimientos.length,
+      cabVendidas,
+      cabCompradas,
+      cabNacidas,
+      cabMuertas,
+      pctMortandad,
+    };
+  }, [filteredMovimientos, totalesRodeos.total]);
 
   // Guardar fila editada de la Planilla de Rodeos con soporte de Auto-Guardado y blindaje contra race conditions
   async function autoSaveRodeo(rodeoId, rowOverride = null, silent = true) {
@@ -4052,7 +4108,8 @@ export default function RodeosCaravanasView({
   }
 
   return (
-    <div className="space-y-6">
+    <>
+    <div className="rodeos-screen-ui space-y-6">
       {/* ==================================================================== */}
       {/* MODAL CENTRADO FLOTANTE: MOVER RODEO DE POTRERO                      */}
       {/* ==================================================================== */}
@@ -7491,7 +7548,7 @@ export default function RodeosCaravanasView({
                   </select>
                 </div>
 
-                <div className="relative w-full sm:w-56">
+                <div className="relative w-full sm:w-52">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -7501,6 +7558,84 @@ export default function RodeosCaravanasView({
                     className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs"
                   />
                 </div>
+
+                {/* Botón discreto Exportar PDF del período filtrado */}
+                <button
+                  type="button"
+                  onClick={handlePrintMovimientosPdf}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer shrink-0"
+                  title="Imprimir / Exportar PDF del parte de movimientos filtrado"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600" />
+                  <span>Exportar PDF</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Barra de Filtro por Rango de Fechas (Atajos + Desde → Hasta) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  Período:
+                </span>
+                {[
+                  { id: 'TODO', label: 'Todo' },
+                  { id: '30D', label: 'Últimos 30d' },
+                  { id: '90D', label: 'Últimos 90d' },
+                  { id: 'MES', label: 'Este Mes' },
+                ].map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyMovDatePreset(p.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      movDatePreset === p.id
+                        ? 'bg-emerald-900 text-white shadow-2xs'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+                  <span className="text-[11px] font-semibold text-slate-500">Desde</span>
+                  <input
+                    type="date"
+                    value={movFechaDesde}
+                    onChange={(e) => {
+                      setMovFechaDesde(e.target.value);
+                      setMovDatePreset(e.target.value || movFechaHasta ? 'CUSTOM' : 'TODO');
+                    }}
+                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
+                  />
+                </div>
+                <span className="text-slate-400 font-bold">→</span>
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+                  <span className="text-[11px] font-semibold text-slate-500">Hasta</span>
+                  <input
+                    type="date"
+                    value={movFechaHasta}
+                    onChange={(e) => {
+                      setMovFechaHasta(e.target.value);
+                      setMovDatePreset(movFechaDesde || e.target.value ? 'CUSTOM' : 'TODO');
+                    }}
+                    className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none"
+                  />
+                </div>
+                {(movFechaDesde || movFechaHasta) && (
+                  <button
+                    type="button"
+                    onClick={() => applyMovDatePreset('TODO')}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
+                    title="Limpiar rango de fechas"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -10129,5 +10264,127 @@ export default function RodeosCaravanasView({
         );
       })()}
     </div>
+
+    {/* ==================================================================== */}
+    {/* HOJA DE IMPRESIÓN / PDF DEDICADA: PARTE DE MOVIMIENTOS DE HACIENDA   */}
+    {/* ==================================================================== */}
+    <div className="movimientos-print-sheet p-4 text-slate-900">
+      <div className="border-b-2 border-emerald-900 pb-3 mb-4 flex items-end justify-between gap-4">
+        <div>
+          <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-800">
+            Agroganadera Rincón del Sur S.A. · Establecimiento San José
+          </div>
+          <h1 className="text-xl font-black text-slate-900 mt-0.5">
+            Estancia San José — Parte de Movimientos de Hacienda
+          </h1>
+          <div className="text-xs text-slate-600 mt-0.5">
+            Período:{' '}
+            <strong>
+              {movFechaDesde || movFechaHasta
+                ? `${movFechaDesde ? formatFechaAR(movFechaDesde) : 'Inicio'} al ${
+                    movFechaHasta ? formatFechaAR(movFechaHasta) : 'Hoy'
+                  }`
+                : 'Histórico completo'}
+            </strong>
+            {filterMovTipo !== 'TODOS' ? ` · Tipo: ${filterMovTipo}` : ''}
+            {searchMov.trim() ? ` · Búsqueda: "${searchMov.trim()}"` : ''}
+          </div>
+        </div>
+        <div className="text-right text-xs text-slate-600 shrink-0">
+          <div>Fecha de emisión</div>
+          <div className="font-black text-slate-900">
+            {formatFechaAR(fechaOperacion || new Date().toISOString().slice(0, 10))}
+          </div>
+        </div>
+      </div>
+
+      {/* Bloque resumen del período filtrado */}
+      <div className="grid grid-cols-4 gap-3 mb-4 text-xs">
+        <div className="p-2.5 border border-slate-300 rounded-lg">
+          <div className="text-[10px] font-bold uppercase text-slate-500">Total Eventos</div>
+          <div className="text-base font-black text-slate-900 mt-0.5">
+            {movKpis.totalMovimientos}
+          </div>
+        </div>
+        <div className="p-2.5 border border-slate-300 rounded-lg">
+          <div className="text-[10px] font-bold uppercase text-emerald-800">Cabezas Vendidas</div>
+          <div className="text-base font-black text-emerald-950 mt-0.5">
+            {movKpis.cabVendidas.toLocaleString('es-AR')} cab.
+          </div>
+        </div>
+        <div className="p-2.5 border border-slate-300 rounded-lg">
+          <div className="text-[10px] font-bold uppercase text-amber-800">Nacimientos</div>
+          <div className="text-base font-black text-amber-950 mt-0.5">
+            {movKpis.cabNacidas.toLocaleString('es-AR')} cab.
+          </div>
+        </div>
+        <div className="p-2.5 border border-slate-300 rounded-lg">
+          <div className="text-[10px] font-bold uppercase text-red-800">Mortandad</div>
+          <div className="text-base font-black text-red-950 mt-0.5">
+            {movKpis.cabMuertas.toLocaleString('es-AR')} cab. ({movKpis.pctMortandad}%)
+          </div>
+        </div>
+      </div>
+
+      {/* Tabla limpia sin columna Acción */}
+      <table className="w-full border border-slate-300 text-xs text-left">
+        <thead>
+          <tr className="bg-slate-100 border-b border-slate-300 text-[10px] uppercase font-bold text-slate-700">
+            <th className="py-2 px-2.5 whitespace-nowrap">Fecha</th>
+            <th className="py-2 px-2.5 whitespace-nowrap">Tipo</th>
+            <th className="py-2 px-2.5 whitespace-nowrap">Rodeo</th>
+            <th className="py-2 px-2.5 whitespace-nowrap">Categoría</th>
+            <th className="py-2 px-2.5 text-center whitespace-nowrap">Cabezas</th>
+            <th className="py-2 px-2.5 whitespace-nowrap">Ubicación</th>
+            <th className="py-2 px-2.5">Motivo / Detalle</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filteredMovimientos.length === 0 ? (
+            <tr>
+              <td colSpan={7} className="py-6 text-center text-slate-500">
+                No hay movimientos registrados para el período seleccionado.
+              </td>
+            </tr>
+          ) : (
+            filteredMovimientos.map((m) => {
+              const tipo = m.tipo_movimiento || '';
+              const isVenta = tipo.toLowerCase().includes('venta');
+              const isMortandad =
+                tipo.toLowerCase().includes('mortandad') || tipo.toLowerCase().includes('baja');
+              return (
+                <tr key={m.id} className="border-b border-slate-200">
+                  <td className="py-1.5 px-2.5 font-semibold whitespace-nowrap">
+                    {formatFechaAR(m.fecha)}
+                  </td>
+                  <td className="py-1.5 px-2.5 font-bold whitespace-nowrap">{tipo}</td>
+                  <td className="py-1.5 px-2.5 font-bold whitespace-nowrap">
+                    {m.rodeo_nombre || '-'}
+                  </td>
+                  <td className="py-1.5 px-2.5 whitespace-nowrap">
+                    {m.categoria_afectada || '-'}
+                  </td>
+                  <td className="py-1.5 px-2.5 text-center font-black whitespace-nowrap">
+                    {isMortandad || isVenta ? '-' : '+'}
+                    {m.cantidad_cabezas} cab.
+                  </td>
+                  <td className="py-1.5 px-2.5 whitespace-nowrap">
+                    {m.potrero_origen ? formatPotreroNum(m.potrero_origen) : ''}
+                    {m.potrero_origen && m.potrero_destino ? ' → ' : ''}
+                    {m.potrero_destino
+                      ? formatPotreroNum(m.potrero_destino)
+                      : !m.potrero_origen
+                      ? '-'
+                      : ''}
+                  </td>
+                  <td className="py-1.5 px-2.5">{m.motivo_observaciones || '-'}</td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+    </>
   );
 }
