@@ -811,52 +811,54 @@ export function limpiarTextoObservaciones(txt) {
     .trim();
 }
 
-// Generador de marcadores DivIcon de alto contraste con 3 estilos: 'chip' | 'tarjeta' | 'icono'
-export function buildInfraDivIcon(inf, userStyle = null, isDraggable = false, globalShowLabels = true, isHighlighted = false) {
+// Generador de marcadores DivIcon inteligentes según nivel de Zoom:
+// - Zoom alejado (< 16): ícono circular 20-25% más compacto (20px) sin etiqueta fija para evitar superposición; tooltip en hover.
+// - Zoom cercano (>= 16): ícono + etiqueta corta legible (10px en píldora oscura semitransparente) debajo del marcador.
+export function buildInfraDivIcon(
+  inf,
+  userStyle = null,
+  isDraggable = false,
+  globalShowLabels = true,
+  isHighlighted = false,
+  zoomLevel = 13
+) {
   const info = getInfraVisualInfo(inf);
   const cursorStyle = isDraggable ? 'cursor:grab;' : 'cursor:pointer;';
   const highlightRing = isHighlighted
-    ? 'box-shadow: 0 0 0 3.5px #f59e0b, 0 0 18px rgba(245, 158, 11, 0.95); transform: scale(1.12); z-index: 5000;'
-    : '';
-  
-  let estilo = userStyle || getInfraEstilo(inf);
-  if (!globalShowLabels) {
-    estilo = 'icono';
-  }
-
-  const alertDot = info.isAlert
-    ? `<span style="width:7px;height:7px;border-radius:9999px;background:#ef4444;box-shadow:0 0 5px #ef4444;margin-left:3px;flex-shrink:0;display:inline-block;" title="Alerta / Fuera de servicio"></span>`
+    ? 'box-shadow: 0 0 0 3px #f59e0b, 0 0 16px rgba(245, 158, 11, 0.95); transform: scale(1.12); z-index: 5000;'
     : '';
 
-  // 1. ESTILO CHIP (POR DEFECTO): Píldora de alto contraste con Ícono + Texto
-  if (estilo === 'chip') {
-    const html = `<div style="${highlightRing}display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 6px;border-radius:9999px;background:${info.bg};border:1.5px solid ${isHighlighted ? '#f59e0b' : info.border};box-shadow:0 2px 7px rgba(0,0,0,0.42);font-family:inherit;font-size:11.5px;font-weight:800;color:${info.text};white-space:nowrap;line-height:1.2;${cursorStyle}transition:transform 0.15s;user-select:none;" title="${inf.nombre} (${inf.tipo})">
-      <span style="font-size:13px;line-height:1;display:flex;align-items:center;">${info.icon}</span>
-      <span style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${info.shortLabel}</span>
-      ${alertDot}
+  const alertDotSmall = info.isAlert
+    ? `<span style="position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:9999px;background:#ef4444;border:1px solid #ffffff;box-shadow:0 0 4px #ef4444;"></span>`
+    : '';
+
+  const isCloseZoom = Number(zoomLevel) >= 16;
+
+  // VISTA GENERAL (ZOOM ALEJADO < 16): marcador compacto (20px, ~23% más chico) sin texto encimado
+  if (!isCloseZoom && !isHighlighted) {
+    const html = `<div style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:9999px;background:${info.bg};border:1.5px solid ${info.border};box-shadow:0 1.5px 5px rgba(0,0,0,0.45);font-size:10.5px;line-height:1;${cursorStyle}transition:transform 0.15s;position:relative;user-select:none;">
+      ${info.icon}
+      ${alertDotSmall}
     </div>`;
 
     return L.divIcon({
       className: 'infra-chip-marker-wrapper',
       html,
-      iconSize: [0, 0],
-      iconAnchor: [0, 0],
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
     });
   }
 
-  // 2. ESTILO TARJETA (2 LÍNEAS): Tarjeta compacta con Ícono, Título y Subtítulo
-  if (estilo === 'tarjeta') {
-    const html = `<div style="${highlightRing}display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:10px;background:#ffffff;border:1.5px solid ${info.border};box-shadow:0 3px 10px rgba(0,0,0,0.45);font-family:inherit;${cursorStyle}transition:transform 0.15s;user-select:none;min-width:110px;max-width:180px;" title="${inf.nombre} (${inf.tipo})">
-      <span style="font-size:16px;line-height:1;padding:4px;border-radius:8px;background:${info.bg};border:1px solid ${info.border};display:flex;align-items:center;justify-content:center;flex-shrink:0;">${info.icon}</span>
-      <div style="min-width:0;flex:1;">
-        <div style="font-size:11.5px;font-weight:900;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2;display:flex;align-items:center;gap:3px;">
-          <span style="overflow:hidden;text-overflow:ellipsis;">${info.shortLabel}</span>
-          ${alertDot}
-        </div>
-        <div style="font-size:9.5px;font-weight:700;color:${info.text};opacity:0.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2;margin-top:1px;">
-          ${info.subtitle}
-        </div>
+  // VISTA CERCANA (ZOOM >= 16) O DESTACADO: ícono + píldora oscura semitransparente debajo (estilo P5 · 286 cab.)
+  if (globalShowLabels) {
+    const html = `<div style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;transform:translate(-50%,-12px);${cursorStyle}user-select:none;pointer-events:auto;">
+      <div style="${highlightRing}display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:9999px;background:${info.bg};border:2px solid ${isHighlighted ? '#f59e0b' : info.border};box-shadow:0 2px 7px rgba(0,0,0,0.45);font-size:12px;line-height:1;position:relative;">
+        ${info.icon}
+        ${alertDotSmall}
       </div>
+      <span style="padding:1px 6px;border-radius:9999px;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.22);color:#ffffff;font-family:inherit;font-size:10px;font-weight:800;line-height:1.25;white-space:nowrap;max-width:130px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1.5px 5px rgba(0,0,0,0.45);letter-spacing:0.01em;">
+        ${info.shortLabel}
+      </span>
     </div>`;
 
     return L.divIcon({
@@ -867,17 +869,17 @@ export function buildInfraDivIcon(inf, userStyle = null, isDraggable = false, gl
     });
   }
 
-  // 3. ESTILO SOLO ÍCONO: Círculo compacto con ícono solo
-  const html = `<div style="${highlightRing}display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:9999px;background:${info.bg};border:2px solid ${info.border};box-shadow:0 2px 7px rgba(0,0,0,0.45);font-size:13px;line-height:1;${cursorStyle}transition:transform 0.15s;position:relative;" title="${inf.nombre} (${inf.tipo})">
+  // SOLO ÍCONO (cuando el usuario apagó "Mostrar nombres en marcadores")
+  const html = `<div style="${highlightRing}display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:9999px;background:${info.bg};border:1.5px solid ${info.border};box-shadow:0 2px 6px rgba(0,0,0,0.45);font-size:11.5px;line-height:1;${cursorStyle}transition:transform 0.15s;position:relative;user-select:none;">
     ${info.icon}
-    ${info.isAlert ? `<span style="position:absolute;top:-2px;right:-2px;width:7px;height:7px;border-radius:9999px;background:#ef4444;border:1px solid #ffffff;box-shadow:0 0 4px #ef4444;"></span>` : ''}
+    ${alertDotSmall}
   </div>`;
 
   return L.divIcon({
     className: 'infra-chip-marker-wrapper',
     html,
-    iconSize: [0, 0],
-    iconAnchor: [0, 0],
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
   });
 }
 
@@ -3652,7 +3654,14 @@ export default function MapaPotrerosView({
       const globalShowLabels = Boolean(showNames || isBeingMoved || isSelected);
       const effectiveStyle = globalShowLabels ? (inf.estilo_marcador || 'chip_icono_texto') : 'icono';
 
-      const icon = buildInfraDivIcon(inf, effectiveStyle, isDraggable, globalShowLabels, isBeingMoved);
+      const icon = buildInfraDivIcon(
+        inf,
+        effectiveStyle,
+        isDraggable,
+        globalShowLabels,
+        isBeingMoved,
+        currentZoom
+      );
 
       const marker = L.marker([lat, lng], {
         icon,
@@ -3785,6 +3794,17 @@ export default function MapaPotrerosView({
 
       const cleanTitulo = formatInfraTitulo(inf);
       const infraEmoji = getInfraEmoji(inf);
+      const estadoBadgeTooltip =
+        inf.estado && inf.estado !== 'Operativo' ? ` · ⚠️ ${inf.estado}` : '';
+      marker.bindTooltip(
+        `<div style="font-size:11px;font-weight:800;line-height:1.25;white-space:nowrap;">${infraEmoji} ${cleanTitulo}<span style="opacity:0.75;font-weight:600;"> (${inf.tipo || 'Infraestructura'})${estadoBadgeTooltip}</span></div>`,
+        {
+          className: 'infra-hover-tooltip',
+          direction: 'top',
+          offset: [0, -10],
+          opacity: 0.96,
+        }
+      );
       const compLimpio = limpiarComponentesDetalle(inf.componentes_detalle);
       const compHtml = compLimpio
         ? `<div style="margin-top:3px;padding:3px 6px;border-radius:6px;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;font-size:11px"><strong>Componentes:</strong> ${compLimpio}</div>`
@@ -5739,6 +5759,108 @@ async function handleSaveSidePanel(e) {
 
                         {infraGroupOpen && (
                           <div className="space-y-2.5 pt-1 border-t border-slate-700/60">
+                            {/* Leyenda Visual y Filtros Rápidos por Categoría de Infraestructura */}
+                            <div className="space-y-1 pb-1.5 border-b border-slate-700/60">
+                              <div className="text-[9.5px] font-bold uppercase tracking-wider text-sky-300 flex items-center justify-between">
+                                <span>Leyenda y Filtros por Categoría</span>
+                                <span className="text-[9px] font-normal text-slate-400">Zoom ≥ 16: etiquetas</span>
+                              </div>
+                              {[
+                                {
+                                  key: 'cat_aguadas',
+                                  icon: '💧',
+                                  label: 'Aguadas / Molinos',
+                                  count: infraCounts.molinos + infraCounts.tanquesBebidas,
+                                  dot: 'bg-sky-500 ring-1 ring-cyan-300',
+                                  checked: Boolean(layersVisible.molinos || layersVisible.tanques_bebidas),
+                                  onToggle: () => {
+                                    const nextVal = !(layersVisible.molinos || layersVisible.tanques_bebidas);
+                                    setLayersVisible((prev) => ({
+                                      ...prev,
+                                      molinos: nextVal,
+                                      tanques_bebidas: nextVal,
+                                    }));
+                                  },
+                                },
+                                {
+                                  key: 'cat_tranqueras',
+                                  icon: '🚧',
+                                  label: 'Tranqueras / Accesos',
+                                  count: infraCounts.tranqueras,
+                                  dot: 'bg-amber-400 ring-1 ring-slate-200',
+                                  checked: Boolean(layersVisible.tranqueras),
+                                  onToggle: () =>
+                                    setLayersVisible((prev) => ({
+                                      ...prev,
+                                      tranqueras: !prev.tranqueras,
+                                    })),
+                                },
+                                {
+                                  key: 'cat_manga_casco',
+                                  icon: '🏠',
+                                  label: 'Manga / Casco / Galpones',
+                                  count: infraCounts.corrales + infraCounts.casco + infraCounts.mangrullo,
+                                  dot: 'bg-orange-500 ring-1 ring-amber-200',
+                                  checked: Boolean(
+                                    layersVisible.corrales_mangas ||
+                                      layersVisible.casco_edificaciones ||
+                                      layersVisible.mangrullo
+                                  ),
+                                  onToggle: () => {
+                                    const nextVal = !(
+                                      layersVisible.corrales_mangas ||
+                                      layersVisible.casco_edificaciones ||
+                                      layersVisible.mangrullo
+                                    );
+                                    setLayersVisible((prev) => ({
+                                      ...prev,
+                                      corrales_mangas: nextVal,
+                                      casco_edificaciones: nextVal,
+                                      mangrullo: nextVal,
+                                    }));
+                                  },
+                                },
+                                {
+                                  key: 'cat_otros',
+                                  icon: '🌳',
+                                  label: 'Otros (Montes / Solares)',
+                                  count: infraCounts.montesSombra + infraCounts.panelesSolares,
+                                  dot: 'bg-emerald-600 ring-1 ring-emerald-300',
+                                  checked: Boolean(layersVisible.montes_sombra || layersVisible.paneles_solares),
+                                  onToggle: () => {
+                                    const nextVal = !(
+                                      layersVisible.montes_sombra || layersVisible.paneles_solares
+                                    );
+                                    setLayersVisible((prev) => ({
+                                      ...prev,
+                                      montes_sombra: nextVal,
+                                      paneles_solares: nextVal,
+                                    }));
+                                  },
+                                },
+                              ].map((cat) => (
+                                <label
+                                  key={cat.key}
+                                  className="flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-700/60 px-1.5 py-1 rounded-lg bg-slate-900/40"
+                                >
+                                  <span className="flex items-center gap-1.5 text-[11px] font-bold text-slate-100">
+                                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${cat.dot}`} />
+                                    <span className="text-xs leading-none">{cat.icon}</span>
+                                    <span>{cat.label}</span>
+                                    <span className="text-[10px] font-semibold text-slate-400">
+                                      ({cat.count})
+                                    </span>
+                                  </span>
+                                  <input
+                                    type="checkbox"
+                                    checked={cat.checked}
+                                    onChange={cat.onToggle}
+                                    className="rounded border-slate-600 text-emerald-500 focus:ring-0 w-3.5 h-3.5"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+
                             {/* 1. Esenciales / Operativos */}
                             <div className="space-y-1">
                               <div className="text-[9.5px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1">
