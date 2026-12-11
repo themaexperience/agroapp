@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR } from '../utils/dateHelper';
+import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 
@@ -716,8 +717,8 @@ export default function SiembrasView({
         costo_fertilizante: 0,
         costo_fumigacion: 0,
         costo_mano_obra: 0,
-        moneda: 'ARS',
-        tipo_cambio: Number(dolarRef) || 1600,
+        moneda: 'USD',
+        tipo_cambio: resolveDolarVenta(dolarRef),
         observaciones: obsFinal,
       };
 

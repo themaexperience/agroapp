@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR, calcularRangoSemanal, formatRangoProveedorAR } from '../utils/dateHelper';
+import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, valuarStockInsumosUsd } from '../utils/valuationEngine';
 import GeminiPlanillaGasoilModal from './GeminiPlanillaGasoilModal';
 import { analizarMedicamentoVeterinarioIA } from '../lib/geminiService';
 import { confirmAction } from './ConfirmDialog';
@@ -137,7 +138,7 @@ export default function InsumosReservasView({
   rodeos = [],
   potreros = [],
   fechaOperacion,
-  dolarRef = 1540,
+  dolarRef = DEFAULT_DOLAR_VENTA,
   onNavigate,
   navContext,
   onClearNavContext,

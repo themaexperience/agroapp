@@ -40,6 +40,7 @@ import { supabase } from './lib/supabase';
 import { APP_VERSION_LABEL } from './config/version.js';
 import { obtenerDolarBlueEnVivo, formatDolarDateTime, formatDolarTime, deberiaAutoActualizarDolar } from './lib/dolarService.js';
 import { getPreciosHaciendaRef, savePreciosHaciendaRef } from './utils/preciosRefHelper.js';
+import { resolveDolarVenta } from './utils/valuationEngine.js';
 import { consultarPreciosHaciendaWebIA } from './lib/geminiService.js';
 import LoginView from './components/LoginView';
 import TableroInicioView from './components/TableroInicioView';
@@ -2579,7 +2580,7 @@ export default function App() {
               ventas={ventasHacienda}
               campanaKpi={campanasKpis[0] || null}
               fechaOperacion={fechaOperacion}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               appMode={appMode}
@@ -2656,7 +2657,7 @@ export default function App() {
               cajasCaravanas={cajasCaravanas}
               potreros={potreros}
               fechaOperacion={fechaOperacion}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
               dolarModoManual={dolarModoManual}
               preciosHacienda={preciosHacienda}
               ventas={ventasHacienda}
@@ -2719,7 +2720,7 @@ export default function App() {
               gastos={gastosCampo}
               campanaGlobal={campanaGlobal}
               fechaOperacion={fechaOperacion}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               isSandboxMode={isSandboxMode}
@@ -2790,7 +2791,7 @@ export default function App() {
               maquinariaRepuestos={maquinariaRepuestos}
               maquinariaServices={maquinariaServices}
               fechaOperacion={fechaOperacion}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               onRefresh={fetchAllData}
@@ -2829,7 +2830,7 @@ export default function App() {
               proveedoresEsperados={proveedoresEsperados}
               maquinaria={maquinaria}
               fechaOperacion={fechaOperacion}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
               dolarModoManual={dolarModoManual}
               preciosHacienda={preciosHacienda}
               onNavigate={navigateTab}
@@ -2862,7 +2863,7 @@ export default function App() {
               laboresSiembras={laboresSiembras}
               maquinaria={maquinaria}
               tareas={tareas}
-              dolarRef={Number(dolarRef) || 1540}
+              dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               fechaOperacion={fechaOperacion}
@@ -3025,7 +3026,7 @@ export default function App() {
           ventas={ventasHacienda}
           laboresSiembras={laboresSiembras}
           fechaOperacion={fechaOperacion}
-          dolarRef={Number(dolarRef) || 1540}
+          dolarRef={resolveDolarVenta(dolarRef)}
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
           activeTab={activeTab}

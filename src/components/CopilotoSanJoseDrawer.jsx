@@ -46,6 +46,15 @@ import { confirmAction } from './ConfirmDialog';
 import { crearSystemSnapshot } from '../utils/systemSnapshots';
 import { drawSanJosePdfHeader } from '../utils/pdfHelper';
 import {
+  DEFAULT_DOLAR_VENTA,
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+  valuarRodeo,
+  getMagPricesUSD,
+} from '../utils/valuationEngine';
+import {
   enviarMensajeCopilotoSanJose,
   callGeminiApi,
   GEMINI_PRO_MODEL,
@@ -870,7 +879,7 @@ export default function CopilotoSanJoseDrawer({
   ventas = [],
   laboresSiembras = [],
   fechaOperacion,
-  dolarRef = 1540,
+  dolarRef = DEFAULT_DOLAR_VENTA,
   dolarModoManual = false,
   preciosHacienda = null,
   activeTab = 'general',
@@ -2425,7 +2434,7 @@ REGLAS DE FORMATO:
   "consenso_final": "Plan de acción coordinado en 3 a 5 puntos concretos ordenados por prioridad"
 }`;
 
-      const tc = Number(dolarRef) > 0 ? Number(dolarRef) : 1540;
+      const tc = resolveDolarVenta(dolarRef);
       const rodeosResumen = (rodeos || [])
         .slice(0, 14)
         .map((r) => {
@@ -2451,17 +2460,14 @@ REGLAS DE FORMATO:
         .map((s) => `${s.cultivo || s.recurso || 'Lote'} ${s.superficie_ha || s.hectareas || 0}ha (${s.estado || 'Activa'})`)
         .join('; ');
 
-      const totalGastosUsd = (gastos || []).reduce((acc, g) => {
-        const usd = Number(g.monto_usd || 0);
-        if (usd > 0) return acc + usd;
-        return acc + Number(g.monto || 0) / tc;
-      }, 0);
+      const totalGastosUsd =
+        (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0) +
+        (laboresSiembras || []).reduce((acc, s) => acc + getSiembraCostoUsd(s, tc), 0);
 
-      const totalVentasUsd = (ventas || []).reduce((acc, v) => {
-        const usd = Number(v.total_usd || v.monto_usd || 0);
-        if (usd > 0) return acc + usd;
-        return acc + Number(v.monto_neto || v.monto_total || v.monto_bruto || 0) / tc;
-      }, 0);
+      const metVentas = calcularMetricasVentas(ventas || [], tc);
+      const totalVentasUsd = metVentas.ingresosNetosUsd;
+      const valStock = valuarRodeo(rodeos || [], preciosHacienda || {}, tc);
+      const magUsd = getMagPricesUSD(preciosHacienda || {}, tc);
 
       // Incluir historial reciente de la sesión para permitir repreguntas encadenadas
       const historialPrevio = mesaHistorial
@@ -2482,10 +2488,11 @@ REGLAS DE FORMATO:
 
 DATOS EN VIVO DE ESTABLECIMIENTO SAN JOSÉ:
 - Rodeos activos (${(rodeos || []).length}): ${rodeosResumen || 'Sin rodeos cargados'}
+- Valuación Stock Hacienda (MAG): USD ${Math.round(valStock.totalUsd).toLocaleString('es-AR')} (${valStock.totalCabezas} cab · ${valStock.totalKgVivos.toLocaleString('es-AR')} kg vivos · MAG Ternero USD ${magUsd.terneroUsdKg.toFixed(2)}/kg, Vaca USD ${magUsd.vacaUsdKg.toFixed(2)}/kg)
 - Potreros destacados: ${potrerosResumen || 'Sin detalle'}
 - Siembras / Verdeos: ${siembrasActivas || 'Sin siembras registradas'}
 - Lluvias acumuladas campaña: ${Math.round(lluviaTotal)} mm
-- Finanzas campaña: Ingresos USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} · Gastos USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} · Dólar ref: $${tc}`;
+- Finanzas campaña: Ingresos Netos USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} (${metVentas.kilosTotales.toLocaleString('es-AR')} kg · Prom USD ${metVentas.precioPromedioPonderadoUsdKg.toFixed(2)}/kg) · Gastos+Siembras USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} · Dólar Venta ref: $${tc}`;
 
       const res = await callGeminiApi({
         prompt,

@@ -38,6 +38,15 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR } from '../utils/dateHelper';
+import {
+  DEFAULT_DOLAR_VENTA,
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+  valuarRodeo,
+  getMagPricesUSD,
+} from '../utils/valuationEngine';
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import { exportarHojaTareasPDF, calcPermanenciaPotrero } from '../utils/pdfHelper';
 import GeminiRecetaModal from './GeminiRecetaModal.jsx';
@@ -80,7 +89,8 @@ export default function TableroInicioView({
   ventas = [],
   campanaKpi = null,
   fechaOperacion,
-  dolarRef = 1540,
+  dolarRef = DEFAULT_DOLAR_VENTA,
+  preciosHacienda = null,
   appMode = 'admin',
   registrosLluvias = [],
   caminosEstado = 'Transitable',
@@ -202,40 +212,30 @@ export default function TableroInicioView({
     (p) => p.estado === 'Esperando' || p.estado === 'En Camino'
   );
 
-  // KPIs Económicos en tiempo real (Gastos + Siembras vs Ventas)
+  // KPIs Económicos en tiempo real (Fuente Única: valuationEngine.js)
   const kpiEconomicos = useMemo(() => {
-    const tc = Number(dolarRef) > 0 ? Number(dolarRef) : 1540;
-    const gastosDirectosArs = gastos.reduce((acc, g) => acc + (Number(g.monto_ars) || 0), 0);
-    const siembrasArs = laboresSiembras.reduce((acc, l) => {
-      const tot =
-        Number(l.costo_total) ||
-        (Number(l.costo_semilla) || 0) +
-          (Number(l.costo_fertilizante) || 0) +
-          (Number(l.costo_fumigacion) || 0) +
-          (Number(l.costo_mano_obra) || 0);
-      return acc + tot;
-    }, 0);
-    const gastoTotalArs = gastosDirectosArs + siembrasArs;
-    const gastoTotalUsd = gastoTotalArs / tc;
+    const tc = resolveDolarVenta(dolarRef);
+    const gastosDirectosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0);
+    const siembrasUsd = (laboresSiembras || []).reduce((acc, l) => acc + getSiembraCostoUsd(l, tc), 0);
+    const gastoTotalUsd = gastosDirectosUsd + siembrasUsd;
+    const gastoTotalArs = gastoTotalUsd * tc;
+
     const costoPorCabezaArs =
       totalCabezasActivas > 0 ? gastoTotalArs / totalCabezasActivas : 0;
     const baseHa = totalHectareas > 0 ? totalHectareas : 2068.06;
     const costoPorHaArs = gastoTotalArs / baseHa;
-    const ventasNetasArs = ventas.reduce(
-      (acc, v) => acc + (Number(v.ingreso_neto_ars) || 0),
-      0
-    );
-    const ventasNetasUsd = ventas.reduce(
-      (acc, v) => acc + (Number(v.ingreso_neto_usd) || (Number(v.ingreso_neto_ars) || 0) / tc),
-      0
-    );
-    const kgVendidos = ventas.reduce(
-      (acc, v) => acc + (Number(v.kilos_totales) || Number(v.kg_totales) || Number(v.kilos) || 0),
-      0
-    );
+
+    const metVentas = calcularMetricasVentas(ventas || [], tc);
+    const ventasNetasArs = metVentas.ingresosNetosArs;
+    const ventasNetasUsd = metVentas.ingresosNetosUsd;
+    const kgVendidos = metVentas.kilosTotales;
+
     const margenArs = ventasNetasArs - gastoTotalArs;
     const margenUsd = ventasNetasUsd - gastoTotalUsd;
     const costoPorHaUsd = gastoTotalUsd / baseHa;
+
+    const valuacionHacienda = valuarRodeo(rodeos || [], preciosHacienda || {}, tc);
+    const magUsd = getMagPricesUSD(preciosHacienda || {}, tc);
 
     return {
       gastoTotalArs,
@@ -249,8 +249,10 @@ export default function TableroInicioView({
       margenArs,
       margenUsd,
       baseHa,
+      valuacionHacienda,
+      magUsd,
     };
-  }, [gastos, laboresSiembras, ventas, dolarRef, totalCabezasActivas, totalHectareas]);
+  }, [gastos, laboresSiembras, ventas, rodeos, preciosHacienda, dolarRef, totalCabezasActivas, totalHectareas]);
 
   // Indicadores Macro de Campaña (01/08/2026 → 31/07/2027) calculados automáticamente en vivo desde el sistema
   const macroCampana = useMemo(() => {

@@ -54,6 +54,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR, formatFechaHoraCorteAR } from '../utils/dateHelper';
+import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, valuarRodeo, getMagPricesUSD } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import {
   getSanJoseLogoDataUrl,
@@ -338,7 +339,7 @@ export default function RodeosCaravanasView({
   onSelectPotreroInMap = () => {},
   onRefresh = () => {},
   notify = () => {},
-  dolarRef = 1420,
+  dolarRef = DEFAULT_DOLAR_VENTA,
   ventas = [],
   onOpenRecorrida,
   onNavigate,
@@ -2445,7 +2446,7 @@ export default function RodeosCaravanasView({
       if (errMov) throw errMov;
 
       // 3. Asiento contable en ventas_hacienda
-      const tc = parseFloat(tipo_cambio) || Number(dolarRef) || 1420;
+      const tc = resolveDolarVenta(tipo_cambio, dolarRef);
       const pKg = parseFloat(precio_kg) || 0;
       const gastosCom = parseFloat(gastos_comercializacion) || 0;
       const brutoArs = moneda === 'USD' ? (kgTotal * pKg * tc) : (kgTotal * pKg);
@@ -2552,7 +2553,7 @@ export default function RodeosCaravanasView({
       if (errMov) throw errMov;
 
       // 3. Asiento contable en gastos_campo si el monto es mayor a cero
-      const tc = parseFloat(tipo_cambio) || Number(dolarRef) || 1420;
+      const tc = resolveDolarVenta(tipo_cambio, dolarRef);
       const montoOrig = parseFloat(monto_total) || 0;
       if (montoOrig > 0) {
         const montoArs = moneda === 'USD' ? montoOrig * tc : montoOrig;
@@ -4905,7 +4906,7 @@ export default function RodeosCaravanasView({
               {(() => {
                 const kg = parseFloat(ventaModal.kilos_totales) || 0;
                 const p = parseFloat(ventaModal.precio_kg) || 0;
-                const tc = parseFloat(ventaModal.tipo_cambio) || Number(dolarRef) || 1420;
+                const tc = resolveDolarVenta(ventaModal.tipo_cambio, dolarRef);
                 const g = parseFloat(ventaModal.gastos_comercializacion) || 0;
                 const bruto = ventaModal.moneda === 'USD' ? (kg * p * tc) : (kg * p);
                 const neto = Math.max(0, bruto - g);

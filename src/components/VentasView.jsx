@@ -36,6 +36,12 @@ import {
 } from '../lib/geminiService';
 import { isPdfFile, slicePdfToImages, runWithControlledConcurrency } from '../lib/pdfSlicer';
 import { obtenerDolarBlueHistorico } from '../lib/dolarService';
+import {
+  DEFAULT_DOLAR_VENTA,
+  resolveDolarVenta,
+  calcularMetricasVentas,
+  validarCoherenciaLiquidacion,
+} from '../utils/valuationEngine';
 import LiquidacionDetalleModal from './LiquidacionDetalleModal.jsx';
 import { confirmAction } from './ConfirmDialog';
 
@@ -174,51 +180,59 @@ export default function VentasView({
     });
   }, [ventas, filterPeriod, filterRodeo, searchTerm]);
 
-  // 4 KPIs superiores con desglose preciso de kilos y cabezas pesadas
+  // 4 KPIs superiores con desglose preciso (Fuente Única: valuationEngine.js)
   const stats = useMemo(() => {
-    let cab = 0;
-    let kg = 0;
-    let netoArs = 0;
-    let netoUsd = 0;
-    let brutoArs = 0;
+    const tcRef = resolveDolarVenta(dolarRef);
+    const met = calcularMetricasVentas(filteredVentas, tcRef);
     let ivaDebito = 0;
     let cabezasPesadas = 0;
 
     filteredVentas.forEach((v) => {
       const vCab = Number(v.cantidad_cabezas) || 0;
       const vKg = Number(v.kilos_totales) || 0;
-      cab += vCab;
-      kg += vKg;
-      if (vKg > 0) {
-        cabezasPesadas += vCab;
-      }
+      if (vKg > 0) cabezasPesadas += vCab;
       const b = Number(v.importe_bruto_ars) || 0;
-      brutoArs += b;
-      netoArs += Number(v.ingreso_neto_ars) || 0;
-      netoUsd += Number(v.ingreso_neto_usd) || ((Number(v.ingreso_neto_ars) || 0) / (Number(v.tipo_cambio) || dolarRef || 1600));
-      ivaDebito += (v.monto_iva !== null && v.monto_iva !== undefined && v.monto_iva !== '')
-        ? Number(v.monto_iva)
-        : (b * 0.105);
+      ivaDebito +=
+        v.monto_iva !== null && v.monto_iva !== undefined && v.monto_iva !== ''
+          ? Number(v.monto_iva)
+          : b * 0.105;
     });
 
-    const promKgArs = kg > 0 ? (brutoArs / kg) : 0;
-    const promKgUsd = kg > 0 && netoUsd > 0 ? (netoUsd / kg) : 0;
-    const cabezasSinKilos = Math.max(0, cab - cabezasPesadas);
+    const promKgArs = met.kilosTotales > 0 ? met.ingresosBrutosArs / met.kilosTotales : 0;
+    const cabezasSinKilos = Math.max(0, met.cabezasTotales - cabezasPesadas);
 
     return {
-      cabezas: cab,
+      cabezas: met.cabezasTotales,
       cabezasPesadas,
       cabezasSinKilos,
-      kilos: kg,
-      brutoArs,
+      kilos: met.kilosTotales,
+      brutoArs: met.ingresosBrutosArs,
       ivaDebito,
-      netoArs,
-      netoUsd,
+      netoArs: met.ingresosNetosArs,
+      netoUsd: met.ingresosNetosUsd,
       promKgArs,
-      promKgUsd,
-      count: filteredVentas.length,
+      promKgUsd: met.precioPromedioPonderadoUsdKg,
+      count: met.cantidadLiquidaciones,
     };
   }, [filteredVentas, dolarRef]);
+
+  const manualCoherencia = useMemo(
+    () =>
+      validarCoherenciaLiquidacion({
+        cantidad_cabezas: manualForm.cantidad_cabezas,
+        kilos_totales: manualForm.kilos_totales,
+        precio_kg: manualForm.precio_kg,
+        tipo_cambio: manualForm.tipo_cambio,
+        dolarVenta: dolarRef,
+      }),
+    [
+      manualForm.cantidad_cabezas,
+      manualForm.kilos_totales,
+      manualForm.precio_kg,
+      manualForm.tipo_cambio,
+      dolarRef,
+    ]
+  );
 
   // Eliminar liquidación con confirmación protegida
   async function handleDeleteVenta(venta) {
@@ -1172,6 +1186,20 @@ export default function VentasView({
             </div>
           </div>
 
+          {!manualCoherencia.valido && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+              <div className="font-black flex items-center gap-1.5 text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Alerta de coherencia — Revisá los datos antes de guardar:</span>
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-medium text-amber-900">
+                {manualCoherencia.alertas.map((al, idx) => (
+                  <li key={idx}>{al}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
               <input
@@ -1601,6 +1629,31 @@ export default function VentasView({
                             </button>
                           </td>
                         </tr>
+                        {(() => {
+                          const coh = validarCoherenciaLiquidacion({
+                            cantidad_cabezas: item.cantidad_cabezas,
+                            kilos_totales: item.kilos_totales,
+                            precio_kg: item.precio_kg,
+                            importe_bruto_ars: item.importe_bruto_ars,
+                            ingreso_neto_ars: item.ingreso_neto_ars,
+                            tipo_cambio: item.tipo_cambio,
+                            dolarVenta: dolarRef,
+                          });
+                          if (coh.valido) return null;
+                          return (
+                            <tr className="bg-amber-50 border-b border-amber-300">
+                              <td colSpan={11} className="px-3 py-2 text-xs text-amber-950">
+                                <div className="flex items-start gap-2">
+                                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                  <div>
+                                    <span className="font-black text-amber-900">Alerta de coherencia IA: </span>
+                                    <span className="font-medium">{coh.alertas.join(' · ')}</span>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })()}
                         {item.advertenciaSanidad && (
                           <tr className="bg-amber-50/80">
                             <td colSpan={11} className="px-3 py-1.5 text-xs text-amber-900 font-bold border-b border-amber-200">

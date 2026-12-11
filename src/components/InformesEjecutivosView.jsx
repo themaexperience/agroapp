@@ -59,6 +59,15 @@ import {
   itemBelongsToCampana,
 } from '../utils/dateHelper';
 import {
+  DEFAULT_DOLAR_VENTA,
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+  getMagPricesUSD,
+  valuarRodeo,
+} from '../utils/valuationEngine';
+import {
   getSanJoseLogoDataUrl,
   drawSanJosePdfHeader,
   drawSanJoseSignatureFooter,
@@ -116,7 +125,8 @@ export default function InformesEjecutivosView({
   maquinaria = [],
   tareas = [],
   fechaOperacion,
-  dolarRef = 1540,
+  dolarRef = DEFAULT_DOLAR_VENTA,
+  preciosHacienda = null,
   campanaGlobal = '2026/2027',
   onChangeCampanaGlobal,
   onOpenMesaIA,
@@ -125,7 +135,7 @@ export default function InformesEjecutivosView({
   navContext = null,
   onClearNavContext = () => {},
 }) {
-  const tc = Number(dolarRef) > 0 ? Number(dolarRef) : 1540;
+  const tc = resolveDolarVenta(dolarRef);
   const [showCierreEjercicioModal, setShowCierreEjercicioModal] = useState(false);
   const [cierreArchivarAnuales, setCierreArchivarAnuales] = useState(true);
   const [cerrandoEjercicio, setCerrandoEjercicio] = useState(false);
@@ -562,6 +572,8 @@ export default function InformesEjecutivosView({
   const [campanaEficiencia, setCampanaEficiencia] = useState(
     campanaGlobal && campanaGlobal !== 'TODAS' ? campanaGlobal : '2026/2027'
   );
+  const [fechaDesdeInformes, setFechaDesdeInformes] = useState('');
+  const [fechaHastaInformes, setFechaHastaInformes] = useState('');
   useEffect(() => {
     if (campanaGlobal && campanaGlobal !== 'TODAS') {
       setCampanaEficiencia(campanaGlobal);
@@ -578,91 +590,53 @@ export default function InformesEjecutivosView({
     return '2025/2026';
   }, [campanaEficiencia]);
 
-  // Helper central basado en Ejercicio Productivo y Contable (01/09 al 31/08)
-  const matchCampana = useCallback((item, targetCampana) => {
-    return itemBelongsToCampana(item, targetCampana);
-  }, []);
-
-  // Helper seguro para convertir el ingreso de una liquidación a USD (evitando tratar ARS como USD)
-  const calcVentaUsdSeguro = useCallback(
-    (v) => {
-      const ars =
-        Number(v.ingreso_neto_ars) ||
-        Number(v.importe_neto_ars) ||
-        Number(v.monto_ars) ||
-        Number(v.importe_bruto_ars) ||
-        0;
-      const usdRaw = Number(v.ingreso_neto_usd) || Number(v.monto_usd) || 0;
-      const tcVal = Number(v.tipo_cambio) > 100 ? Number(v.tipo_cambio) : tc > 0 ? tc : 1600;
-
-      if (usdRaw > 0) {
-        // Blindaje: si usdRaw es idéntico a ars (o un valor desproporcionado por carga en pesos), convertir por TC
-        if (ars > 0 && Math.abs(usdRaw - ars) < 1) {
-          return ars / tcVal;
+  // Helper central basado en Ejercicio Productivo y Contable (01/09 al 31/08) + Rango Desde/Hasta opcional
+  const matchCampana = useCallback(
+    (item, targetCampana) => {
+      if (!itemBelongsToCampana(item, targetCampana)) return false;
+      if (targetCampana === campanaEficiencia && (fechaDesdeInformes || fechaHastaInformes)) {
+        const rawDate = item?.fecha || item?.fecha_siembra || item?.fecha_emision || item?.created_at || '';
+        const iso = String(rawDate).slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+          if (fechaDesdeInformes && iso < fechaDesdeInformes) return false;
+          if (fechaHastaInformes && iso > fechaHastaInformes) return false;
         }
-        return usdRaw;
       }
-      if (ars > 0) return ars / tcVal;
-
-      const kg = Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0;
-      const precioKg = Number(v.precio_kg) || 0;
-      if (kg > 0 && precioKg > 0) {
-        // Si precio_kg > 50 se interpreta en ARS/kg y se convierte a USD
-        const usdKg = precioKg > 50 ? precioKg / tcVal : precioKg;
-        return kg * usdKg;
-      }
-      return 0;
+      return true;
     },
-    [tc]
+    [campanaEficiencia, fechaDesdeInformes, fechaHastaInformes]
   );
 
-  // Ventas y liquidaciones de hacienda reales por campaña (100% automático)
+  // Ventas y liquidaciones de hacienda reales por campaña (Fuente Única: valuationEngine.js)
   const ventasCampanaActual = useMemo(() => {
     return effectiveVentas.filter((v) => matchCampana(v, campanaEficiencia));
   }, [effectiveVentas, campanaEficiencia, matchCampana]);
 
   const statsVentasActual = useMemo(() => {
-    const totalKg = ventasCampanaActual.reduce((acc, v) => {
-      return acc + (Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0);
-    }, 0);
-
-    const totalCabezas = ventasCampanaActual.reduce((acc, v) => {
-      return acc + (Number(v.cantidad_cabezas) || Number(v.cabezas) || 0);
-    }, 0);
-
-    const totalUsd = ventasCampanaActual.reduce((acc, v) => acc + calcVentaUsdSeguro(v), 0);
-    const precioPromedioKg = totalKg > 0 ? totalUsd / totalKg : 0;
-    const kgPromedioCabeza = totalCabezas > 0 ? totalKg / totalCabezas : 0;
-
+    const met = calcularMetricasVentas(ventasCampanaActual, tc);
     return {
-      totalKg,
-      totalCabezas,
-      kgPromedioCabeza,
-      totalUsd,
-      precioPromedioKg,
-      count: ventasCampanaActual.length,
+      totalKg: met.kilosTotales,
+      totalCabezas: met.cabezasTotales,
+      kgPromedioCabeza: met.kgPromedioCabeza,
+      totalUsd: met.ingresosNetosUsd,
+      precioPromedioKg: met.precioPromedioPonderadoUsdKg,
+      count: met.cantidadLiquidaciones,
     };
-  }, [ventasCampanaActual, calcVentaUsdSeguro]);
+  }, [ventasCampanaActual, tc]);
 
   const ventasCampanaAnterior = useMemo(() => {
     return effectiveVentas.filter((v) => matchCampana(v, campanaAnterior));
   }, [effectiveVentas, campanaAnterior, matchCampana]);
 
   const statsVentasAnterior = useMemo(() => {
-    const totalKg = ventasCampanaAnterior.reduce((acc, v) => {
-      return acc + (Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0);
-    }, 0);
-
-    const totalUsd = ventasCampanaAnterior.reduce((acc, v) => acc + calcVentaUsdSeguro(v), 0);
-    const precioPromedioKg = totalKg > 0 ? totalUsd / totalKg : 0;
-
+    const met = calcularMetricasVentas(ventasCampanaAnterior, tc);
     return {
-      totalKg,
-      totalUsd,
-      precioPromedioKg,
-      count: ventasCampanaAnterior.length,
+      totalKg: met.kilosTotales,
+      totalUsd: met.ingresosNetosUsd,
+      precioPromedioKg: met.precioPromedioPonderadoUsdKg,
+      count: met.cantidadLiquidaciones,
     };
-  }, [ventasCampanaAnterior, calcVentaUsdSeguro]);
+  }, [ventasCampanaAnterior, tc]);
 
   useEffect(() => {
     setAuditoriaIaResult(null);
@@ -671,16 +645,10 @@ export default function InformesEjecutivosView({
   // Cálculo de gastos reales registrados en Finanzas y Siembras por rubro
   const calcularGastosPorRubro = useCallback(
     (targetCampana) => {
-      // Sumar siembras reales de la campaña indicada
+      // Sumar siembras reales de la campaña indicada (Fuente Única: getSiembraCostoUsd)
       const siembrasLiveUsd = (laboresSiembras || [])
         .filter((s) => matchCampana(s, targetCampana))
-        .reduce((sum, s) => {
-          const cInsumos = Number(s.costo_insumos_usd) || 0;
-          const cLabores = Number(s.costo_labores_usd) || 0;
-          let cTot = Number(s.costo_total_usd) || cInsumos + cLabores;
-          if (!cTot && s.costo_total) cTot = Number(s.costo_total) / tc;
-          return sum + cTot;
-        }, 0);
+        .reduce((sum, s) => sum + getSiembraCostoUsd(s, tc), 0);
 
       // Sumar gastos reales de finanzas de la campaña indicada por rubro
       const rubros = {
@@ -699,7 +667,7 @@ export default function InformesEjecutivosView({
 
         const cat = (g.rubro || g.categoria || '').toLowerCase();
         const conc = (g.concepto || '').toLowerCase();
-        const usd = Number(g.monto_usd) || ((Number(g.monto_ars) || 0) / tc);
+        const usd = getGastoUsd(g, tc);
 
         if (cat.includes('siembra') || cat.includes('pastura') || cat.includes('agrícola') || conc.includes('semilla') || conc.includes('fertilizante') || conc.includes('herbicida')) {
           rubros.pasturas += usd;
@@ -816,7 +784,9 @@ export default function InformesEjecutivosView({
 
     const costoPorCabAno = cabezasActual > 0 ? costoTotalActual / cabezasActual : 0;
     const costoPorCabMes = costoPorCabAno / 12;
-    const equivKgTerneroCab = precioVentaKg > 0 ? costoPorCabAno / precioVentaKg : 0;
+    const magUsd = getMagPricesUSD(preciosHacienda || {}, tc);
+    const refTerneroUsdKg = magUsd.terneroUsdKg > 0 ? magUsd.terneroUsdKg : precioVentaKg;
+    const equivKgTerneroCab = refTerneroUsdKg > 0 ? costoPorCabAno / refTerneroUsdKg : 0;
 
     const costoPorCabAnterior = cabezasAnterior > 0 ? costoTotalAnterior / cabezasAnterior : 0;
     const costoPorKg = kilosProducidos > 0 ? costoTotalActual / kilosProducidos : 0;
@@ -2337,6 +2307,38 @@ Datos en vivo de San José:
                 <option value="2025/2026" className="bg-white text-slate-900">2025/2026</option>
                 <option value="2024/2025" className="bg-white text-slate-900">2024/2025</option>
               </select>
+            </div>
+
+            {/* Filtro de Rango de Fechas (Desde — Hasta) junto a Campaña */}
+            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 print:hidden">
+              <span className="text-[11px] font-semibold text-slate-500">Desde:</span>
+              <input
+                type="date"
+                value={fechaDesdeInformes}
+                onChange={(e) => setFechaDesdeInformes(e.target.value)}
+                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+              />
+              <span className="text-[11px] font-semibold text-slate-400">—</span>
+              <span className="text-[11px] font-semibold text-slate-500">Hasta:</span>
+              <input
+                type="date"
+                value={fechaHastaInformes}
+                onChange={(e) => setFechaHastaInformes(e.target.value)}
+                className="bg-transparent text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+              />
+              {(fechaDesdeInformes || fechaHastaInformes) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFechaDesdeInformes('');
+                    setFechaHastaInformes('');
+                  }}
+                  className="ml-0.5 p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition cursor-pointer"
+                  title="Limpiar rango de fechas"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
             {/* Switch Infraestructura Mayor (CAPEX) */}

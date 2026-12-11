@@ -35,6 +35,12 @@ import {
 import { supabase } from '../lib/supabase';
 import { formatFechaAR } from '../utils/dateHelper';
 import { obtenerDolarBlueEnVivo, formatDolarDateTime } from '../lib/dolarService.js';
+import {
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+} from '../utils/valuationEngine.js';
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import GeminiFacturasBatchModal from './GeminiFacturasBatchModal.jsx';
 import GeminiLiquidacionModal from './GeminiLiquidacionModal.jsx';
@@ -607,18 +613,16 @@ export default function CostosFinanzasView({
     tcDefault,
   ]);
 
-  // Totales financieros consolidados del período (Gastos + Siembras vs Ventas)
+  // Totales financieros consolidados del período (Fuente Única: valuationEngine.js)
   const resumenFinanciero = useMemo(() => {
+    const tcRef = resolveDolarVenta(tcDefault);
     // 1. Gastos Directos y de Estructura
     const totalGastosDirectosArs = gastosPeriodoTodosRubros.reduce(
       (acc, g) => acc + (Number(g.monto_ars) || 0),
       0
     );
     const totalGastosDirectosUsd = gastosPeriodoTodosRubros.reduce(
-      (acc, g) =>
-        acc +
-        (Number(g.monto_usd) ||
-          (Number(g.monto_ars) || 0) / (Number(g.tipo_cambio) || tcDefault)),
+      (acc, g) => acc + getGastoUsd(g, tcRef),
       0
     );
 
@@ -626,14 +630,9 @@ export default function CostosFinanzasView({
     let totalSiembrasArs = 0;
     let totalSiembrasUsd = 0;
     laboresPeriodo.forEach((l) => {
-      const ars =
-        Number(l.costo_total) ||
-        (Number(l.costo_semilla) || 0) +
-          (Number(l.costo_fertilizante) || 0) +
-          (Number(l.costo_fumigacion) || 0) +
-          (Number(l.costo_mano_obra) || 0);
-      const tcLab = Number(l.tipo_cambio) > 0 ? Number(l.tipo_cambio) : tcDefault;
-      const usd = Number(l.costo_total_usd) > 0 ? Number(l.costo_total_usd) : ars / tcLab;
+      const usd = getSiembraCostoUsd(l, tcRef);
+      const tcLab = resolveDolarVenta(l.tipo_cambio, tcRef);
+      const ars = Number(l.costo_total) > 0 ? Number(l.costo_total) : usd * tcLab;
       totalSiembrasArs += ars;
       totalSiembrasUsd += usd;
     });
@@ -650,26 +649,12 @@ export default function CostosFinanzasView({
     const costoPorHaArs = totalHectareas > 0 ? gastoTotalArs / totalHectareas : 0;
     const costoPorHaUsd = totalHectareas > 0 ? gastoTotalUsd / totalHectareas : 0;
 
-    // 4. Ingresos Netos por Ventas de Hacienda
-    const ingresosVentasArs = ventasPeriodo.reduce(
-      (acc, v) => acc + (Number(v.ingreso_neto_ars) || 0),
-      0
-    );
-    const ingresosVentasUsd = ventasPeriodo.reduce(
-      (acc, v) =>
-        acc +
-        (Number(v.ingreso_neto_usd) ||
-          (Number(v.ingreso_neto_ars) || 0) / (Number(v.tipo_cambio) || tcDefault)),
-      0
-    );
-    const cabezasVendidas = ventasPeriodo.reduce(
-      (acc, v) => acc + (Number(v.cantidad_cabezas) || 0),
-      0
-    );
-    const kilosVendidos = ventasPeriodo.reduce(
-      (acc, v) => acc + (Number(v.kilos_totales) || 0),
-      0
-    );
+    // 4. Ingresos Netos por Ventas de Hacienda (Fuente Única: calcularMetricasVentas)
+    const metVentas = calcularMetricasVentas(ventasPeriodo, tcRef);
+    const ingresosVentasArs = metVentas.ingresosNetosArs;
+    const ingresosVentasUsd = metVentas.ingresosNetosUsd;
+    const cabezasVendidas = metVentas.cabezasTotales;
+    const kilosVendidos = metVentas.kilosTotales;
 
     // 5. Resultado / Margen Operativo
     const margenOperativoArs = ingresosVentasArs - gastoTotalArs;

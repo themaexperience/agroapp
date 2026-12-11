@@ -17,6 +17,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { registrarAuditLog } from '../utils/auditLogger';
 import { exportarDetalleLiquidacionPDF } from '../utils/pdfHelper';
+import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, validarCoherenciaLiquidacion } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 
 export default function LiquidacionDetalleModal({
@@ -483,6 +484,32 @@ export default function LiquidacionDetalleModal({
             />
           </div>
         </form>
+
+        {(() => {
+          const cohEdit = validarCoherenciaLiquidacion({
+            cantidad_cabezas: formData.cantidad_cabezas,
+            kilos_totales: formData.kilos_totales,
+            precio_kg: formData.precio_kg,
+            importe_bruto_ars: formData.importe_bruto_ars,
+            ingreso_neto_ars: formData.ingreso_neto_ars,
+            tipo_cambio: formData.tipo_cambio,
+            dolarVenta: resolveDolarVenta(dolarRef),
+          });
+          if (cohEdit.valido) return null;
+          return (
+            <div className="mx-4 sm:mx-5 mb-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+              <div className="font-black flex items-center gap-1.5 text-amber-900">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Alerta de coherencia — Revisá el dato antes de guardar:</span>
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5 text-[11px] font-medium text-amber-900">
+                {cohEdit.alertas.map((al, idx) => (
+                  <li key={idx}>{al}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
 
         {/* Footer con Acciones */}
         <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
