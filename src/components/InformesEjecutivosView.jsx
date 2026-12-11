@@ -544,12 +544,11 @@ export default function InformesEjecutivosView({
   const [exportingPdf, setExportingPdf] = useState(false);
 
   // =========================================================================
-  // TABLERO DE EFICIENCIA GANADERA & COSTO OPERATIVO UNITARIO (USD/CAB Y USD/KG)
+  // TABLERO DE EFICIENCIA GANADERA & COSTO OPERATIVO UNITARIO (100% AUTOMÁTICO)
   // =========================================================================
+  const HA_UTILES_SAN_JOSE = 1653;
   const [campanaEficiencia, setCampanaEficiencia] = useState('2026/2027');
   const [incluirInfraestructuraMayor, setIncluirInfraestructuraMayor] = useState(false);
-  const [kilosProducidosCustom, setKilosProducidosCustom] = useState('');
-  const [precioVentaKgCustom, setPrecioVentaKgCustom] = useState('');
   const [auditoriaIaLoading, setAuditoriaIaLoading] = useState(false);
   const [auditoriaIaResult, setAuditoriaIaResult] = useState(null);
 
@@ -578,37 +577,66 @@ export default function InformesEjecutivosView({
     return camp === targetCampana;
   }, []);
 
-  // Ventas y liquidaciones de hacienda reales por campaña (100% datos reales)
+  // Helper seguro para convertir el ingreso de una liquidación a USD (evitando tratar ARS como USD)
+  const calcVentaUsdSeguro = useCallback(
+    (v) => {
+      const ars =
+        Number(v.ingreso_neto_ars) ||
+        Number(v.importe_neto_ars) ||
+        Number(v.monto_ars) ||
+        Number(v.importe_bruto_ars) ||
+        0;
+      const usdRaw = Number(v.ingreso_neto_usd) || Number(v.monto_usd) || 0;
+      const tcVal = Number(v.tipo_cambio) > 100 ? Number(v.tipo_cambio) : tc > 0 ? tc : 1600;
+
+      if (usdRaw > 0) {
+        // Blindaje: si usdRaw es idéntico a ars (o un valor desproporcionado por carga en pesos), convertir por TC
+        if (ars > 0 && Math.abs(usdRaw - ars) < 1) {
+          return ars / tcVal;
+        }
+        return usdRaw;
+      }
+      if (ars > 0) return ars / tcVal;
+
+      const kg = Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0;
+      const precioKg = Number(v.precio_kg) || 0;
+      if (kg > 0 && precioKg > 0) {
+        // Si precio_kg > 50 se interpreta en ARS/kg y se convierte a USD
+        const usdKg = precioKg > 50 ? precioKg / tcVal : precioKg;
+        return kg * usdKg;
+      }
+      return 0;
+    },
+    [tc]
+  );
+
+  // Ventas y liquidaciones de hacienda reales por campaña (100% automático)
   const ventasCampanaActual = useMemo(() => {
     return effectiveVentas.filter((v) => matchCampana(v, campanaEficiencia));
   }, [effectiveVentas, campanaEficiencia, matchCampana]);
 
   const statsVentasActual = useMemo(() => {
     const totalKg = ventasCampanaActual.reduce((acc, v) => {
-      return acc + (Number(v.kilos_totales) || Number(v.kg_totales) || Number(v.kilos) || 0);
+      return acc + (Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0);
     }, 0);
 
-    const totalUsd = ventasCampanaActual.reduce((acc, v) => {
-      const usd =
-        Number(v.ingreso_neto_usd) ||
-        Number(v.monto_usd) ||
-        ((Number(v.ingreso_neto_ars) ||
-          Number(v.importe_neto_ars) ||
-          Number(v.monto_ars) ||
-          Number(v.importe_bruto_ars) ||
-          0) / tc);
-      return acc + usd;
+    const totalCabezas = ventasCampanaActual.reduce((acc, v) => {
+      return acc + (Number(v.cantidad_cabezas) || Number(v.cabezas) || 0);
     }, 0);
 
+    const totalUsd = ventasCampanaActual.reduce((acc, v) => acc + calcVentaUsdSeguro(v), 0);
     const precioPromedioKg = totalKg > 0 ? totalUsd / totalKg : 0;
+    const kgPromedioCabeza = totalCabezas > 0 ? totalKg / totalCabezas : 0;
 
     return {
       totalKg,
+      totalCabezas,
+      kgPromedioCabeza,
       totalUsd,
       precioPromedioKg,
       count: ventasCampanaActual.length,
     };
-  }, [ventasCampanaActual, tc]);
+  }, [ventasCampanaActual, calcVentaUsdSeguro]);
 
   const ventasCampanaAnterior = useMemo(() => {
     return effectiveVentas.filter((v) => matchCampana(v, campanaAnterior));
@@ -616,21 +644,10 @@ export default function InformesEjecutivosView({
 
   const statsVentasAnterior = useMemo(() => {
     const totalKg = ventasCampanaAnterior.reduce((acc, v) => {
-      return acc + (Number(v.kilos_totales) || Number(v.kg_totales) || Number(v.kilos) || 0);
+      return acc + (Number(v.kg_totales) || Number(v.kilos_totales) || Number(v.kilos) || 0);
     }, 0);
 
-    const totalUsd = ventasCampanaAnterior.reduce((acc, v) => {
-      const usd =
-        Number(v.ingreso_neto_usd) ||
-        Number(v.monto_usd) ||
-        ((Number(v.ingreso_neto_ars) ||
-          Number(v.importe_neto_ars) ||
-          Number(v.monto_ars) ||
-          Number(v.importe_bruto_ars) ||
-          0) / tc);
-      return acc + usd;
-    }, 0);
-
+    const totalUsd = ventasCampanaAnterior.reduce((acc, v) => acc + calcVentaUsdSeguro(v), 0);
     const precioPromedioKg = totalKg > 0 ? totalUsd / totalKg : 0;
 
     return {
@@ -639,24 +656,11 @@ export default function InformesEjecutivosView({
       precioPromedioKg,
       count: ventasCampanaAnterior.length,
     };
-  }, [ventasCampanaAnterior, tc]);
+  }, [ventasCampanaAnterior, calcVentaUsdSeguro]);
 
-  // Sincronizar inputs al cambiar de campaña según liquidaciones reales (sin números inventados)
   useEffect(() => {
-    if (statsVentasActual.totalKg > 0) {
-      setKilosProducidosCustom(String(Math.round(statsVentasActual.totalKg)));
-    } else {
-      setKilosProducidosCustom('');
-    }
-
-    if (statsVentasActual.precioPromedioKg > 0) {
-      setPrecioVentaKgCustom(String(statsVentasActual.precioPromedioKg.toFixed(2)));
-    } else {
-      setPrecioVentaKgCustom('');
-    }
-
     setAuditoriaIaResult(null);
-  }, [campanaEficiencia, statsVentasActual.totalKg, statsVentasActual.precioPromedioKg]);
+  }, [campanaEficiencia]);
 
   // Cálculo de gastos reales registrados en Finanzas y Siembras por rubro
   const calcularGastosPorRubro = useCallback(
@@ -768,16 +772,41 @@ export default function InformesEjecutivosView({
       anteriorRubros.personal +
       anteriorRubros.administracion;
 
-    // Kilos y precio de venta: toma el input custom si el usuario escribe, o el valor real de liquidaciones
-    const kilosProducidos =
-      kilosProducidosCustom !== '' && !isNaN(Number(kilosProducidosCustom))
-        ? Number(kilosProducidosCustom)
-        : statsVentasActual.totalKg;
+    // Kilos y precio de venta: 100% automático desde liquidaciones reales de Ventas & Liq.
+    const kilosProducidos = statsVentasActual.totalKg;
+    const precioVentaKg = statsVentasActual.precioPromedioKg;
+    const ingresosVentasUsd = statsVentasActual.totalUsd;
+    const margenBrutoHaUtil = (ingresosVentasUsd - costoTotalActual) / HA_UTILES_SAN_JOSE;
 
-    const precioVentaKg =
-      precioVentaKgCustom !== '' && !isNaN(Number(precioVentaKgCustom))
-        ? Number(precioVentaKgCustom)
-        : statsVentasActual.precioPromedioKg;
+    // Bloque de Eficiencia Productiva y Carga del Campo (en vivo)
+    const evTotalesCampo = (rodeos || []).reduce((acc, r) => {
+      const vac = Number(r.vacas) || 0;
+      const cut = Number(r.vacas_cut) || 0;
+      const ter = Number(r.terneros) || 0;
+      const tp = Number(r.toros_padres) || 0;
+      const tt = Number(r.toritos) || 0;
+      const vaq = Number(r.vaquillonas_reposicion) || 0;
+      return acc + vac * 0.9 + cut * 0.85 + ter * 0.3 + tp * 1.2 + tt * 0.9 + vaq * 0.75;
+    }, 0);
+    const cargaEvHaUtil = HA_UTILES_SAN_JOSE > 0 ? evTotalesCampo / HA_UTILES_SAN_JOSE : 0;
+
+    const siembrasActivas = (laboresSiembras || []).filter(
+      (s) => s.vigencia !== 'Histórica' && !s.archivada && !s.archivado
+    );
+    const haImplantadasActivas = siembrasActivas.reduce(
+      (acc, s) => acc + (Number(s.ha_sembradas || s.hectareas) || 0),
+      0
+    );
+
+    const bajasMortandadCampana = (movimientosHacienda || [])
+      .filter((m) => {
+        if (!matchCampana(m, campanaEficiencia)) return false;
+        const tipo = String(m.tipo_movimiento || '').toLowerCase();
+        return tipo.includes('mortandad') || tipo.includes('muert') || tipo.includes('baja');
+      })
+      .reduce((acc, m) => acc + (Number(m.cantidad_cabezas) || 0), 0);
+    const tasaMortandadAnualPct =
+      cabezasActual > 0 ? (bajasMortandadCampana / cabezasActual) * 100 : 0;
 
     const costoPorCabAno = cabezasActual > 0 ? costoTotalActual / cabezasActual : 0;
     const costoPorCabMes = costoPorCabAno / 12;
@@ -894,6 +923,16 @@ export default function InformesEjecutivosView({
       costoPorKgAnterior,
       margenKg,
       margenTotal,
+      ingresosVentasUsd,
+      margenBrutoHaUtil,
+      evTotalesCampo: Math.round(evTotalesCampo * 10) / 10,
+      cargaEvHaUtil,
+      haImplantadasActivas: Math.round(haImplantadasActivas * 10) / 10,
+      siembrasActivasCount: siembrasActivas.length,
+      bajasMortandadCampana,
+      tasaMortandadAnualPct,
+      totalCabezasVendidas: statsVentasActual.totalCabezas,
+      kgPromedioCabeza: statsVentasActual.kgPromedioCabeza,
       rubrosComparativa,
       variacionTotalPct,
       montoCapexActual: actualRubros.infraestructuraCapex,
@@ -902,12 +941,13 @@ export default function InformesEjecutivosView({
     };
   }, [
     rodeos,
+    laboresSiembras,
+    movimientosHacienda,
     calcularGastosPorRubro,
+    matchCampana,
     campanaEficiencia,
     campanaAnterior,
     incluirInfraestructuraMayor,
-    kilosProducidosCustom,
-    precioVentaKgCustom,
     statsVentasActual,
     statsVentasAnterior,
   ]);
@@ -1494,19 +1534,19 @@ Datos en vivo de San José:
 
             <button
               type="button"
-              disabled={exportingPdf}
-              onClick={handleExportarInformePDF}
-              className="px-4 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-sm transition disabled:opacity-50"
+              onClick={() => window.print()}
+              className="no-print px-4 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
+              title="Imprimir o guardar en PDF el reporte ejecutivo de la vista activa"
             >
               <FileDown className="w-4 h-4 text-emerald-300" />
-              <span>{exportingPdf ? 'Generando PDF...' : 'Exportar Informe Gerencial (PDF)'}</span>
+              <span>Exportar Reporte Ejecutivo PDF</span>
             </button>
           </div>
         </div>
       </div>
 
       {/* Subnavegación de Solapas Ejecutivas */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/90 pb-3">
+      <div className="no-print flex flex-wrap items-center gap-2 border-b border-slate-200/90 pb-3">
         <button
           type="button"
           onClick={() => setActiveSubTab('dinamica_stock')}
@@ -2393,80 +2433,148 @@ Datos en vivo de San José:
             </div>
           </div>
 
-          {/* KPI 3: Costo por Kilo Producido */}
-          <div className="bg-slate-950/80 rounded-2xl border border-slate-800 p-5 space-y-3 relative overflow-hidden">
+          {/* KPI 3: Costo por Kilo Producido & Margen por Ha Útil (100% Automático · Tarjeta Blanca Limpia) */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 relative overflow-hidden shadow-sm">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Costo por Kilo Producido
               </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-300 border border-blue-500/30">
-                {resumenEficiencia.ventasRealesCount > 0 ? `${resumenEficiencia.ventasRealesCount} liq.` : 'Sin liquidaciones'}
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                {resumenEficiencia.ventasRealesCount > 0
+                  ? `${resumenEficiencia.ventasRealesCount} liq. reales`
+                  : 'Sin liquidaciones'}
               </span>
             </div>
 
             <div>
-              <div className="text-3xl font-black text-white tracking-tight tabular-nums flex items-baseline gap-2">
+              <div className="text-3xl font-black text-slate-900 tracking-tight tabular-nums flex items-baseline gap-2 flex-wrap">
                 <div>
-                  <span className="text-lg font-bold text-emerald-400 mr-0.5">USD $</span>
-                  {resumenEficiencia.kilosProducidos > 0 ? resumenEficiencia.costoPorKg.toFixed(2) : '0.00'}
-                  <span className="text-sm font-semibold text-slate-400"> / kg</span>
+                  <span className="text-lg font-bold text-blue-700 mr-0.5">USD $</span>
+                  {resumenEficiencia.kilosProducidos > 0
+                    ? resumenEficiencia.costoPorKg.toFixed(2)
+                    : '0.00'}
+                  <span className="text-sm font-semibold text-slate-500"> / kg</span>
                 </div>
                 {resumenEficiencia.kilosProducidos > 0 && resumenEficiencia.precioVentaKg > 0 ? (
-                  <div className={`text-xs font-extrabold px-2 py-0.5 rounded-md ${resumenEficiencia.margenKg >= 0 ? 'bg-emerald-900/60 text-emerald-300' : 'bg-rose-900/60 text-rose-300'}`}>
-                    {resumenEficiencia.margenKg >= 0 ? '+' : ''}${resumenEficiencia.margenKg.toFixed(2)} net/kg
-                  </div>
+                  <span
+                    className={`text-xs font-extrabold px-2 py-0.5 rounded-md border ${
+                      resumenEficiencia.margenKg >= 0
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                    }`}
+                  >
+                    {resumenEficiencia.margenKg >= 0 ? '+' : ''}
+                    USD {resumenEficiencia.margenKg.toFixed(2)}/kg
+                  </span>
                 ) : (
-                  <div className="text-[10.5px] font-bold text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
-                    Sin liquidaciones
-                  </div>
+                  <span className="text-[10.5px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                    Sin ventas en campaña
+                  </span>
                 )}
               </div>
 
-              {/* Inputs Compactos */}
-              <div className="grid grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-800/80">
-                <div>
-                  <div className="flex items-center justify-between mb-0.5">
-                    <label className="text-[9px] font-bold text-slate-500 uppercase block">Kilos Vendidos (kg)</label>
-                    <span className="text-[9px] text-emerald-400 font-mono font-bold">
-                      {resumenEficiencia.kilosProducidos > 0 ? `${Math.round(resumenEficiencia.kilosProducidos).toLocaleString('es-AR')} kg` : '0 kg'}
-                    </span>
+              {/* Datos Automáticos desde Ventas & Liq. (solo lectura) */}
+              <div className="grid grid-cols-2 gap-2 mt-2.5 pt-2.5 border-t border-slate-100">
+                <div className="bg-slate-50 rounded-xl px-2.5 py-1.5 border border-slate-200/80">
+                  <div className="text-[9.5px] font-bold text-slate-500 uppercase">
+                    Kilos Vendidos
                   </div>
-                  <input
-                    type="number"
-                    value={kilosProducidosCustom}
-                    onChange={(e) => setKilosProducidosCustom(e.target.value)}
-                    placeholder="0"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono font-bold text-white text-right focus:outline-none focus:border-emerald-500"
-                  />
+                  <div className="text-xs font-black text-slate-900 font-mono tabular-nums mt-0.5">
+                    {Math.round(resumenEficiencia.kilosProducidos).toLocaleString('es-AR')} kg
+                  </div>
                 </div>
-                <div>
-                  <div className="flex items-center justify-between mb-0.5">
-                    <label className="text-[9px] font-bold text-slate-500 uppercase block">Precio Promedio ($/kg)</label>
-                    <span className="text-[9px] text-amber-300 font-mono font-bold">
-                      {resumenEficiencia.precioVentaKg > 0 ? `USD ${resumenEficiencia.precioVentaKg.toFixed(2)}` : 'Sin liq.'}
-                    </span>
+                <div className="bg-slate-50 rounded-xl px-2.5 py-1.5 border border-slate-200/80">
+                  <div className="text-[9.5px] font-bold text-slate-500 uppercase">
+                    Precio Promedio
                   </div>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={precioVentaKgCustom}
-                    onChange={(e) => setPrecioVentaKgCustom(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-mono font-bold text-emerald-300 text-right focus:outline-none focus:border-emerald-500"
-                  />
+                  <div className="text-xs font-black text-emerald-800 font-mono tabular-nums mt-0.5">
+                    {resumenEficiencia.precioVentaKg > 0
+                      ? `USD ${resumenEficiencia.precioVentaKg.toFixed(2)}/kg`
+                      : '—'}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs pt-1">
-              <span className="text-slate-500">Margen Total Ciclo:</span>
-              {resumenEficiencia.kilosProducidos > 0 && resumenEficiencia.precioVentaKg > 0 ? (
-                <span className={`font-mono font-black ${resumenEficiencia.margenTotal >= 0 ? 'text-emerald-300' : 'text-rose-400'}`}>
-                  {resumenEficiencia.margenTotal >= 0 ? '+' : '-'}USD ${Math.abs(Math.round(resumenEficiencia.margenTotal)).toLocaleString('es-AR')}
-                </span>
-              ) : (
-                <span className="text-slate-500 font-mono text-[11px]">Sin liquidaciones</span>
-              )}
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+              <span className="text-slate-600 font-medium">Margen Bruto / ha útil (1.653 ha):</span>
+              <span
+                className={`font-mono font-black tabular-nums ${
+                  resumenEficiencia.margenBrutoHaUtil >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                }`}
+              >
+                {resumenEficiencia.margenBrutoHaUtil >= 0 ? '+' : '-'}USD $
+                {Math.abs(resumenEficiencia.margenBrutoHaUtil).toFixed(1)}/ha
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 1.BIS. BLOQUE: EFICIENCIA PRODUCTIVA Y CARGA DEL CAMPO (4 INDICADORES EN VIVO) */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+              Eficiencia Productiva y Carga del Campo
+            </h4>
+            <span className="text-[11px] text-slate-500 font-semibold">
+              Cálculo automático en vivo · Superficie útil: 1.653 ha
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Carga Global (EV/ha útil)
+              </div>
+              <div className="text-2xl font-black text-emerald-900 mt-1 tabular-nums">
+                {resumenEficiencia.cargaEvHaUtil.toFixed(2)}{' '}
+                <span className="text-xs font-bold text-slate-500">EV/ha</span>
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
+                {resumenEficiencia.evTotalesCampo.toLocaleString('es-AR')} EV sobre 1.653 ha
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Kg Comercializados ({campanaEficiencia})
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {Math.round(resumenEficiencia.kilosProducidos).toLocaleString('es-AR')}{' '}
+                <span className="text-xs font-bold text-slate-500">kg</span>
+              </div>
+              <div className="text-[11px] text-emerald-800 font-semibold mt-0.5 tabular-nums">
+                {resumenEficiencia.totalCabezasVendidas > 0
+                  ? `Prom. ${Math.round(resumenEficiencia.kgPromedioCabeza)} kg/cab. (${resumenEficiencia.totalCabezasVendidas} cab.)`
+                  : 'Sin cabezas vendidas en campaña'}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Hectáreas Implantadas / Verdeos
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {resumenEficiencia.haImplantadasActivas.toLocaleString('es-AR')}{' '}
+                <span className="text-xs font-bold text-slate-500">ha</span>
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5">
+                {resumenEficiencia.siembrasActivasCount}{' '}
+                {resumenEficiencia.siembrasActivasCount === 1 ? 'lote activo' : 'lotes activos'} en Siembras
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-sm">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Tasa de Mortandad Anualizada
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                {resumenEficiencia.tasaMortandadAnualPct.toFixed(1)}
+                <span className="text-sm font-bold text-slate-500">%</span>
+              </div>
+              <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
+                {resumenEficiencia.bajasMortandadCampana} bajas sobre {resumenEficiencia.cabezasActual} cab.
+              </div>
             </div>
           </div>
         </div>
