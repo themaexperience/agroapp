@@ -319,6 +319,75 @@ export function getNextCampana(campana = '2026/2027') {
   return `${yStart + 1}/${yStart + 2}`;
 }
 
+/**
+ * Devuelve la campaña activa vigente del establecimiento (por defecto la del calendario actual o la fijada por Cierre de Ejercicio).
+ */
+export function getCampanaActivaVigente() {
+  const sysCampana = getCampanaProductiva(getLocalTodayIso());
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem('sanjose_campana_activa');
+      if (stored && stored !== 'TODAS') {
+        const yStored = parseInt(String(stored).split('/')[0], 10);
+        const ySys = parseInt(String(sysCampana).split('/')[0], 10);
+        if (!Number.isNaN(yStored) && !Number.isNaN(ySys) && yStored >= ySys) {
+          return stored;
+        }
+      }
+    }
+  } catch {}
+  return sysCampana;
+}
+
+/**
+ * Determina si una fecha (YYYY-MM-DD) pertenece a un ejercicio cerrado
+ * (anterior al 01/09 del año de inicio de la campaña activa, o marcado en cierres de ejercicio).
+ */
+export function isFechaEnEjercicioCerrado(fechaIso, campanaActiva = null) {
+  const activa = campanaActiva || getCampanaActivaVigente();
+  if (!fechaIso) {
+    return { cerrado: false, campanaFecha: activa, campanaActiva: activa };
+  }
+  const iso = String(fechaIso).slice(0, 10);
+  const campanaFecha = getCampanaProductiva(iso);
+  const rangoActiva = getCampanaDateRange(activa);
+
+  // 1. Si es anterior al 01/09 de la campaña activa (ej. < 2026-09-01)
+  if (rangoActiva.desde && /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso < rangoActiva.desde) {
+    return { cerrado: true, campanaFecha, campanaActiva: activa };
+  }
+
+  // 2. Si la campaña de la fecha fue cerrada explícitamente en Cierre de Ejercicio
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('san_jose_cierres_ejercicio');
+      if (raw) {
+        const cierres = JSON.parse(raw);
+        if (Array.isArray(cierres) && cierres.some((c) => c?.campana === campanaFecha)) {
+          return { cerrado: true, campanaFecha, campanaActiva: activa };
+        }
+      }
+    }
+  } catch {}
+
+  return { cerrado: false, campanaFecha, campanaActiva: activa };
+}
+
+/**
+ * Protección contra escritura en ejercicios cerrados:
+ * Si la fecha corresponde a una campaña cerrada (anterior al 01/09 de la campaña activa),
+ * solicita confirmación explícita al usuario antes de guardar.
+ * Devuelve true si puede continuar, false si el usuario cancela.
+ */
+export function confirmarEscrituraEjercicioCerrado(fechaIso, campanaActiva = null) {
+  const { cerrado, campanaFecha } = isFechaEnEjercicioCerrado(fechaIso, campanaActiva);
+  if (!cerrado) return true;
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
+  return window.confirm(
+    `Esta fecha pertenece a un ejercicio cerrado (${campanaFecha}). ¿Confirmás que querés imputarlo allí?`
+  );
+}
+
 export default {
   formatFechaAR,
   formatFechaHoraCorteAR,
@@ -327,6 +396,9 @@ export default {
   getCampanaDateRange,
   itemBelongsToCampana,
   getNextCampana,
+  getCampanaActivaVigente,
+  isFechaEnEjercicioCerrado,
+  confirmarEscrituraEjercicioCerrado,
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,

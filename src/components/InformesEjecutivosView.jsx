@@ -2297,15 +2297,16 @@ Datos en vivo de San José:
             {/* Selector de Campaña */}
             <div className="flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
               <Calendar className="w-3.5 h-3.5 text-slate-600" />
-              <span className="text-[11px] font-semibold text-slate-600">Campaña:</span>
+              <span className="text-[11px] font-semibold text-slate-600">Campaña (Consulta):</span>
               <select
                 value={campanaEficiencia}
                 onChange={(e) => setCampanaEficiencia(e.target.value)}
                 className="bg-transparent text-xs font-bold text-emerald-800 focus:outline-none cursor-pointer"
+                title="Selector de consulta histórica exclusivo de Informes (no cambia la campaña operativa activa)"
               >
                 <option value="2026/2027" className="bg-white text-slate-900">2026/2027 (Activa)</option>
-                <option value="2025/2026" className="bg-white text-slate-900">2025/2026</option>
-                <option value="2024/2025" className="bg-white text-slate-900">2024/2025</option>
+                <option value="2025/2026" className="bg-white text-slate-900">2025/2026 (Cerrada)</option>
+                <option value="2024/2025" className="bg-white text-slate-900">2024/2025 (Cerrada)</option>
               </select>
             </div>
 

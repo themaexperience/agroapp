@@ -263,14 +263,20 @@ export default function App() {
   const [showCopilotoModal, setShowCopilotoModal] = useState(false);
   const [copilotoInitialTab, setCopilotoInitialTab] = useState('chat'); // 'chat' | 'mesa'
 
-  // Selector Global de Campaña / Ejercicio Productivo (01/09 al 31/08)
+  // Campaña Activa del Sistema (01/09 al 31/08) — Solo cambia vía Cierre de Ejercicio
   const campanaActualSistema = getCampanaProductiva(getLocalTodayIso());
   const [campanaGlobal, setCampanaGlobal] = useState(() => {
     try {
-      return localStorage.getItem('sanjose_campana_activa') || campanaActualSistema;
-    } catch {
-      return campanaActualSistema;
-    }
+      const stored = localStorage.getItem('sanjose_campana_activa');
+      if (stored && stored !== 'TODAS') {
+        const yStored = parseInt(String(stored).split('/')[0], 10);
+        const ySys = parseInt(String(campanaActualSistema).split('/')[0], 10);
+        if (!Number.isNaN(yStored) && !Number.isNaN(ySys) && yStored >= ySys) {
+          return stored;
+        }
+      }
+    } catch {}
+    return campanaActualSistema;
   });
 
   const handleChangeCampanaGlobal = useCallback((nuevaCampana) => {
@@ -2434,35 +2440,18 @@ export default function App() {
 
           {/* GRUPO DERECHA (MODOS Y ASISTENTE): CAMPAÑA GLOBAL, TOGGLE PRODUCCIÓN/ADMIN, COPILOTO IA */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* 3.5 SELECTOR GLOBAL DE CAMPAÑA (01/09 - 31/08) */}
+            {/* 3.5 BADGE FIJO DE CAMPAÑA ACTIVA (SOLO LECTURA · 01/09–31/08) */}
             <div
-              className="h-8 px-2 rounded-xl bg-emerald-50/90 border border-emerald-200/90 shrink-0 inline-flex items-center gap-1 shadow-2xs"
-              title="Ejercicio Productivo y Contable (01/09 al 31/08)"
+              className="h-8 px-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200/90 shrink-0 inline-flex items-center gap-1.5 shadow-2xs select-none"
+              title={`Ejercicio productivo y contable activo (${campanaGlobal}: 01/09 al 31/08). Para consultar campañas cerradas ingresá a Informes.`}
             >
               <Calendar className="w-3.5 h-3.5 text-emerald-700 shrink-0 hidden sm:inline" />
-              <select
-                value={campanaGlobal}
-                onChange={(e) => handleChangeCampanaGlobal(e.target.value)}
-                className="bg-transparent text-xs font-extrabold text-emerald-950 focus:outline-none cursor-pointer pr-0.5"
-              >
-                {Array.from(
-                  new Set([
-                    campanaActualSistema,
-                    campanaGlobal !== 'TODAS' ? campanaGlobal : campanaActualSistema,
-                    '2026/2027',
-                    '2025/2026',
-                    '2024/2025',
-                  ])
-                )
-                  .sort()
-                  .reverse()
-                  .map((c) => (
-                    <option key={c} value={c}>
-                      {c === campanaActualSistema ? `${c} (Activa)` : c}
-                    </option>
-                  ))}
-                <option value="TODAS">Todas las Campañas</option>
-              </select>
+              <span className="text-xs font-extrabold text-emerald-950 whitespace-nowrap">
+                {campanaGlobal} Activa
+              </span>
+              <span className="hidden lg:inline text-[10px] font-bold text-emerald-700/90 whitespace-nowrap">
+                · 01/09–31/08
+              </span>
             </div>
 
             {/* 4. SWITCH GLOBAL: PRODUCCIÓN / ADMINISTRACIÓN */}

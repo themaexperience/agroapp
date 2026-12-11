@@ -53,7 +53,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR, formatFechaHoraCorteAR } from '../utils/dateHelper';
+import { formatFechaAR, formatFechaHoraCorteAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, valuarRodeo, getMagPricesUSD } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import {
@@ -1657,6 +1657,7 @@ export default function RodeosCaravanasView({
       notify('Seleccioná el Potrero de destino (o "Sin potrero asignado").', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(fecha)) return;
 
     const destNum =
       potrero_destino === 'SIN_POTRERO' ? null : parseInt(potrero_destino, 10);
@@ -2386,6 +2387,7 @@ export default function RodeosCaravanasView({
       notify('Ingresá una cantidad de cabezas mayor a 0.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(fecha)) return;
     const rodeo = rodeos.find((r) => r.id === rodeo_id);
     if (!rodeo) {
       notify('Seleccioná el rodeo de origen.', 'error');
@@ -2506,6 +2508,7 @@ export default function RodeosCaravanasView({
       notify('Ingresá una cantidad de cabezas mayor a 0.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(fecha)) return;
     const rodeo = rodeos.find((r) => r.id === rodeo_id);
     if (!rodeo) {
       notify('Seleccioná el rodeo de destino.', 'error');
@@ -2607,6 +2610,7 @@ export default function RodeosCaravanasView({
       notify('Seleccioná el rodeo de cría.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(fecha)) return;
 
     setSaving(true);
     try {
@@ -2873,6 +2877,7 @@ export default function RodeosCaravanasView({
       notify('Ingresá una cantidad de cabezas mayor a 0.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(fecha)) return;
     const rodeo = rodeos.find((r) => r.id === rodeo_id);
     if (!rodeo) {
       notify('Seleccioná el rodeo.', 'error');

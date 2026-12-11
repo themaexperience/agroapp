@@ -36,6 +36,7 @@ import {
 } from '../lib/geminiService';
 import { isPdfFile, slicePdfToImages, runWithControlledConcurrency } from '../lib/pdfSlicer';
 import { obtenerDolarBlueHistorico } from '../lib/dolarService';
+import { confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import {
   DEFAULT_DOLAR_VENTA,
   resolveDolarVenta,
@@ -737,6 +738,7 @@ export default function VentasView({
       notify?.('Completá cabezas, kilos y precio por kilo mayores a 0.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(manualForm.fecha)) return;
 
     const bruto = kg * precio;
     const neto = Math.max(0, bruto - gastos);

@@ -27,7 +27,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR } from '../utils/dateHelper';
+import { formatFechaAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
@@ -635,6 +635,7 @@ export default function SiembrasView({
       notify?.('Seleccioná un Potrero / Lote.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(form.fecha)) return;
     if (!form.cultivo_variedad.trim()) {
       notify?.('Indicá el Cultivo o Recurso Forrajero.', 'error');
       return;

@@ -33,7 +33,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR } from '../utils/dateHelper';
+import { formatFechaAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import { obtenerDolarBlueEnVivo, formatDolarDateTime } from '../lib/dolarService.js';
 import {
   resolveDolarVenta,
@@ -729,6 +729,7 @@ export default function CostosFinanzasView({
       notify('Ingresá un monto mayor a cero.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(gastoForm.fecha)) return;
 
     setSaving(true);
     try {
@@ -914,6 +915,7 @@ export default function CostosFinanzasView({
       notify('Completá cabezas, kilos totales y precio por kg mayores a cero.', 'error');
       return;
     }
+    if (!confirmarEscrituraEjercicioCerrado(ventaForm.fecha)) return;
 
     setSaving(true);
     try {

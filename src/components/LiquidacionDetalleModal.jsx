@@ -17,6 +17,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { registrarAuditLog } from '../utils/auditLogger';
 import { exportarDetalleLiquidacionPDF } from '../utils/pdfHelper';
+import { confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, validarCoherenciaLiquidacion } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 
@@ -139,6 +140,7 @@ export default function LiquidacionDetalleModal({
 
   async function handleSave(e) {
     if (e) e.preventDefault();
+    if (!confirmarEscrituraEjercicioCerrado(formData.fecha)) return;
     setSaving(true);
     try {
       const payload = {
