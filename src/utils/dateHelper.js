@@ -237,9 +237,19 @@ export function formatRangoProveedorAR(fechaInicio, fechaFin) {
   return `${semanas} semanas (${toShort(d1)} – ${toShort(d2)})`;
 }
 
+/**
+ * Devuelve la fecha local actual en formato YYYY-MM-DD respetando la zona horaria local sin desfasaje UTC.
+ */
+export function getLocalTodayIso() {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 10);
+}
+
 export default {
   formatFechaAR,
   formatFechaHoraCorteAR,
+  getLocalTodayIso,
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,
