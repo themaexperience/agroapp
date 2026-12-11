@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { jsPDF } from 'jspdf';
 import {
   ClipboardList,
   Plus,
@@ -40,8 +41,14 @@ import {
   Construction,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR, buildGoogleCalendarUrl } from '../utils/dateHelper';
-import { exportarHojaTareasPDF } from '../utils/pdfHelper';
+import {
+  formatFechaAR,
+  buildGoogleCalendarUrl,
+  TIPOS_REGISTRO_CUADERNO,
+  parseTareaMeta,
+  encodeTareaObservaciones,
+} from '../utils/dateHelper';
+import { exportarHojaTareasPDF, drawSanJosePdfHeader } from '../utils/pdfHelper';
 import { transcribirHojaCuadernoVeterinarioIA } from '../lib/geminiService';
 import { aplicarMovimientoRodeos } from '../utils/rodeoMovimientos';
 import { calcRodeoCabezas } from '../utils/rodeoHelpers';
@@ -110,6 +117,8 @@ export default function TareasCampoView({
   const [editingTarea, setEditingTarea] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [filterCategoria, setFilterCategoria] = useState('TODAS');
+  const [filterTipoRegistro, setFilterTipoRegistro] = useState('TODAS'); // 'TODAS' | TIPOS_REGISTRO_CUADERNO
+  const [vistaEisenhower, setVistaEisenhower] = useState(false);
   const [filterPrioridad, setFilterPrioridad] = useState('TODAS');
   const [filterHorizonte, setFilterHorizonte] = useState('TODAS'); // 'TODAS' | 'SEMANAL' | 'MENSUAL'
   const [filterEstado, setFilterEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'EN_CURSO' | 'COMPLETADAS' | 'TODAS'
@@ -163,13 +172,16 @@ export default function TareasCampoView({
 
   const [form, setForm] = useState({
     titulo: '',
+    tipo_registro: 'Campo & Mantenimiento',
     categoria: 'Aguadas',
     potrero_numero: '',
     infraestructura_nombre: '',
     prioridad: 'Media',
     fecha_limite: '',
+    plazo_compra: '',
     responsable: '',
     observaciones: '',
+    agendar_calendario: true,
   });
 
   // Si venimos desde un potrero o infraestructura con datos pre-cargados
@@ -221,6 +233,19 @@ export default function TareasCampoView({
     };
   }, [tareas]);
 
+  // Conteos por Tipo de Registro
+  const tipoCounts = useMemo(() => {
+    const counts = { TODAS: tareas.length };
+    TIPOS_REGISTRO_CUADERNO.forEach((tr) => {
+      counts[tr] = 0;
+    });
+    tareas.forEach((t) => {
+      const { tipo_registro } = parseTareaMeta(t);
+      counts[tipo_registro] = (counts[tipo_registro] || 0) + 1;
+    });
+    return counts;
+  }, [tareas]);
+
   // Filtrado de Tareas
   const tareasFiltradas = useMemo(() => {
     return tareas.filter((t) => {
@@ -228,6 +253,10 @@ export default function TareasCampoView({
       if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
       if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
       if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
+      if (filterTipoRegistro !== 'TODAS') {
+        const { tipo_registro } = parseTareaMeta(t);
+        if (tipo_registro !== filterTipoRegistro) return false;
+      }
       if (filterCategoria !== 'TODAS' && t.categoria !== filterCategoria) return false;
       if (filterPrioridad !== 'TODAS' && t.prioridad !== filterPrioridad) return false;
 
@@ -242,7 +271,128 @@ export default function TareasCampoView({
       }
       return true;
     });
-  }, [tareas, filterEstado, filterCategoria, filterPrioridad, filterHorizonte]);
+  }, [tareas, filterEstado, filterTipoRegistro, filterCategoria, filterPrioridad, filterHorizonte]);
+
+  // Matriz Eisenhower 2x2 sobre pendientes activos (filtrados por tipo si aplica)
+  const eisenhowerQuadrants = useMemo(() => {
+    const activos = tareas.filter((t) => {
+      if (getTareaEstado(t) === 'completada') return false;
+      if (filterTipoRegistro !== 'TODAS') {
+        if (parseTareaMeta(t).tipo_registro !== filterTipoRegistro) return false;
+      }
+      return true;
+    });
+    const hoyIso = new Date().toISOString().slice(0, 10);
+    const en3Dias = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+
+    const q1 = []; // Hacer Ya (Urgente o Alta vencida/próxima)
+    const q2 = []; // Planificar (Alta)
+    const q3 = []; // Delegar (Media con responsable o vencimiento próximo)
+    const q4 = []; // En Radar (Baja o seguimiento)
+
+    activos.forEach((t) => {
+      const pr = t.prioridad || 'Media';
+      const esProxima = Boolean(t.fecha_limite && t.fecha_limite <= en3Dias);
+      const esVencida = Boolean(t.fecha_limite && t.fecha_limite < hoyIso);
+
+      if (pr === 'Urgente' || (pr === 'Alta' && (esVencida || esProxima))) {
+        q1.push(t);
+      } else if (pr === 'Alta') {
+        q2.push(t);
+      } else if (pr === 'Media' || t.responsable) {
+        q3.push(t);
+      } else {
+        q4.push(t);
+      }
+    });
+
+    return { q1, q2, q3, q4, total: activos.length };
+  }, [tareas, filterTipoRegistro]);
+
+  // Exportar Lista de Compras en PDF imprimible con casillas [ ]
+  async function handleExportarListaComprasPDF() {
+    const compras = tareas.filter((t) => {
+      const { tipo_registro } = parseTareaMeta(t);
+      return tipo_registro === 'Lista de Compras' && getTareaEstado(t) !== 'completada';
+    });
+    if (compras.length === 0) {
+      notify?.('No hay ítems pendientes en Lista de Compras para imprimir.', 'info');
+      return;
+    }
+    try {
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 14;
+      const contentWidth = pageWidth - margin * 2;
+
+      await drawSanJosePdfHeader(doc, {
+        title: 'LISTA DE COMPRAS — ESTABLECIMIENTO SAN JOSÉ',
+        subtitle: `Pendientes activos (${compras.length} ítems) · Para llevar impreso`,
+        fechaOperacion,
+      });
+
+      let y = 46;
+      doc.setFillColor(241, 245, 249);
+      doc.rect(margin, y, contentWidth, 8, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text('[ ]', margin + 2, y + 5.5);
+      doc.text('Ítem / Cantidad / Detalle', margin + 12, y + 5.5);
+      doc.text('Plazo / Horizonte', margin + 106, y + 5.5);
+      doc.text('Prioridad', margin + 146, y + 5.5);
+      y += 10;
+
+      compras.forEach((item) => {
+        const meta = parseTareaMeta(item);
+        const plazoTxt =
+          meta.plazo_compra || (item.fecha_limite ? formatFechaAR(item.fecha_limite) : 'Sin plazo');
+        const detalleLines = doc.splitTextToSize(
+          [item.titulo, meta.observacionesLimpias ? `Indicaciones: ${meta.observacionesLimpias}` : '']
+            .filter(Boolean)
+            .join('\n'),
+          90
+        );
+        const rowH = Math.max(9, detalleLines.length * 4.5 + 3);
+        if (y + rowH > pageHeight - 16) {
+          doc.addPage();
+          y = 18;
+        }
+        // Casilla [ ] imprimible
+        doc.setDrawColor(71, 85, 105);
+        doc.rect(margin + 2, y + 1, 4.5, 4.5);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(15, 23, 42);
+        doc.text(detalleLines[0] || '', margin + 12, y + 4.5);
+
+        if (detalleLines.length > 1) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(71, 85, 105);
+          doc.text(detalleLines.slice(1), margin + 12, y + 9);
+        }
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(51, 65, 85);
+        doc.text(String(plazoTxt).slice(0, 22), margin + 106, y + 4.5);
+        doc.text(String(item.prioridad || 'Media'), margin + 146, y + 4.5);
+
+        doc.setDrawColor(226, 232, 240);
+        doc.line(margin, y + rowH, margin + contentWidth, y + rowH);
+        y += rowH + 1.5;
+      });
+
+      const safeDate = new Date().toISOString().slice(0, 10);
+      doc.save(`SanJose_Lista_Compras_${safeDate}.pdf`);
+      notify?.('✓ PDF Lista de Compras descargado.', 'success');
+    } catch (err) {
+      notify?.(`Error generando PDF de compras: ${err.message}`, 'error');
+    }
+  }
 
   // Agregar Tarea (blindado: si por algún motivo form trae id, actualiza por id en vez de duplicar)
   async function handleAddTarea(e) {
@@ -253,15 +403,23 @@ export default function TareasCampoView({
     }
     setSaving(true);
     try {
+      const obsCodificadas = encodeTareaObservaciones(form.observaciones, {
+        tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
+        agendar_calendario: Boolean(form.agendar_calendario),
+        plazo_compra: form.tipo_registro === 'Lista de Compras' ? form.plazo_compra : '',
+      });
       const payload = {
         titulo: form.titulo.trim(),
-        categoria: form.categoria,
+        categoria:
+          form.tipo_registro === 'Lista de Compras'
+            ? 'General'
+            : form.categoria,
         potrero_numero: form.potrero_numero ? parseInt(form.potrero_numero, 10) : null,
         infraestructura_nombre: form.infraestructura_nombre.trim() || null,
         prioridad: form.prioridad,
         fecha_limite: form.fecha_limite || null,
         responsable: form.responsable.trim() || null,
-        observaciones: form.observaciones.trim() || null,
+        observaciones: obsCodificadas || null,
       };
 
       if (form.id) {
@@ -270,7 +428,7 @@ export default function TareasCampoView({
           .update(payload)
           .eq('id', form.id);
         if (error) throw error;
-        notify?.(`Tarea "${payload.titulo}" actualizada correctamente.`, 'success');
+        notify?.(`Registro "${payload.titulo}" actualizado correctamente.`, 'success');
       } else {
         const { error } = await supabase.from('tareas_campo').insert({
           ...payload,
@@ -279,17 +437,21 @@ export default function TareasCampoView({
           avances: [],
         });
         if (error) throw error;
-        notify?.('Tarea creada exitosamente.', 'success');
+        notify?.('Registro guardado exitosamente en Cuaderno de Campo.', 'success');
       }
       setForm({
         titulo: '',
+        tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
         categoria: 'Aguadas',
         potrero_numero: '',
         infraestructura_nombre: '',
         prioridad: 'Media',
         fecha_limite: '',
+        plazo_compra: '',
         responsable: '',
         observaciones: '',
+        agendar_calendario:
+          form.tipo_registro !== 'Lista de Compras' && form.tipo_registro !== 'Consultas & Notas',
       });
       await onRefresh?.();
     } catch (err) {
@@ -1465,16 +1627,61 @@ export default function TareasCampoView({
             </div>
 
             <form onSubmit={handleAddTarea} className="space-y-4">
+              {/* Selector de Tipo de Registro (4 categorías claras) */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 mr-1">
+                  Tipo de Registro:
+                </span>
+                {TIPOS_REGISTRO_CUADERNO.map((tipoOpt) => {
+                  const active = form.tipo_registro === tipoOpt;
+                  const iconTxt =
+                    tipoOpt === 'Campo & Mantenimiento'
+                      ? '🔧'
+                      : tipoOpt === 'Lista de Compras'
+                      ? '🛒'
+                      : tipoOpt === 'Gestión & Decisiones'
+                      ? '📋'
+                      : '💬';
+                  return (
+                    <button
+                      key={tipoOpt}
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          tipo_registro: tipoOpt,
+                          agendar_calendario:
+                            tipoOpt !== 'Lista de Compras' && tipoOpt !== 'Consultas & Notas',
+                        }))
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+                        active
+                          ? 'bg-emerald-900 text-white border-emerald-900 shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {iconTxt} {tipoOpt}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-4">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Título de la Tarea *
+                    {form.tipo_registro === 'Lista de Compras'
+                      ? 'Ítem / Cantidad a Comprar *'
+                      : 'Título del Registro *'}
                   </label>
                   <input
                     id="input-titulo-nueva-tarea"
                     type="text"
                     required
-                    placeholder="Ej: Revisar flotante bebida o tensar alambre..."
+                    placeholder={
+                      form.tipo_registro === 'Lista de Compras'
+                        ? 'Ej: 4 rollos alambre 17/15 + 2 bolsas sal mineral...'
+                        : 'Ej: Revisar flotante bebida o tensar alambre...'
+                    }
                     value={form.titulo}
                     onChange={(e) => setForm({ ...form, titulo: e.target.value })}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 font-semibold focus:ring-2 focus:ring-emerald-500"
@@ -1571,13 +1778,34 @@ export default function TareasCampoView({
                   />
                 </div>
 
-                <div className="lg:col-span-6">
+                {form.tipo_registro === 'Lista de Compras' && (
+                  <div className="lg:col-span-3">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Plazo / Horizonte de Compra
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Ej: Esta semana / Próximo viaje..."
+                      value={form.plazo_compra}
+                      onChange={(e) => setForm({ ...form, plazo_compra: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-amber-300 bg-amber-50/40 font-semibold"
+                    />
+                  </div>
+                )}
+
+                <div className={form.tipo_registro === 'Lista de Compras' ? 'lg:col-span-9' : 'lg:col-span-6'}>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Instrucciones / Observaciones
+                    {form.tipo_registro === 'Lista de Compras'
+                      ? 'Indicaciones Técnicas / Proveedor sugerido'
+                      : 'Instrucciones / Observaciones'}
                   </label>
                   <input
                     type="text"
-                    placeholder="Herramientas necesarias, detalles de acceso, etc."
+                    placeholder={
+                      form.tipo_registro === 'Lista de Compras'
+                        ? 'Marca, medida, proveedor o especificación técnica...'
+                        : 'Herramientas necesarias, detalles de acceso, etc.'
+                    }
                     value={form.observaciones}
                     onChange={(e) => setForm({ ...form, observaciones: e.target.value })}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300"
@@ -1585,17 +1813,88 @@ export default function TareasCampoView({
                 </div>
               </div>
 
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-slate-100">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.agendar_calendario)}
+                    onChange={(e) => setForm({ ...form, agendar_calendario: e.target.checked })}
+                    className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-500 w-4 h-4"
+                  />
+                  <span>📅 Agendar en Calendario del Campo</span>
+                  <span className="text-[10px] font-medium text-slate-400 hidden sm:inline">
+                    (desmarcar para no saturar la agenda)
+                  </span>
+                </label>
+
                 <button
                   type="submit"
                   disabled={saving}
                   className="px-5 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white font-extrabold text-xs flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>{saving ? 'Guardando...' : 'Cargar Tarea'}</span>
+                  <span>{saving ? 'Guardando...' : 'Guardar Registro'}</span>
                 </button>
               </div>
             </form>
+          </div>
+
+          {/* Pestañas por Tipo de Registro + Botón Matriz Eisenhower (2x2) + PDF Compras */}
+          <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-slate-200/90 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {['TODAS', ...TIPOS_REGISTRO_CUADERNO].map((tr) => {
+                const isAct = filterTipoRegistro === tr;
+                const label = tr === 'TODAS' ? 'Todas' : tr;
+                const count = tipoCounts[tr] || 0;
+                return (
+                  <button
+                    key={tr}
+                    type="button"
+                    onClick={() => setFilterTipoRegistro(tr)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                      isAct
+                        ? 'bg-emerald-900 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                        isAct ? 'bg-emerald-700 text-white' : 'bg-white text-slate-700'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {filterTipoRegistro === 'Lista de Compras' && (
+                <button
+                  type="button"
+                  onClick={handleExportarListaComprasPDF}
+                  className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>Descargar PDF Lista de Compras</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setVistaEisenhower((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                  vistaEisenhower
+                    ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                    : 'bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{vistaEisenhower ? 'Volver a Vista Lista' : 'Vista Matriz Eisenhower (2×2)'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Filtros de Lista de Tareas */}
@@ -1704,7 +2003,127 @@ export default function TareasCampoView({
             </div>
           </div>
 
-          {/* Listado de Tareas */}
+          {/* VISTA MATRIZ EISENHOWER (2x2) */}
+          {vistaEisenhower ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  id: 'q1',
+                  title: '🔥 Hacer Ya (Urgente e Importante)',
+                  subtitle: 'Atención inmediata · Prioridad Urgente o vencimiento inminente',
+                  items: eisenhowerQuadrants.q1,
+                  boxCls: 'bg-rose-50/60 border-rose-200',
+                  headCls: 'text-rose-900',
+                  badgeCls: 'bg-rose-600 text-white',
+                },
+                {
+                  id: 'q2',
+                  title: '📅 Planificar (Importante, No Urgente)',
+                  subtitle: 'Programar con fecha y recursos · Prioridad Alta',
+                  items: eisenhowerQuadrants.q2,
+                  boxCls: 'bg-amber-50/60 border-amber-200',
+                  headCls: 'text-amber-900',
+                  badgeCls: 'bg-amber-600 text-white',
+                },
+                {
+                  id: 'q3',
+                  title: '🤝 Delegar (Operativo / Cuadrilla)',
+                  subtitle: 'Asignar a personal o contratista · Prioridad Media',
+                  items: eisenhowerQuadrants.q3,
+                  boxCls: 'bg-sky-50/60 border-sky-200',
+                  headCls: 'text-sky-900',
+                  badgeCls: 'bg-sky-600 text-white',
+                },
+                {
+                  id: 'q4',
+                  title: '🧭 En Radar (Seguimiento / Baja)',
+                  subtitle: 'Consultas, compras sin apuro y recordatorios',
+                  items: eisenhowerQuadrants.q4,
+                  boxCls: 'bg-slate-50 border-slate-200',
+                  headCls: 'text-slate-800',
+                  badgeCls: 'bg-slate-600 text-white',
+                },
+              ].map((q) => (
+                <div key={q.id} className={`rounded-2xl border p-4 space-y-3 ${q.boxCls}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className={`text-sm font-black ${q.headCls}`}>{q.title}</h3>
+                      <p className="text-[11px] text-slate-500">{q.subtitle}</p>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-black ${q.badgeCls}`}>
+                      {q.items.length}
+                    </span>
+                  </div>
+                  {q.items.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic py-4 text-center">
+                      Sin pendientes en este cuadrante.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {q.items.map((item) => {
+                        const meta = parseTareaMeta(item);
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs flex items-start justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-black text-slate-900">{item.titulo}</span>
+                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                  {meta.tipo_registro}
+                                </span>
+                                {meta.plazo_compra && (
+                                  <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                    ⏱ {meta.plazo_compra}
+                                  </span>
+                                )}
+                              </div>
+                              {meta.observacionesLimpias && (
+                                <p className="text-[11px] text-slate-500 line-clamp-2">
+                                  {meta.observacionesLimpias}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 text-[10.5px] text-slate-500 flex-wrap">
+                                {item.fecha_limite && <span>📅 {formatFechaAR(item.fecha_limite)}</span>}
+                                {item.responsable && <span>👤 {item.responsable}</span>}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <a
+                                href={buildGoogleCalendarUrl({
+                                  title: `San José: ${item.titulo}`,
+                                  fecha: item.fecha_limite || fechaOperacion || new Date().toISOString().slice(0, 10),
+                                  details: [meta.tipo_registro, meta.plazo_compra, meta.observacionesLimpias]
+                                    .filter(Boolean)
+                                    .join(' · '),
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Agendar en Google Calendar"
+                                className="p-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold"
+                              >
+                                📅
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleChangeEstado(item, 'completada')}
+                                title="Tachar / Completar"
+                                className="p-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+          /* Listado de Tareas */
           <div className="space-y-3">
             {tareasFiltradas.length === 0 ? (
               <div className="bg-white rounded-2xl p-12 text-center border border-slate-200/90 shadow-sm">
@@ -1722,6 +2141,7 @@ export default function TareasCampoView({
                 const isPendiente = estado === 'pendiente';
                 const isEnCurso = estado === 'en_curso';
                 const isCompletada = estado === 'completada';
+                const metaTarea = parseTareaMeta(t);
 
                 const pStyle = getPrioridadStyle(t.prioridad);
                 const potreroObj = potreros.find((p) => p.numero === t.potrero_numero);
@@ -1808,6 +2228,16 @@ export default function TareasCampoView({
                               </span>
                             )}
 
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              {metaTarea.tipo_registro}
+                            </span>
+
+                            {metaTarea.plazo_compra && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                                ⏱ {metaTarea.plazo_compra}
+                              </span>
+                            )}
+
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-100 text-slate-700 border border-slate-200">
                               {t.categoria}
                             </span>
@@ -1865,9 +2295,9 @@ export default function TareasCampoView({
                             )}
                           </div>
 
-                          {t.observaciones && (
+                          {metaTarea.observacionesLimpias && (
                             <p className="text-xs text-slate-600 italic pt-0.5">
-                              {t.observaciones}
+                              {metaTarea.observacionesLimpias}
                             </p>
                           )}
                         </div>
@@ -1875,6 +2305,26 @@ export default function TareasCampoView({
 
                       {/* Botonera de Acciones y Cambio de Estado */}
                       <div className="flex items-center gap-1.5 flex-wrap self-end sm:self-center">
+                        <a
+                          href={buildGoogleCalendarUrl({
+                            title: `San José: ${t.titulo}`,
+                            fecha: t.fecha_limite || fechaOperacion || new Date().toISOString().slice(0, 10),
+                            details: [
+                              metaTarea.tipo_registro,
+                              metaTarea.plazo_compra ? `Plazo: ${metaTarea.plazo_compra}` : '',
+                              t.responsable ? `Resp: ${t.responsable}` : '',
+                              metaTarea.observacionesLimpias,
+                            ]
+                              .filter(Boolean)
+                              .join(' · '),
+                          })}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Agendar esta tarea en Google Calendar"
+                          className="px-2 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                        >
+                          📅 + Google Calendar
+                        </a>
                         {isPendiente && (
                           <>
                             <button
@@ -2162,6 +2612,7 @@ export default function TareasCampoView({
               })
             )}
           </div>
+          )}
         </div>
       )}
 

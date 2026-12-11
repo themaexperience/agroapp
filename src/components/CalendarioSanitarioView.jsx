@@ -40,6 +40,7 @@ import {
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,
+  parseTareaMeta,
 } from '../utils/dateHelper';
 import {
   getSanJoseLogoDataUrl,
@@ -150,13 +151,14 @@ export default function CalendarioSanitarioView({
   const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REALIZADOS'
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Capas activas en la agenda del calendario
+  // Capas activas en la agenda del calendario (Compras y Gestión apagado por defecto para no saturar)
   const [layers, setLayers] = useState({
     sanidad: true, // Ámbar / Naranja (Vacunaciones y antiparasitarios)
     manejo: true, // Esmeralda (Reproductivo y manejo: Entore, Tacto, etc.)
     siembras: true, // Azul / Cian (Siembras y labores)
-    tareas: true, // Violeta (Tareas de campo con fecha)
+    tareas: true, // Violeta (Mantenimiento y campo agendado)
     proveedores: true, // Naranja / Ámbar (Proveedores y logística de campo)
+    compras_gestion: false, // Índigo (Lista de Compras, Gestión & Consultas)
   });
 
   // Modales y estados de trabajo
@@ -299,9 +301,17 @@ export default function CalendarioSanitarioView({
       });
     }
 
-    // 4. Tareas Operativas de Campo (Violeta)
-    if (layers.tareas) {
+    // 4. Tareas Operativas de Campo (Mantenimiento) y Compras/Gestión (respetando agendar_calendario)
+    if (layers.tareas || layers.compras_gestion) {
       tareas.forEach((t) => {
+        const meta = parseTareaMeta(t);
+        const esCompraOGestion = meta.tipo_registro !== 'Campo & Mantenimiento';
+
+        // Si no fue marcada para agendar en calendario, solo se muestra si el usuario enciende "Compras y Gestión"
+        if (!meta.agendar_calendario && !layers.compras_gestion) return;
+        if (esCompraOGestion && !layers.compras_gestion) return;
+        if (!esCompraOGestion && !layers.tareas) return;
+
         const dStr = t.fecha_limite || t.fecha || (t.created_at ? t.created_at.slice(0, 10) : null);
         if (!dStr) return;
 
@@ -310,10 +320,10 @@ export default function CalendarioSanitarioView({
           originalId: t.id,
           originTable: 'tareas_campo',
           source: 'tarea',
-          categoryGroup: 'tareas',
-          colorCategory: 'purple',
-          badge: 'Tareas Operativas',
-          tipo: t.categoria ? `Tarea (${t.categoria})` : 'Tarea de Campo',
+          categoryGroup: esCompraOGestion ? 'compras_gestion' : 'tareas',
+          colorCategory: esCompraOGestion ? 'indigo' : 'purple',
+          badge: esCompraOGestion ? meta.tipo_registro : 'Mantenimiento',
+          tipo: t.categoria ? `${meta.tipo_registro} (${t.categoria})` : meta.tipo_registro,
           title: t.titulo || t.descripcion || 'Tarea operativa',
           date: dStr,
           realizado: Boolean(t.completada),
@@ -322,7 +332,7 @@ export default function CalendarioSanitarioView({
           rodeo: t.potrero_numero ? `Potrero #${t.potrero_numero}` : 'San José',
           dosis: t.estado || 'En curso',
           mes_epoca: 'Campo',
-          observaciones: t.observaciones || t.notas || t.descripcion || '',
+          observaciones: meta.observacionesLimpias || t.notas || t.descripcion || '',
           raw: t,
         });
       });
@@ -1613,111 +1623,49 @@ export default function CalendarioSanitarioView({
               siembras: true,
               tareas: true,
               proveedores: true,
+              compras_gestion: true,
             })
           }
           className={`px-3 py-1.5 rounded-xl font-black text-xs transition cursor-pointer shrink-0 border ${
-            layers.sanidad && layers.manejo && layers.siembras && layers.tareas && layers.proveedores
+            layers.sanidad &&
+            layers.manejo &&
+            layers.siembras &&
+            layers.tareas &&
+            layers.proveedores &&
+            layers.compras_gestion
               ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
               : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
           }`}
-          title="Activar todas las capas del calendario"
+          title="Activar todas las categorías del calendario"
         >
           Todas
         </button>
 
         <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
 
-        {/* 1. Capa Sanidad (Ámbar / Naranja) */}
+        {/* 1. Hitos y Siembras (Sanidad + Manejo + Siembras) */}
         <button
           type="button"
-          onClick={() => setLayers({ ...layers, sanidad: !layers.sanidad })}
+          onClick={() => {
+            const nextVal = !(layers.sanidad || layers.manejo || layers.siembras);
+            setLayers({ ...layers, sanidad: nextVal, manejo: nextVal, siembras: nextVal });
+          }}
           className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.sanidad
-              ? 'bg-amber-50 text-amber-950 border-amber-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Sanidad (Vacunas / Antiparasitarios)"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.sanidad ? 'bg-amber-500 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Sanidad</span>
-          <span
-            className={`text-[11px] font-normal hidden lg:inline ${
-              layers.sanidad ? 'text-amber-900 font-semibold' : 'text-slate-500'
-            }`}
-          >
-            (Vacunas / Antiparasitarios)
-          </span>
-        </button>
-
-        {/* 2. Capa Manejo & Reproductivo (Esmeralda) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, manejo: !layers.manejo })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.manejo
+            layers.sanidad || layers.manejo || layers.siembras
               ? 'bg-emerald-50 text-emerald-950 border-emerald-300 shadow-xs'
               : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
           }`}
-          title="Manejo Reproductivo (Entore / Tacto / Yerra)"
+          title="Sanidad, Manejo Reproductivo y Siembras"
         >
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.manejo ? 'bg-emerald-600 shadow-xs' : 'bg-slate-400'
+              layers.sanidad || layers.manejo || layers.siembras ? 'bg-emerald-600 shadow-xs' : 'bg-slate-400'
             }`}
           />
-          <span className="font-extrabold">Manejo & Reprod.</span>
-          <span
-            className={`text-[11px] font-normal hidden lg:inline ${
-              layers.manejo ? 'text-emerald-900 font-semibold' : 'text-slate-500'
-            }`}
-          >
-            (Entore / Tacto / Yerra)
-          </span>
+          <span className="font-extrabold">Hitos y Siembras</span>
         </button>
 
-        {/* 3. Capa Siembras & Labores (Cian / Azul) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, siembras: !layers.siembras })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.siembras
-              ? 'bg-sky-50 text-sky-950 border-sky-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Siembras y Labores Agrícolas"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.siembras ? 'bg-sky-500 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Siembras & Labores</span>
-        </button>
-
-        {/* 4. Capa Tareas (Violeta) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, tareas: !layers.tareas })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.tareas
-              ? 'bg-purple-50 text-purple-950 border-purple-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Tareas Operativas de Campo"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.tareas ? 'bg-purple-500 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Tareas</span>
-        </button>
-
-        {/* 5. Capa Proveedores (Naranja) */}
+        {/* 2. Proveedores (Naranja) */}
         <button
           type="button"
           onClick={() => setLayers({ ...layers, proveedores: !layers.proveedores })}
@@ -1734,6 +1682,44 @@ export default function CalendarioSanitarioView({
             }`}
           />
           <span className="font-extrabold">Proveedores</span>
+        </button>
+
+        {/* 3. Mantenimiento (Violeta) */}
+        <button
+          type="button"
+          onClick={() => setLayers({ ...layers, tareas: !layers.tareas })}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
+            layers.tareas
+              ? 'bg-purple-50 text-purple-950 border-purple-300 shadow-xs'
+              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
+          }`}
+          title="Campo y Mantenimiento agendado"
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              layers.tareas ? 'bg-purple-500 shadow-xs' : 'bg-slate-400'
+            }`}
+          />
+          <span className="font-extrabold">Mantenimiento</span>
+        </button>
+
+        {/* 4. Compras y Gestión (Índigo — apagado por defecto para no saturar) */}
+        <button
+          type="button"
+          onClick={() => setLayers({ ...layers, compras_gestion: !layers.compras_gestion })}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
+            layers.compras_gestion
+              ? 'bg-indigo-50 text-indigo-950 border-indigo-300 shadow-xs'
+              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
+          }`}
+          title="Lista de Compras, Gestión & Decisiones y Consultas del Cuaderno"
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              layers.compras_gestion ? 'bg-indigo-600 shadow-xs' : 'bg-slate-400'
+            }`}
+          />
+          <span className="font-extrabold">Compras y Gestión</span>
         </button>
       </div>
 

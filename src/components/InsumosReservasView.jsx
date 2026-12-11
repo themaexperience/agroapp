@@ -30,7 +30,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR, calcularRangoSemanal, formatRangoProveedorAR } from '../utils/dateHelper';
+import { formatFechaAR, calcularRangoSemanal, formatRangoProveedorAR, buildGoogleCalendarUrl } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, valuarStockInsumosUsd } from '../utils/valuationEngine';
 import GeminiPlanillaGasoilModal from './GeminiPlanillaGasoilModal';
 import { analizarMedicamentoVeterinarioIA } from '../lib/geminiService';
@@ -162,6 +162,7 @@ export default function InsumosReservasView({
 
   // Solapa principal: 'stock' | 'sanidad_catalogo' | 'proveedores_esperados'
   const [vistaTab, setVistaTab] = useState('stock');
+  const [proveedoresSubTab, setProveedoresSubTab] = useState('en_curso'); // 'en_curso' | 'historial'
 
   // Deep-linking desde Calendario u otros módulos
   React.useEffect(() => {
@@ -1870,12 +1871,44 @@ export default function InsumosReservasView({
             );
           })()}
 
-          {/* Tabla de Proveedores Esperados */}
+          {/* Tabla de Proveedores Esperados (Sub-pestañas: En Curso vs Historial Recibido) */}
+          {(() => {
+            const listaEnCurso = proveedoresEsperados.filter((p) => p.estado !== 'Recibido');
+            const listaHistorial = proveedoresEsperados.filter((p) => p.estado === 'Recibido');
+            const listaVisible = proveedoresSubTab === 'historial' ? listaHistorial : listaEnCurso;
+
+            return (
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden">
-            <div className="p-3.5 sm:p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-              <span className="text-xs font-black uppercase tracking-wider text-slate-700">
-                Logística de Entregas y Llegadas
-              </span>
+            <div className="p-3.5 sm:p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-700 mr-1">
+                  Logística de Entregas
+                </span>
+                <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setProveedoresSubTab('en_curso')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      proveedoresSubTab === 'en_curso'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    🚚 En Curso / Esperados ({listaEnCurso.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProveedoresSubTab('historial')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      proveedoresSubTab === 'historial'
+                        ? 'bg-emerald-700 text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    ✅ Historial Recibido ({listaHistorial.length})
+                  </button>
+                </div>
+              </div>
               {loadingProveedores && (
                 <span className="text-xs text-slate-500 flex items-center gap-1">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" /> Actualizando...
@@ -1888,7 +1921,7 @@ export default function InsumosReservasView({
                 <thead className="bg-slate-50 text-[10.5px] font-black uppercase text-slate-600 border-b border-slate-100">
                   <tr>
                     <th className="p-3">Proveedor / Rubro</th>
-                    <th className="p-3">Semana / Fecha Estimada</th>
+                    <th className="p-3">{proveedoresSubTab === 'historial' ? 'Fecha de Recepción' : 'Semana / Fecha Estimada'}</th>
                     <th className="p-3">Indicaciones de Descarga / Chofer</th>
                     <th className="p-3">Estado</th>
                     <th className="p-3">Notas / Contacto</th>
@@ -1896,18 +1929,24 @@ export default function InsumosReservasView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {proveedoresEsperados.length === 0 ? (
+                  {listaVisible.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="p-8 text-center text-slate-400">
                         <Truck className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                        <p className="font-bold text-slate-600">No hay proveedores ni servicios agendados.</p>
+                        <p className="font-bold text-slate-600">
+                          {proveedoresSubTab === 'historial'
+                            ? 'Todavía no hay entregas marcadas como Recibidas.'
+                            : 'No hay proveedores pendientes ni en camino.'}
+                        </p>
                         <p className="text-xs text-slate-400 mt-1">
-                          Hacé clic en <strong>"+ Agendar Proveedor / Servicio"</strong> para coordinar descargas de tosca, postes, sanidad o ración.
+                          {proveedoresSubTab === 'historial'
+                            ? 'Cuando confirmes una descarga en "En Curso / Esperados", aparecerá archivada aquí con su fecha y notas.'
+                            : 'Hacé clic en "+ Agendar Proveedor / Servicio" para coordinar descargas de tosca, postes, sanidad o ración.'}
                         </p>
                       </td>
                     </tr>
                   ) : (
-                    proveedoresEsperados.map((prov) => {
+                    listaVisible.map((prov) => {
                       const isRecibido = prov.estado === 'Recibido';
                       const isEnCamino = prov.estado === 'En Camino';
                       const isEsperando = prov.estado === 'Esperando' || !prov.estado;
@@ -1965,6 +2004,19 @@ export default function InsumosReservasView({
 
                           <td className="p-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              <a
+                                href={buildGoogleCalendarUrl({
+                                  title: `Proveedor San José: ${prov.proveedor_o_rubro}`,
+                                  fecha: prov.semana_estimada || fechaOperacion || new Date().toISOString().slice(0, 10),
+                                  details: [prov.indicaciones, prov.notas].filter(Boolean).join(' · '),
+                                })}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Agendar llegada en Google Calendar"
+                                className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[10.5px] inline-flex items-center gap-1 transition whitespace-nowrap"
+                              >
+                                📅 + Google Calendar
+                              </a>
                               {!isRecibido && (
                                 <button
                                   type="button"
@@ -2016,6 +2068,8 @@ export default function InsumosReservasView({
               </table>
             </div>
           </div>
+            );
+          })()}
         </div>
       )}
 

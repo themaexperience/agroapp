@@ -388,6 +388,78 @@ export function confirmarEscrituraEjercicioCerrado(fechaIso, campanaActiva = nul
   );
 }
 
+export const TIPOS_REGISTRO_CUADERNO = [
+  'Campo & Mantenimiento',
+  'Lista de Compras',
+  'Gestión & Decisiones',
+  'Consultas & Notas',
+];
+
+/**
+ * Extrae metadatos estructurados (tipo_registro, agendar_calendario, plazo_compra, observacionesLimpias)
+ * desde una tarea de `tareas_campo` sin requerir columnas adicionales en Supabase.
+ */
+export function parseTareaMeta(tarea) {
+  const obsRaw = String(tarea?.observaciones || '');
+  const tipoMatch = obsRaw.match(/\[TIPO:([^\]]+)\]/i);
+  const calMatch = obsRaw.match(/\[CAL:(SI|NO)\]/i);
+  const plazoMatch = obsRaw.match(/\[PLAZO:([^\]]+)\]/i);
+
+  let tipo_registro = tipoMatch ? tipoMatch[1].trim() : null;
+  if (!tipo_registro) {
+    const cat = String(tarea?.categoria || '').toLowerCase();
+    if (cat.includes('compra')) tipo_registro = 'Lista de Compras';
+    else if (cat.includes('gesti') || cat.includes('decisi') || cat.includes('admin') || cat.includes('finanz'))
+      tipo_registro = 'Gestión & Decisiones';
+    else if (cat.includes('consulta') || cat.includes('nota') || cat.includes('recordat'))
+      tipo_registro = 'Consultas & Notas';
+    else tipo_registro = 'Campo & Mantenimiento';
+  }
+
+  let agendar_calendario;
+  if (calMatch) {
+    agendar_calendario = calMatch[1].toUpperCase() === 'SI';
+  } else {
+    // Por defecto no saturar el calendario con compras ni notas sueltas
+    agendar_calendario =
+      tipo_registro !== 'Lista de Compras' && tipo_registro !== 'Consultas & Notas';
+  }
+
+  const plazo_compra = plazoMatch ? plazoMatch[1].trim() : '';
+  const observacionesLimpias = obsRaw
+    .replace(/\[TIPO:[^\]]+\]/gi, '')
+    .replace(/\[CAL:(?:SI|NO)\]/gi, '')
+    .replace(/\[PLAZO:[^\]]+\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return {
+    tipo_registro,
+    agendar_calendario,
+    plazo_compra,
+    observacionesLimpias,
+  };
+}
+
+/**
+ * Empaqueta observaciones limpias + metadatos de Cuaderno de Campo para guardar en `tareas_campo.observaciones`.
+ */
+export function encodeTareaObservaciones(
+  observacionesLimpias = '',
+  { tipo_registro = 'Campo & Mantenimiento', agendar_calendario = true, plazo_compra = '' } = {}
+) {
+  const tags = [`[TIPO:${tipo_registro}]`, `[CAL:${agendar_calendario ? 'SI' : 'NO'}]`];
+  if (plazo_compra && String(plazo_compra).trim()) {
+    tags.push(`[PLAZO:${String(plazo_compra).trim()}]`);
+  }
+  const clean = String(observacionesLimpias || '')
+    .replace(/\[TIPO:[^\]]+\]/gi, '')
+    .replace(/\[CAL:(?:SI|NO)\]/gi, '')
+    .replace(/\[PLAZO:[^\]]+\]/gi, '')
+    .trim();
+  return [clean, tags.join(' ')].filter(Boolean).join(' ').trim();
+}
+
 export default {
   formatFechaAR,
   formatFechaHoraCorteAR,
@@ -399,6 +471,9 @@ export default {
   getCampanaActivaVigente,
   isFechaEnEjercicioCerrado,
   confirmarEscrituraEjercicioCerrado,
+  TIPOS_REGISTRO_CUADERNO,
+  parseTareaMeta,
+  encodeTareaObservaciones,
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,
