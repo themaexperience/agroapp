@@ -50,6 +50,7 @@ import {
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import { exportarHojaTareasPDF, calcPermanenciaPotrero } from '../utils/pdfHelper';
 import GeminiRecetaModal from './GeminiRecetaModal.jsx';
+import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog.jsx';
 
@@ -222,8 +223,12 @@ export default function TableroInicioView({
 
     const costoPorCabezaArs =
       totalCabezasActivas > 0 ? gastoTotalArs / totalCabezasActivas : 0;
+    const costoPorCabezaUsd =
+      totalCabezasActivas > 0 ? gastoTotalUsd / totalCabezasActivas : 0;
     const baseHa = totalHectareas > 0 ? totalHectareas : 2068.06;
-    const costoPorHaArs = gastoTotalArs / baseHa;
+    const HA_UTILES = 1653;
+    const costoPorHaArs = gastoTotalArs / HA_UTILES;
+    const costoPorHaUtilUsd = gastoTotalUsd / HA_UTILES;
 
     const metVentas = calcularMetricasVentas(ventas || [], tc);
     const ventasNetasArs = metVentas.ingresosNetosArs;
@@ -232,7 +237,7 @@ export default function TableroInicioView({
 
     const margenArs = ventasNetasArs - gastoTotalArs;
     const margenUsd = ventasNetasUsd - gastoTotalUsd;
-    const costoPorHaUsd = gastoTotalUsd / baseHa;
+    const costoPorHaUsd = costoPorHaUtilUsd;
 
     const valuacionHacienda = valuarRodeo(rodeos || [], preciosHacienda || {}, tc);
     const magUsd = getMagPricesUSD(preciosHacienda || {}, tc);
@@ -241,8 +246,10 @@ export default function TableroInicioView({
       gastoTotalArs,
       gastoTotalUsd,
       costoPorCabezaArs,
+      costoPorCabezaUsd,
       costoPorHaArs,
       costoPorHaUsd,
+      costoPorHaUtilUsd,
       ventasNetasArs,
       ventasNetasUsd,
       kgVendidos,
@@ -805,8 +812,21 @@ export default function TableroInicioView({
       }
     });
 
-    combined.sort((a, b) => a.fecha.localeCompare(b.fecha));
-    return combined.slice(0, 4);
+    // Deduplicar ítems repetidos con mismo nombre, rodeo y fecha de vencimiento
+    const seenKeys = new Set();
+    const deduped = combined.filter((item) => {
+      const k = [
+        String(item.titulo || '').trim().toLowerCase(),
+        String(item.rodeo || '').trim().toLowerCase(),
+        String(item.fecha || '').slice(0, 10),
+      ].join('|');
+      if (seenKeys.has(k)) return false;
+      seenKeys.add(k);
+      return true;
+    });
+
+    deduped.sort((a, b) => a.fecha.localeCompare(b.fecha));
+    return deduped.slice(0, 4);
   }, [eventosSanitarios]);
 
   // 2. Tareas Urgentes y Vencidas
@@ -862,6 +882,8 @@ export default function TableroInicioView({
     }
   }
 
+  const [quickViewTarea, setQuickViewTarea] = useState(null);
+
   // Decisiones & Ventanas Críticas (Envejecimiento <= 5 días o vencidas desde Gestión & Decisiones)
   const decisionesCriticas = useMemo(() => {
     return (tareas || [])
@@ -907,7 +929,9 @@ export default function TableroInicioView({
             {decisionesCriticas.map((dec) => (
               <div
                 key={dec.id}
-                className="bg-white rounded-xl border border-rose-200 px-3 py-2.5 flex items-center justify-between gap-2.5 shadow-2xs"
+                onClick={() => setQuickViewTarea(dec)}
+                className="bg-white rounded-xl border border-rose-200 hover:border-rose-400 px-3 py-2.5 flex items-center justify-between gap-2.5 shadow-2xs cursor-pointer transition"
+                title="Clic para ver ficha completa de esta decisión"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -923,7 +947,10 @@ export default function TableroInicioView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleToggleQuickTarea(dec)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleQuickTarea(dec);
+                  }}
                   className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
                   title="Marcar decisión como resuelta"
                 >
@@ -1228,9 +1255,9 @@ export default function TableroInicioView({
                   return (
                     <div
                       key={t.id}
-                      onClick={() => onNavigate?.('tareas', { tareaId: t.id, action: 'edit' })}
+                      onClick={() => setQuickViewTarea(t)}
                       className="p-2.5 rounded-xl border border-slate-100 hover:border-purple-300 bg-slate-50/70 hover:bg-white transition flex items-start gap-2.5 cursor-pointer group shadow-2xs"
-                      title="Clic para abrir ficha completa en Tareas"
+                      title="Clic para abrir Ficha de Tarea sin salir del Inicio"
                     >
                       <button
                         type="button"
@@ -1389,14 +1416,14 @@ export default function TableroInicioView({
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 tabular-nums">
-              <span>
+              <span title="Costo Operativo USD / Cabezas Activas">
                 <strong>
-                  ${kpiEconomicos.costoPorCabezaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                  US$ {kpiEconomicos.costoPorCabezaUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                 </strong>
-                /cab
+                /cab activa
               </span>
-              <span className="text-emerald-800 font-bold">
-                ${kpiEconomicos.costoPorHaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}/ha
+              <span className="text-emerald-800 font-bold" title="Costo Operativo USD / 1.653 ha útiles">
+                US$ {kpiEconomicos.costoPorHaUtilUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/ha útil
               </span>
             </div>
           </div>
@@ -2909,6 +2936,17 @@ export default function TableroInicioView({
           }}
           potreros={potreros}
           fechaOperacion={fechaOperacion}
+          notify={notify}
+        />
+      )}
+
+      {quickViewTarea && (
+        <TareaQuickViewModal
+          tarea={quickViewTarea}
+          potreros={potreros}
+          fechaOperacion={fechaOperacion}
+          onClose={() => setQuickViewTarea(null)}
+          onRefresh={onRefresh}
           notify={notify}
         />
       )}

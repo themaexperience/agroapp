@@ -55,6 +55,7 @@ import { transcribirHojaCuadernoVeterinarioIA } from '../lib/geminiService';
 import { aplicarMovimientoRodeos } from '../utils/rodeoMovimientos';
 import { calcRodeoCabezas } from '../utils/rodeoHelpers';
 import { confirmAction } from './ConfirmDialog';
+import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 
 export const CATEGORIAS_TAREA = [
   'Aguadas',
@@ -116,6 +117,7 @@ export default function TareasCampoView({
   // ESTADO SOLAPA 1: TAREAS OPERATIVAS
   // ==========================================
   const [saving, setSaving] = useState(false);
+  const [quickViewTarea, setQuickViewTarea] = useState(null);
   const [editingTarea, setEditingTarea] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [filterCategoria, setFilterCategoria] = useState('TODAS');
@@ -2121,9 +2123,13 @@ export default function TareasCampoView({
                             key={item.id}
                             className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs flex items-start justify-between gap-2"
                           >
-                            <div className="min-w-0 flex-1 space-y-1">
+                            <div
+                              onClick={() => setQuickViewTarea(item)}
+                              className="min-w-0 flex-1 space-y-1 cursor-pointer"
+                              title="Clic para abrir Ficha de Lectura Rápida"
+                            >
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-black text-slate-900">{item.titulo}</span>
+                                <span className="text-xs font-black text-slate-900 hover:text-emerald-800">{item.titulo}</span>
                                 <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
                                   {meta.tipo_registro}
                                 </span>
@@ -2256,10 +2262,14 @@ export default function TareasCampoView({
                           </button>
                         )}
 
-                        <div className="min-w-0 space-y-1 flex-1">
+                        <div
+                          onClick={() => setQuickViewTarea(t)}
+                          className="min-w-0 space-y-1 flex-1 cursor-pointer group"
+                          title="Clic para abrir Ficha de Lectura Rápida"
+                        >
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
-                              className={`text-sm font-extrabold ${
+                              className={`text-sm font-extrabold group-hover:text-emerald-800 transition ${
                                 isCompletada ? 'line-through text-slate-400' : 'text-slate-900'
                               }`}
                             >
@@ -3903,6 +3913,18 @@ export default function TareasCampoView({
           </div>
         );
       })()}
+
+      {/* FICHA DE VISTA RÁPIDA DE TAREA (LECTURA -> COMPLETAR / APLAZAR / GCAL / EDITAR) */}
+      {quickViewTarea && (
+        <TareaQuickViewModal
+          tarea={quickViewTarea}
+          potreros={potreros}
+          fechaOperacion={fechaOperacion}
+          onClose={() => setQuickViewTarea(null)}
+          onRefresh={onRefresh}
+          notify={notify}
+        />
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL EDITAR TAREA OPERATIVA (EXISTENTE)                                   */}

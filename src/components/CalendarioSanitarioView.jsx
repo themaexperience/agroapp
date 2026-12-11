@@ -50,6 +50,7 @@ import {
 } from '../utils/pdfHelper';
 import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog';
+import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 
 const MESES = [
   'Enero',
@@ -2964,8 +2965,20 @@ export default function CalendarioSanitarioView({
 
       {/* ========================================================================= */}
       {/* MODAL 1: DETALLE Y EJECUCIÓN DE PROTOCOLO SANITARIO                       */}
+      {/* FICHA DE VISTA RÁPIDA IN-PLACE PARA TAREAS DEL CUADERNO EN CALENDARIO */}
+      {modalEventDetail && modalEventDetail.originTable === 'tareas_campo' && modalEventDetail.raw && (
+        <TareaQuickViewModal
+          tarea={modalEventDetail.raw}
+          potreros={potreros}
+          fechaOperacion={fechaOperacion}
+          onClose={() => setModalEventDetail(null)}
+          onRefresh={onRefresh}
+          notify={notify}
+        />
+      )}
+
       {/* ========================================================================= */}
-      {modalEventDetail && (
+      {modalEventDetail && !(modalEventDetail.originTable === 'tareas_campo' && modalEventDetail.raw) && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-4 text-slate-900">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
