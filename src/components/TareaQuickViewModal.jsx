@@ -169,6 +169,36 @@ export default function TareaQuickViewModal({
     }
   }
 
+  async function handleQuickReclassifyTipo(nuevoTipo) {
+    if (!nuevoTipo || nuevoTipo === meta.tipo_registro) return;
+    setSaving(true);
+    try {
+      const obsCodificadas = encodeTareaObservaciones(meta.observacionesLimpias, {
+        tipo_registro: nuevoTipo,
+        agendar_calendario:
+          nuevoTipo !== 'Lista de Compras' && nuevoTipo !== 'Consultas & Notas'
+            ? true
+            : meta.agendar_calendario,
+        plazo_compra: nuevoTipo === 'Lista de Compras' ? meta.plazo_compra : '',
+        ambito_ejecucion:
+          nuevoTipo === 'Campo & Mantenimiento' ? 'Empleados' : meta.ambito_ejecucion,
+        duracion_estimada: meta.duracion_estimada,
+      });
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update({ observaciones: obsCodificadas })
+        .eq('id', localTarea.id);
+      if (error) throw error;
+      setLocalTarea({ ...localTarea, observaciones: obsCodificadas });
+      notify?.(`✓ Reclasificada a "${nuevoTipo}".`, 'success');
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error reclasificando registro: ${err.message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleGuardarEdicion(e) {
     e.preventDefault();
     if (!editForm.titulo.trim()) {
@@ -230,9 +260,25 @@ export default function TareaQuickViewModal({
         <div className="px-5 py-4 bg-slate-900 text-white flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap mb-1">
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-500/30 text-indigo-100 border border-indigo-400/40">
-                {meta.tipo_registro}
-              </span>
+              {mode === 'read' ? (
+                <select
+                  value={meta.tipo_registro}
+                  disabled={saving}
+                  onChange={(e) => handleQuickReclassifyTipo(e.target.value)}
+                  title="Cambiar Tipo de Registro rápidamente"
+                  className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-500/35 text-indigo-50 border border-indigo-400/50 focus:outline-none cursor-pointer"
+                >
+                  {TIPOS_REGISTRO_CUADERNO.map((tr) => (
+                    <option key={tr} value={tr} className="bg-slate-900 text-white">
+                      {tr}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-500/30 text-indigo-100 border border-indigo-400/40">
+                  {meta.tipo_registro}
+                </span>
+              )}
               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/15 text-slate-100">
                 {meta.ambito_ejecucion === 'Administración' ? '👔 Administración' : '🚜 Empleados'}
               </span>
