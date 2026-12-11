@@ -69,6 +69,7 @@ import AppStateProvider, {
 import { getOfflineQueueCount, processOfflineQueue } from './utils/offlineQueue';
 import { INFRAESTRUCTURA_OFICIAL } from './data/infraestructuraOficial';
 import {
+  formatFechaAR,
   getCampanaProductiva,
   itemBelongsToCampana,
   getLocalTodayIso,
@@ -154,7 +155,7 @@ export default function App() {
   const todayIso = new Date().toISOString().slice(0, 10);
   const initialRoute = useMemo(() => resolveTabFromLocation(), []);
   const [activeTab, setActiveTab] = useState(initialRoute.tab);
-  const [fechaOperacion, setFechaOperacion] = useState(todayIso);
+  const fechaOperacion = todayIso;
   const [dolarRef, setDolarRef] = useState(() => {
     try {
       return localStorage.getItem('sanjose_dolar_ref') || '1600';
@@ -1623,30 +1624,10 @@ export default function App() {
                   Operación & Configuración
                 </div>
 
-                {/* 1. Fecha de Operación */}
-                <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
-                  <label htmlFor="mobile-fecha-operacion" className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1">
-                    <Calendar className="w-3 h-3 text-emerald-700" />
-                    Fecha de Operación:
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      id="mobile-fecha-operacion"
-                      type="date"
-                      value={fechaOperacion}
-                      onChange={(e) => setFechaOperacion(e.target.value)}
-                      className="w-full bg-slate-50 px-2 py-1 rounded-lg border border-slate-200 font-bold text-xs text-slate-800"
-                    />
-                    {fechaOperacion !== todayIso && (
-                      <button
-                        type="button"
-                        onClick={() => setFechaOperacion(todayIso)}
-                        className="px-2 py-1 rounded-lg bg-emerald-800 text-white text-[10px] font-bold shrink-0"
-                      >
-                        Hoy
-                      </button>
-                    )}
-                  </div>
+                {/* 1. Fecha automática del sistema (solo lectura) */}
+                <div className="px-2.5 py-1.5 flex items-center justify-between text-xs text-slate-600">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase">Fecha actual</span>
+                  <span className="font-bold text-slate-800 tabular-nums">{formatFechaAR(fechaOperacion)}</span>
                 </div>
 
                 {/* 2. Dólar de Referencia & Candado en Sidebar (Solo Modo Admin / Gestión) */}
@@ -2099,30 +2080,15 @@ export default function App() {
       {/* CONTENIDO PRINCIPAL */}
       <div className="flex-1 min-w-0 flex flex-col max-w-full pt-0">
         <header className="hidden md:flex bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 h-12 items-center justify-between gap-2 sticky top-0 z-30 shadow-xs max-w-full overflow-visible transition-all">
-          {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): FECHA, DÓLAR Y MAG (estilo neutro homogéneo) */}
-          <div className="flex items-center gap-2 shrink-0 min-w-0">
-            {/* 1. SELECTOR DE FECHA DE OPERACIÓN */}
-            <div className="h-8 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 shrink-0 inline-flex items-center gap-1.5 text-xs font-medium">
-              <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              <input
-                id="global-fecha-operacion"
-                type="date"
-                value={fechaOperacion}
-                onChange={(e) => setFechaOperacion(e.target.value)}
-                className="bg-transparent h-6 px-1 rounded-lg font-bold text-xs text-slate-800 focus:outline-none"
-                title="Fecha de Operación de Campo"
-              />
-              {fechaOperacion !== todayIso && (
-                <button
-                  type="button"
-                  onClick={() => setFechaOperacion(todayIso)}
-                  className="h-5 px-1.5 rounded bg-slate-800 text-white text-[10px] font-bold hover:bg-slate-900 transition cursor-pointer"
-                  title="Volver a la fecha de hoy"
-                >
-                  Hoy
-                </button>
-              )}
-            </div>
+          {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): FECHA AUTOMÁTICA, DÓLAR Y MAG */}
+          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+            {/* 1. FECHA ACTUAL DEL SISTEMA (SOLO LECTURA, SIN INPUT NI BORDE) */}
+            <span
+              className="text-xs font-bold text-slate-600 tabular-nums select-none whitespace-nowrap px-1"
+              title="Fecha automática del sistema"
+            >
+              {formatFechaAR(fechaOperacion)}
+            </span>
 
             {/* 2. COTIZACIÓN DÓLAR COMPACTA (Solo Modo Admin / Gestión) */}
             {isEconomicMode && (
