@@ -1290,7 +1290,7 @@ export default function CopilotoSanJoseDrawer({
           })),
         },
         context: liveContext,
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
       });
 
       // 4) Guardar respuesta de la IA en Supabase

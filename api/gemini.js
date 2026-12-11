@@ -272,9 +272,9 @@ export default async function handler(req, res) {
     });
   }
 
-  // 9. Ejecución con Google Gemini (Modelos Flash y Fallback Resiliente ante HTTP 429)
-  const requestedModel = payload.model || 'gemini-2.5-flash';
-  const fallbackModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  // 9. Ejecución con Google Gemini (Cadena Flash Resiliente + Auto-descubrimiento ante HTTP 404)
+  const requestedModel = payload.model || 'gemini-3.5-flash-lite';
+  const fallbackModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   const models = [requestedModel, ...fallbackModels].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );
@@ -390,6 +390,57 @@ export default async function handler(req, res) {
           break;
         }
       }
+    }
+  }
+
+  // Fallback dinámico: si todos los modelos de la lista devolvieron 404,
+  // consultar /v1beta/models para descubrir un modelo Flash activo con generateContent y reintentar.
+  if (lastStatus === 404) {
+    try {
+      const listRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+      );
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        const discovered = (listData.models || [])
+          .filter(
+            (m) =>
+              Array.isArray(m.supportedGenerationMethods) &&
+              m.supportedGenerationMethods.includes('generateContent') &&
+              String(m.name || '').toLowerCase().includes('flash')
+          )
+          .map((m) => String(m.name).replace(/^models\//, ''))
+          .filter((name) => !models.includes(name));
+
+        if (discovered.length > 0) {
+          const autoModel = discovered[0];
+          console.warn(`[api/gemini] Auto-descubrimiento tras 404: reintentando con ${autoModel}...`);
+          const retryRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${autoModel}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-goog-api-key': apiKey,
+              },
+              body: payloadString,
+            }
+          );
+          if (retryRes.ok) {
+            const data = await retryRes.json();
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            return res.status(200).json(data);
+          }
+          lastStatus = retryRes.status;
+          try {
+            const errJson = await retryRes.json();
+            lastErrorMessage = errJson.error?.message || lastErrorMessage;
+            lastErrorDetails = errJson.error || lastErrorDetails;
+          } catch {}
+        }
+      }
+    } catch (discErr) {
+      console.warn('[api/gemini] Error en auto-descubrimiento de modelos:', discErr?.message);
     }
   }
 

@@ -25,10 +25,10 @@ export {
   guardarPresupuestoEnCatalogo,
 };
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const GEMINI_PRO_MODEL = 'gemini-2.5-flash';
-export const GEMINI_LITE_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
-export const RESILIENT_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_PRO_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_LITE_FALLBACK_MODEL = 'gemini-2.5-flash';
+export const RESILIENT_MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
 export const PREFERRED_FLASH_MODELS = RESILIENT_MODELS;
 
 /**
@@ -417,7 +417,7 @@ export async function callGeminiApi({
   }
 
   const cleanApiKey = apiKey ? apiKey.trim() : '';
-  const fallbackList = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const fallbackList = ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
   const modelsToTry = [model || DEFAULT_GEMINI_MODEL, ...fallbackList].filter(
     (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
   );
@@ -525,8 +525,8 @@ export async function callGeminiApi({
 
         clearTimeout(timeoutId);
 
-        // Si responde 429 (cuota) saltar de inmediato al modelo fallback; si es 503 reintentar 1 vez rápido
-        if (res.status === 503 || res.status === 429) {
+        // Si responde 404/429 saltar de inmediato al modelo fallback; si es 503 reintentar 1 vez rápido
+        if (res.status === 404 || res.status === 503 || res.status === 429) {
           if (res.status === 503 && attempt < MAX_RETRIES_PER_MODEL) {
             console.warn(
               `[geminiService] HTTP 503 en modelo ${currentModel}. Reintento ${attempt + 1}/${MAX_RETRIES_PER_MODEL} en ${RETRY_WAIT_MS}ms...`
@@ -5191,7 +5191,7 @@ export async function enviarMensajeCopilotoSanJose({
     return contents;
   };
 
-  // Invocar Gemini 2.5 Flash con fallback automático a gemini-2.5-flash-lite + contexto reducido ante HTTP 429
+  // Invocar Gemini 3.5 Flash Lite con fallback automático a gemini-2.5-flash + contexto reducido ante HTTP 429/404
   let rawResponse;
   try {
     rawResponse = await callGeminiApi({
@@ -5204,13 +5204,14 @@ export async function enviarMensajeCopilotoSanJose({
     });
   } catch (err) {
     const errStr = String(err?.message || err || '').toLowerCase();
-    const isQuotaErr =
+    const isRecoverable =
       errStr.includes('429') ||
+      errStr.includes('404') ||
       errStr.includes('quota') ||
       errStr.includes('límite temporal') ||
       errStr.includes('resource_exhausted');
-    if (isQuotaErr) {
-      console.warn('[Copiloto] Reintentando con gemini-2.5-flash-lite y contexto reducido...');
+    if (isRecoverable) {
+      console.warn('[Copiloto] Reintentando con gemini-2.5-flash y contexto reducido...');
       const compactPrompt = construirContextoSanJoseVivo(context, { ultraCompact: true });
       rawResponse = await callGeminiApi({
         systemPrompt: compactPrompt,
