@@ -406,6 +406,24 @@ export const DURACIONES_TAREA = [
 ];
 
 /**
+ * Limpia TODAS las etiquetas técnicas internas de una tarea ([TIPO:...], [CAL:...], [AMBITO:...],
+ * [PLAZO:...], [DUR:...] y cualquier otra etiqueta [CLAVE:valor] en mayúsculas) para que nunca
+ * aparezcan corchetes ni metadatos crudos en PDFs o vistas de lectura.
+ * @param {string} text
+ * @returns {string}
+ */
+export function cleanTaskDescription(text) {
+  if (text === null || text === undefined) return '';
+  return String(text)
+    .replace(/\[(?:TIPO|CAL|AMBITO|ÁMBITO|PLAZO|DUR|VENTANA|EQUIPO)\s*:[^\]]*\]/gi, '')
+    .replace(/\[[A-ZÁÉÍÓÚÑ_]{2,}\s*:[^\]]*\]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * Extrae metadatos estructurados (tipo_registro, agendar_calendario, plazo_compra,
  * ambito_ejecucion, duracion_estimada, observacionesLimpias) desde `tareas_campo.observaciones`.
  */
@@ -444,14 +462,7 @@ export function parseTareaMeta(tarea) {
 
   const duracion_estimada = durMatch ? durMatch[1].trim() : '';
   const plazo_compra = plazoMatch ? plazoMatch[1].trim() : '';
-  const observacionesLimpias = obsRaw
-    .replace(/\[TIPO:[^\]]+\]/gi, '')
-    .replace(/\[CAL:(?:SI|NO)\]/gi, '')
-    .replace(/\[PLAZO:[^\]]+\]/gi, '')
-    .replace(/\[AMBITO:[^\]]+\]/gi, '')
-    .replace(/\[DUR:[^\]]+\]/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  const observacionesLimpias = cleanTaskDescription(obsRaw);
 
   return {
     tipo_registro,
@@ -592,6 +603,7 @@ export default {
   AMBITOS_TAREA,
   DURACIONES_TAREA,
   parseTareaMeta,
+  cleanTaskDescription,
   encodeTareaObservaciones,
   getDecisionAgingStatus,
   parseSiembraVentana,

@@ -25,6 +25,7 @@ import {
   Calendar,
   CheckCircle2,
 } from 'lucide-react';
+import { cleanTaskDescription } from '../utils/dateHelper';
 import {
   planificarDiaCuadrilla,
   sugerirCuadrillaOptima,
@@ -193,7 +194,7 @@ export default function CuadrillaPlannerModal({
           ubicacion: t.potrero_numero ? `Potrero #${t.potrero_numero}` : t.infraestructura_nombre || 'Casco / General',
           lat,
           lng,
-          observaciones: t.observaciones || '',
+          observaciones: cleanTaskDescription(t.observaciones),
           responsable: t.responsable || 'Cuadrilla',
         });
       });

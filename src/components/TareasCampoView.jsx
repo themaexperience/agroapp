@@ -47,15 +47,17 @@ import {
   TIPOS_REGISTRO_CUADERNO,
   DURACIONES_TAREA,
   parseTareaMeta,
+  cleanTaskDescription,
   encodeTareaObservaciones,
   getDecisionAgingStatus,
 } from '../utils/dateHelper';
-import { exportarHojaTareasPDF, drawSanJosePdfHeader } from '../utils/pdfHelper';
+import { drawSanJosePdfHeader } from '../utils/pdfHelper';
 import { transcribirHojaCuadernoVeterinarioIA } from '../lib/geminiService';
 import { aplicarMovimientoRodeos } from '../utils/rodeoMovimientos';
 import { calcRodeoCabezas } from '../utils/rodeoHelpers';
 import { confirmAction } from './ConfirmDialog';
 import TareaQuickViewModal from './TareaQuickViewModal.jsx';
+import HojaTareasPdfModal from './HojaTareasPdfModal.jsx';
 
 export const CATEGORIAS_TAREA = [
   'Aguadas',
@@ -119,6 +121,7 @@ export default function TareasCampoView({
   const [saving, setSaving] = useState(false);
   const [showNewForm, setShowNewForm] = useState(false);
   const [quickViewTarea, setQuickViewTarea] = useState(null);
+  const [showHojaPdfModal, setShowHojaPdfModal] = useState(false);
   const [openRowMenuId, setOpenRowMenuId] = useState(null);
   const [editingTarea, setEditingTarea] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -1490,22 +1493,12 @@ export default function TareasCampoView({
                     type="button"
                     onClick={() => {
                       setShowTareasAcciones(false);
-                      exportarHojaTareasPDF(tareasFiltradas, {
-                        periodoLabel: `Hoja de Trabajo (${
-                          filterHorizonte === 'SEMANAL'
-                            ? 'Planificación Semanal'
-                            : filterHorizonte === 'MENSUAL'
-                            ? 'Planificación Mensual'
-                            : 'Listado Operativo'
-                        })`,
-                        fechaOperacion,
-                        notify,
-                      });
+                      setShowHojaPdfModal(true);
                     }}
                     className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 text-slate-700 hover:text-emerald-900 font-semibold flex items-center gap-2"
                   >
                     <FileDown className="w-4 h-4 text-emerald-600" />
-                    📄 Exportar Hoja de Tareas (PDF)
+                    📄 Exportar Hoja (PDF)
                   </button>
 
                   <button
@@ -1690,23 +1683,11 @@ export default function TareasCampoView({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    exportarHojaTareasPDF(tareasFiltradas, {
-                      periodoLabel: `Hoja de Trabajo (${
-                        filterHorizonte === 'SEMANAL'
-                          ? 'Planificación Semanal'
-                          : filterHorizonte === 'MENSUAL'
-                          ? 'Planificación Mensual'
-                          : 'Listado Operativo'
-                      })`,
-                      fechaOperacion,
-                      notify,
-                    })
-                  }
+                  onClick={() => setShowHojaPdfModal(true)}
                   className="flex-1 sm:flex-initial px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                 >
                   <FileDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>Exportar PDF</span>
+                  <span>Exportar Hoja (PDF)</span>
                 </button>
 
                 <button
@@ -4004,6 +3985,15 @@ export default function TareasCampoView({
       })()}
 
       {/* FICHA DE VISTA RÁPIDA DE TAREA (LECTURA -> COMPLETAR / APLAZAR / GCAL / EDITAR) */}
+      {/* MODAL DE FILTRADO PREVIO: PREPARAR HOJA DE TRABAJO PDF (ECO-IMPRESIÓN) */}
+      <HojaTareasPdfModal
+        open={showHojaPdfModal}
+        tareas={tareas}
+        fechaOperacion={fechaOperacion}
+        onClose={() => setShowHojaPdfModal(false)}
+        notify={notify}
+      />
+
       {quickViewTarea && (
         <TareaQuickViewModal
           tarea={quickViewTarea}
@@ -4237,9 +4227,13 @@ export default function TareasCampoView({
                   <textarea
                     rows={4}
                     placeholder="Instrucciones operativas detalladas, materiales o justificación técnica agronómica..."
-                    value={editingTarea.observaciones || ''}
+                    value={
+                      editingTarea.observacionesLimpias !== undefined
+                        ? editingTarea.observacionesLimpias
+                        : parseTareaMeta(editingTarea).observacionesLimpias
+                    }
                     onChange={(e) =>
-                      setEditingTarea({ ...editingTarea, observaciones: e.target.value })
+                      setEditingTarea({ ...editingTarea, observacionesLimpias: e.target.value })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-700"
                   />
@@ -4251,7 +4245,7 @@ export default function TareasCampoView({
                       href={buildGoogleCalendarUrl({
                         title: `San José · ${editingTarea.titulo}`,
                         fecha: editingTarea.fecha_limite,
-                        details: `Tarea: ${editingTarea.titulo}\nCategoría: ${editingTarea.categoria || 'General'}\nPrioridad: ${editingTarea.prioridad || 'Media'}\nPotrero: ${editingTarea.potrero_numero ? `Potrero ${editingTarea.potrero_numero}` : 'General'}\nResponsable: ${editingTarea.responsable || 'A designar'}\nInstrucciones: ${editingTarea.observaciones || ''}\nEstablecimiento San José · Agroganadera Rincón del Sur S.A.`,
+                        details: `Tarea: ${editingTarea.titulo}\nCategoría: ${editingTarea.categoria || 'General'}\nPrioridad: ${editingTarea.prioridad || 'Media'}\nPotrero: ${editingTarea.potrero_numero ? `Potrero ${editingTarea.potrero_numero}` : 'General'}\nResponsable: ${editingTarea.responsable || 'A designar'}\nInstrucciones: ${cleanTaskDescription(editingTarea.observacionesLimpias !== undefined ? editingTarea.observacionesLimpias : editingTarea.observaciones)}\nEstablecimiento San José · Agroganadera Rincón del Sur S.A.`,
                         location: 'Establecimiento San José, Las Flores, Pcia. de Buenos Aires',
                       })}
                       target="_blank"

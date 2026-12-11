@@ -37,6 +37,8 @@ const requiredFiles = [
   'src/lib/pdfReportBuilder.js',
   'src/utils/geoParser.js',
   'src/utils/pdfHelper.js',
+  'src/utils/pdfTheme.js',
+  'src/components/HojaTareasPdfModal.jsx',
   'src/utils/pdfSlicer.js',
   'src/utils/offlineQueue.js',
   'src/utils/dolarHistorico.js',

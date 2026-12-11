@@ -42,6 +42,7 @@ import {
   formatRangoProveedorAR,
   parseTareaMeta,
   parseSiembraVentana,
+  cleanTaskDescription,
 } from '../utils/dateHelper';
 import {
   getSanJoseLogoDataUrl,
@@ -2697,9 +2698,9 @@ export default function CalendarioSanitarioView({
                       )}
                     </div>
 
-                    {item.observaciones && (
+                    {cleanTaskDescription(item.observaciones) && (
                       <p className="text-[11px] text-slate-500 italic mt-2 border-t border-slate-800/80 pt-2 line-clamp-2">
-                        {item.observaciones}
+                        {cleanTaskDescription(item.observaciones)}
                       </p>
                     )}
                   </div>
