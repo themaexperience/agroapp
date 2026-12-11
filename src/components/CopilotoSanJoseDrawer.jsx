@@ -868,6 +868,7 @@ const MESA_IA_PRESETS = [
 export default function CopilotoSanJoseDrawer({
   isOpen = false,
   onClose,
+  onOpenCargaRapida,
   initialTab = 'chat',
   potreros = [],
   rodeos = [],
@@ -3055,6 +3056,18 @@ DATOS EN VIVO DE ESTABLECIMIENTO SAN JOSÉ:
               </span>
             )}
           </button>
+
+          {onOpenCargaRapida && (
+            <button
+              type="button"
+              onClick={onOpenCargaRapida}
+              className="ml-auto px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-amber-400/20 text-amber-200 hover:text-amber-100 border border-white/10 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+              title="Abrir menú de Carga Rápida (atajo Ctrl+J / Cmd+J)"
+            >
+              <span>⚡</span>
+              <span className="hidden sm:inline">Carga Rápida</span>
+            </button>
+          )}
         </div>
 
         {/* Selector de pestañas móvil (< md) en Modo Full IA */}

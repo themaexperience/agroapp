@@ -1151,12 +1151,15 @@ export default function App() {
     };
   }, [activeTab, mobileMenuOpen, showCopilotoModal, showCuadrillaModal, showCargaRapidaModal, showPinModal]);
 
-  // Atajo de teclado global: Ctrl + K / Cmd + K para abrir/cerrar Copiloto IA desde cualquier pantalla
+  // Atajos de teclado globales: Ctrl+K / Cmd+K (Copiloto IA) y Ctrl+J / Cmd+J (Carga Rápida)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowCopilotoModal((prev) => !prev);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setShowCargaRapidaModal((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -1582,22 +1585,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Acceso discreto: Carga Rápida */}
-              <div className="px-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    openModal('carga_rapida');
-                  }}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer border border-slate-200/90"
-                  title="Abrir atajos de carga rápida: Facturas, Movimiento de Hacienda o Tarea"
-                >
-                  <Zap className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Carga Rápida</span>
-                </button>
-              </div>
-
               {/* Lista de Secciones (1 palabra con icono y badge) */}
               <div className="p-3 space-y-1">
                 <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
@@ -1944,19 +1931,6 @@ export default function App() {
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-800' : ''}`}
               />
-            </button>
-          </div>
-
-          {/* Acceso discreto: Carga Rápida */}
-          <div className="px-3 pt-3">
-            <button
-              type="button"
-              onClick={() => openModal('carga_rapida')}
-              className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-98 cursor-pointer border border-slate-200/90"
-              title="Abrir atajos de carga rápida: Facturas, Movimiento de Hacienda o Tarea"
-            >
-              <Zap className="w-3.5 h-3.5 text-amber-600" />
-              <span>Carga Rápida</span>
             </button>
           </div>
 
@@ -2977,6 +2951,10 @@ export default function App() {
           isOpen={true}
           initialTab={copilotoInitialTab}
           onClose={() => setShowCopilotoModal(false)}
+          onOpenCargaRapida={() => {
+            setShowCopilotoModal(false);
+            openModal('carga_rapida');
+          }}
           potreros={potreros}
           rodeos={rodeos}
           tareas={tareas}
