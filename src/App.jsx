@@ -67,6 +67,11 @@ import AppStateProvider, {
 } from './context/AppStateContext';
 import { getOfflineQueueCount, processOfflineQueue } from './utils/offlineQueue';
 import { INFRAESTRUCTURA_OFICIAL } from './data/infraestructuraOficial';
+import {
+  getCampanaProductiva,
+  itemBelongsToCampana,
+  getLocalTodayIso,
+} from './utils/dateHelper';
 
 function calcRodeoHeads(r) {
   if (!r) return 0;
@@ -255,6 +260,29 @@ export default function App() {
     }
   });
   const [showCopilotoModal, setShowCopilotoModal] = useState(false);
+  const [copilotoInitialTab, setCopilotoInitialTab] = useState('chat'); // 'chat' | 'mesa'
+
+  // Selector Global de Campaña / Ejercicio Productivo (01/09 al 31/08)
+  const campanaActualSistema = getCampanaProductiva(getLocalTodayIso());
+  const [campanaGlobal, setCampanaGlobal] = useState(() => {
+    try {
+      return localStorage.getItem('sanjose_campana_activa') || campanaActualSistema;
+    } catch {
+      return campanaActualSistema;
+    }
+  });
+
+  const handleChangeCampanaGlobal = useCallback((nuevaCampana) => {
+    setCampanaGlobal(nuevaCampana);
+    try {
+      localStorage.setItem('sanjose_campana_activa', nuevaCampana);
+    } catch {}
+  }, []);
+
+  const openCopilotoTab = useCallback((tab = 'chat') => {
+    setCopilotoInitialTab(tab);
+    setShowCopilotoModal(true);
+  }, []);
   const [showCuadrillaModal, setShowCuadrillaModal] = useState(false);
   const [cuadrillaModalMode, setCuadrillaModalMode] = useState('GANADERA');
   const [cuadrillaInitialView, setCuadrillaInitialView] = useState('seleccion');
@@ -2403,8 +2431,39 @@ export default function App() {
             )}
           </div>
 
-          {/* GRUPO DERECHA (MODOS Y ASISTENTE): TOGGLE PRODUCCIÓN/ADMIN, SANDBOX, COPILOTO IA */}
+          {/* GRUPO DERECHA (MODOS Y ASISTENTE): CAMPAÑA GLOBAL, TOGGLE PRODUCCIÓN/ADMIN, COPILOTO IA */}
           <div className="flex items-center gap-2 shrink-0">
+            {/* 3.5 SELECTOR GLOBAL DE CAMPAÑA (01/09 - 31/08) */}
+            <div
+              className="h-8 px-2 rounded-xl bg-emerald-50/90 border border-emerald-200/90 shrink-0 inline-flex items-center gap-1 shadow-2xs"
+              title="Ejercicio Productivo y Contable (01/09 al 31/08)"
+            >
+              <Calendar className="w-3.5 h-3.5 text-emerald-700 shrink-0 hidden sm:inline" />
+              <select
+                value={campanaGlobal}
+                onChange={(e) => handleChangeCampanaGlobal(e.target.value)}
+                className="bg-transparent text-xs font-extrabold text-emerald-950 focus:outline-none cursor-pointer pr-0.5"
+              >
+                {Array.from(
+                  new Set([
+                    campanaActualSistema,
+                    campanaGlobal !== 'TODAS' ? campanaGlobal : campanaActualSistema,
+                    '2026/2027',
+                    '2025/2026',
+                    '2024/2025',
+                  ])
+                )
+                  .sort()
+                  .reverse()
+                  .map((c) => (
+                    <option key={c} value={c}>
+                      {c === campanaActualSistema ? `${c} (Activa)` : c}
+                    </option>
+                  ))}
+                <option value="TODAS">Todas las Campañas</option>
+              </select>
+            </div>
+
             {/* 4. SWITCH GLOBAL: PRODUCCIÓN / ADMINISTRACIÓN */}
             <div className="h-8 p-0.5 rounded-xl bg-slate-100 border border-slate-300 shrink-0 inline-flex items-center shadow-2xs">
               <button
@@ -2524,7 +2583,12 @@ export default function App() {
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               appMode={appMode}
-              registrosLluvias={registrosLluvias}
+              campanaGlobal={campanaGlobal}
+              registrosLluvias={
+                campanaGlobal === 'TODAS'
+                  ? registrosLluvias
+                  : registrosLluvias.filter((l) => itemBelongsToCampana(l, campanaGlobal))
+              }
               caminosEstado={caminosEstado}
               onChangeCaminosEstado={handleChangeCaminosEstado}
               onNavigate={navigateTab}
@@ -2538,7 +2602,8 @@ export default function App() {
               }}
               activeCuadrillaRoute={activeCuadrillaRoute}
               onClearCuadrillaRoute={handleClearCuadrillaRoute}
-              onOpenCopiloto={() => openModal('copiloto')}
+              onOpenCopiloto={() => openCopilotoTab('chat')}
+              onOpenMesaIA={() => openCopilotoTab('mesa')}
               onRefresh={fetchAllData}
               notify={notify}
               appMode={appMode}
@@ -2652,6 +2717,7 @@ export default function App() {
               rodeos={rodeos}
               stockInsumos={stockInsumos}
               gastos={gastosCampo}
+              campanaGlobal={campanaGlobal}
               fechaOperacion={fechaOperacion}
               dolarRef={Number(dolarRef) || 1540}
           dolarModoManual={dolarModoManual}
@@ -2669,13 +2735,22 @@ export default function App() {
 
           {appMode === 'admin' && activeTab === 'costos' && (
             <CostosFinanzasView
-              gastos={gastosCampo}
-              ventas={ventasHacienda}
+              gastos={
+                campanaGlobal === 'TODAS'
+                  ? gastosCampo
+                  : gastosCampo.filter((g) => itemBelongsToCampana(g, campanaGlobal))
+              }
+              ventas={
+                campanaGlobal === 'TODAS'
+                  ? ventasHacienda
+                  : ventasHacienda.filter((v) => itemBelongsToCampana(v, campanaGlobal))
+              }
               laboresSiembras={laboresSiembras}
               balancesContables={balancesContables}
               rodeos={rodeos}
               potreros={potreros}
               animales={animales}
+              campanaGlobal={campanaGlobal}
               fechaOperacion={fechaOperacion}
               dolarRef={Number(dolarRef) || 1600}
               blueInfo={blueInfo}
@@ -2693,10 +2768,15 @@ export default function App() {
 
           {appMode === 'admin' && activeTab === 'ventas' && (
             <VentasView
-              ventas={ventasHacienda}
+              ventas={
+                campanaGlobal === 'TODAS'
+                  ? ventasHacienda
+                  : ventasHacienda.filter((v) => itemBelongsToCampana(v, campanaGlobal))
+              }
               rodeos={rodeos}
               potreros={potreros}
               animales={animales}
+              campanaGlobal={campanaGlobal}
               dolarRef={Number(dolarRef) || 1600}
               fechaOperacion={fechaOperacion}
               notify={notify}
@@ -2786,6 +2866,9 @@ export default function App() {
           dolarModoManual={dolarModoManual}
           preciosHacienda={preciosHacienda}
               fechaOperacion={fechaOperacion}
+              campanaGlobal={campanaGlobal}
+              onChangeCampanaGlobal={handleChangeCampanaGlobal}
+              onOpenMesaIA={() => openCopilotoTab('mesa')}
               navContext={navContext}
               onClearNavContext={handleClearNavContext}
               onRefresh={fetchAllData}
@@ -2929,6 +3012,7 @@ export default function App() {
       {showCopilotoModal && (
         <CopilotoSanJoseDrawer
           isOpen={true}
+          initialTab={copilotoInitialTab}
           onClose={() => setShowCopilotoModal(false)}
           potreros={potreros}
           rodeos={rodeos}

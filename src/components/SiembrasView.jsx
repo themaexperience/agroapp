@@ -268,6 +268,7 @@ export default function SiembrasView({
   potreros = [],
   fechaOperacion = '',
   dolarRef = 1600,
+  campanaGlobal = 'TODAS',
   onNavigate,
   navContext = null,
   onClearNavContext,
@@ -279,8 +280,11 @@ export default function SiembrasView({
   const todayIso = fechaOperacion || new Date().toISOString().slice(0, 10);
   const showMoney = isAdmin && appMode !== 'produccion';
 
-  // Filtros de la vista principal
-  const [campanaFilter, setCampanaFilter] = useState('TODAS');
+  // Filtros de la vista principal (sincronizado con Selector Global de Campaña)
+  const [campanaFilter, setCampanaFilter] = useState(campanaGlobal || 'TODAS');
+  useEffect(() => {
+    if (campanaGlobal) setCampanaFilter(campanaGlobal);
+  }, [campanaGlobal]);
   const [estadoFilter, setEstadoFilter] = useState('TODOS');
   const [searchQuery, setSearchQuery] = useState('');
   const [mostrarHistoricas, setMostrarHistoricas] = useState(false);

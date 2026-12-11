@@ -92,6 +92,8 @@ export default function TableroInicioView({
   activeCuadrillaRoute = null,
   onClearCuadrillaRoute,
   onOpenCopiloto,
+  onOpenMesaIA,
+  campanaGlobal = '2026/2027',
   onRefresh,
   notify,
 }) {
@@ -1424,16 +1426,27 @@ export default function TableroInicioView({
             <div>
               <div className="flex items-center gap-2">
                 <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-extrabold uppercase tracking-wider">
-                  Ejercicio Ganadero 01/08/2026 – 31/07/2027
+                  Ejercicio Productivo {campanaGlobal === 'TODAS' ? 'Histórico' : `${campanaGlobal} (01/09 – 31/08)`}
                 </span>
               </div>
               <h3 className="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">
-                Indicadores Macro de Campaña (Ago 2026 – Jul 2027)
+                Indicadores Macro de Campaña ({campanaGlobal === 'TODAS' ? 'Todas' : `Sep – Ago ${campanaGlobal}`})
               </h3>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenMesaIA && (
+              <button
+                type="button"
+                onClick={onOpenMesaIA}
+                className="px-3.5 py-2 rounded-xl bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                title="Abrir Comité Técnico Multidisciplinario (4 Especialistas IA)"
+              >
+                <span>🧠</span>
+                <span>Mesa de Decisiones IA</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowSimulador(!showSimulador)}

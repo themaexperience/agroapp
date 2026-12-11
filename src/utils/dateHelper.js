@@ -246,10 +246,87 @@ export function getLocalTodayIso() {
   return new Date(now.getTime() - offset).toISOString().slice(0, 10);
 }
 
+/**
+ * Calcula la Campaña Productiva / Ejercicio Contable (01/09/AAAA al 31/08/(AAAA+1)).
+ * Ej: '2026-09-01' -> '2026/2027', '2027-08-31' -> '2026/2027', '2026-08-31' -> '2025/2026'.
+ */
+export function getCampanaProductiva(fechaIso) {
+  const raw = String(fechaIso || getLocalTodayIso()).trim();
+  let year = NaN;
+  let month = NaN;
+
+  if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    year = parseInt(raw.slice(0, 4), 10);
+    month = parseInt(raw.slice(5, 7), 10);
+  } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(raw)) {
+    const [, m, y] = raw.split('/');
+    year = parseInt(y, 10);
+    month = parseInt(m, 10);
+  } else {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      year = d.getFullYear();
+      month = d.getMonth() + 1;
+    }
+  }
+
+  if (Number.isNaN(year) || Number.isNaN(month)) {
+    const now = new Date();
+    year = now.getFullYear();
+    month = now.getMonth() + 1;
+  }
+
+  return month >= 9 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
+}
+
+/**
+ * Devuelve el rango de fechas (01/09 al 31/08) de una campaña 'AAAA/(AAAA+1)'.
+ */
+export function getCampanaDateRange(campana = '2026/2027') {
+  const parts = String(campana || '').split('/');
+  const yStart = parseInt(parts[0], 10);
+  if (Number.isNaN(yStart)) {
+    return { desde: '', hasta: '', label: 'Todas las campañas' };
+  }
+  const yEnd = yStart + 1;
+  return {
+    desde: `${yStart}-09-01`,
+    hasta: `${yEnd}-08-31`,
+    label: `01/09/${yStart} – 31/08/${yEnd}`,
+  };
+}
+
+/**
+ * Evalúa si un registro (gasto, venta, lluvia, siembra, movimiento) pertenece a la campaña productiva indicada.
+ */
+export function itemBelongsToCampana(item, targetCampana) {
+  if (!targetCampana || targetCampana === 'TODAS') return true;
+  if (!item) return false;
+  if (item.campana && String(item.campana).trim() !== '') {
+    return String(item.campana).trim() === targetCampana;
+  }
+  const fecha = item.fecha || item.fecha_operacion || item.created_at;
+  if (!fecha) return true;
+  return getCampanaProductiva(fecha) === targetCampana;
+}
+
+/**
+ * Devuelve la campaña siguiente a una dada (ej. '2026/2027' -> '2027/2028').
+ */
+export function getNextCampana(campana = '2026/2027') {
+  const yStart = parseInt(String(campana || '').split('/')[0], 10);
+  if (Number.isNaN(yStart)) return '2027/2028';
+  return `${yStart + 1}/${yStart + 2}`;
+}
+
 export default {
   formatFechaAR,
   formatFechaHoraCorteAR,
   getLocalTodayIso,
+  getCampanaProductiva,
+  getCampanaDateRange,
+  itemBelongsToCampana,
+  getNextCampana,
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,

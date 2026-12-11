@@ -51,7 +51,13 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatFechaAR } from '../utils/dateHelper';
+import {
+  formatFechaAR,
+  getCampanaProductiva,
+  getCampanaDateRange,
+  getNextCampana,
+  itemBelongsToCampana,
+} from '../utils/dateHelper';
 import {
   getSanJoseLogoDataUrl,
   drawSanJosePdfHeader,
@@ -111,12 +117,18 @@ export default function InformesEjecutivosView({
   tareas = [],
   fechaOperacion,
   dolarRef = 1540,
+  campanaGlobal = '2026/2027',
+  onChangeCampanaGlobal,
+  onOpenMesaIA,
   onRefresh,
   notify,
   navContext = null,
   onClearNavContext = () => {},
 }) {
   const tc = Number(dolarRef) > 0 ? Number(dolarRef) : 1540;
+  const [showCierreEjercicioModal, setShowCierreEjercicioModal] = useState(false);
+  const [cierreArchivarAnuales, setCierreArchivarAnuales] = useState(true);
+  const [cerrandoEjercicio, setCerrandoEjercicio] = useState(false);
 
   // Control de Solapa Activa de Informes
   const [activeSubTab, setActiveSubTab] = useState(() => {
@@ -547,34 +559,28 @@ export default function InformesEjecutivosView({
   // TABLERO DE EFICIENCIA GANADERA & COSTO OPERATIVO UNITARIO (100% AUTOMÁTICO)
   // =========================================================================
   const HA_UTILES_SAN_JOSE = 1653;
-  const [campanaEficiencia, setCampanaEficiencia] = useState('2026/2027');
+  const [campanaEficiencia, setCampanaEficiencia] = useState(
+    campanaGlobal && campanaGlobal !== 'TODAS' ? campanaGlobal : '2026/2027'
+  );
+  useEffect(() => {
+    if (campanaGlobal && campanaGlobal !== 'TODAS') {
+      setCampanaEficiencia(campanaGlobal);
+    }
+  }, [campanaGlobal]);
   const [incluirInfraestructuraMayor, setIncluirInfraestructuraMayor] = useState(false);
   const [auditoriaIaLoading, setAuditoriaIaLoading] = useState(false);
   const [auditoriaIaResult, setAuditoriaIaResult] = useState(null);
 
   // Campaña comparativa anterior
   const campanaAnterior = useMemo(() => {
-    if (campanaEficiencia === '2026/2027') return '2025/2026';
-    if (campanaEficiencia === '2025/2026') return '2024/2025';
-    return '2023/2024';
+    const yStart = parseInt(String(campanaEficiencia || '2026/2027').split('/')[0], 10);
+    if (!Number.isNaN(yStart)) return `${yStart - 1}/${yStart}`;
+    return '2025/2026';
   }, [campanaEficiencia]);
 
-  // Helper para asignar cualquier movimiento a su campaña correspondiente
+  // Helper central basado en Ejercicio Productivo y Contable (01/09 al 31/08)
   const matchCampana = useCallback((item, targetCampana) => {
-    if (!item) return false;
-    if (item.campana) {
-      return String(item.campana).trim() === targetCampana;
-    }
-    const fecha = item.fecha || item.fecha_operacion || item.created_at;
-    if (!fecha) {
-      return targetCampana === '2026/2027';
-    }
-    const dStr = String(fecha).trim();
-    const year = parseInt(dStr.slice(0, 4), 10);
-    const month = parseInt(dStr.slice(5, 7), 10);
-    if (isNaN(year)) return targetCampana === '2026/2027';
-    const camp = month >= 7 ? `${year}/${year + 1}` : `${year - 1}/${year}`;
-    return camp === targetCampana;
+    return itemBelongsToCampana(item, targetCampana);
   }, []);
 
   // Helper seguro para convertir el ingreso de una liquidación a USD (evitando tratar ARS como USD)
@@ -1534,6 +1540,16 @@ Datos en vivo de San José:
 
             <button
               type="button"
+              onClick={() => setShowCierreEjercicioModal(true)}
+              className="no-print px-3.5 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 text-xs font-black flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              title="Guardar snapshot histórico del ejercicio (31/08) e iniciar nueva campaña"
+            >
+              <Calendar className="w-4 h-4 text-amber-700" />
+              <span>Cerrar Ejercicio (31/08)</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => window.print()}
               className="no-print px-4 py-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
               title="Imprimir o guardar en PDF el reporte ejecutivo de la vista activa"
@@ -1575,15 +1591,18 @@ Datos en vivo de San José:
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('mesa_ia')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 ${
-            activeSubTab === 'mesa_ia'
-              ? 'bg-emerald-950 text-emerald-300 shadow-md ring-1 ring-emerald-500/30'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-          }`}
+          onClick={() => {
+            if (onOpenMesaIA) {
+              onOpenMesaIA();
+            } else {
+              setActiveSubTab('mesa_ia');
+            }
+          }}
+          className="px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 shadow-xs cursor-pointer"
+          title="Abrir Mesa de Decisiones IA (4 Especialistas) en el Copiloto"
         >
-          <Bot className="w-4 h-4 text-emerald-400" />
-          <span>🧠 Mesa de Decisiones IA</span>
+          <Bot className="w-4 h-4 text-amber-300" />
+          <span>🧠 Mesa de Decisiones IA (Copiloto)</span>
         </button>
       </div>
 
@@ -3207,6 +3226,223 @@ Datos en vivo de San José:
       </div>
       </div>
       )}
+
+      {/* ==================================================================== */}
+      {/* MODAL: CERRAR EJERCICIO (31/08) / PUNTO CERO DE CAMPAÑA              */}
+      {/* ==================================================================== */}
+      {showCierreEjercicioModal && (() => {
+        const campanaCerrar = campanaEficiencia || '2026/2027';
+        const siguienteCampana = getNextCampana(campanaCerrar);
+        const rangoInfo = getCampanaDateRange(campanaCerrar);
+
+        const nacimientosCamp = (movimientosHacienda || [])
+          .filter(
+            (m) =>
+              matchCampana(m, campanaCerrar) &&
+              String(m.tipo_movimiento || '').toLowerCase().includes('nacimiento')
+          )
+          .reduce((acc, m) => acc + (Number(m.cantidad_cabezas) || 0), 0);
+
+        const lluviasCampMm = (effectiveLluvias || [])
+          .filter((l) => matchCampana(l, campanaCerrar))
+          .reduce((acc, l) => acc + (Number(l.milimetros) || 0), 0);
+
+        const siembrasAnualesParaArchivar = (laboresSiembras || []).filter((s) => {
+          if (s.vigencia === 'Histórica' || s.archivada || s.archivado) return false;
+          const cult = String(s.cultivo_variedad || '').toLowerCase();
+          // Conservar pasturas perennes activas (festuca, agropiro, alfalfa, pastura consociada, trébol, lotus)
+          const esPerenne =
+            cult.includes('perenne') ||
+            cult.includes('festuca') ||
+            cult.includes('agropiro') ||
+            cult.includes('alfalfa') ||
+            cult.includes('pastura') ||
+            cult.includes('consociad') ||
+            cult.includes('trebol') ||
+            cult.includes('trébol') ||
+            cult.includes('lotus');
+          return !esPerenne;
+        });
+
+        const handleConfirmarCierreEjercicio = async () => {
+          setCerrandoEjercicio(true);
+          try {
+            const snapshotEjercicio = {
+              campana: campanaCerrar,
+              rango: rangoInfo.label,
+              fecha_cierre: fechaOperacion || new Date().toISOString().slice(0, 10),
+              stock_final: resumenEficiencia.cabezasActual,
+              ev_final: resumenEficiencia.evTotalesCampo,
+              ingresos_usd: Math.round(resumenEficiencia.ingresosVentasUsd),
+              gastos_usd: Math.round(resumenEficiencia.costoTotalActual),
+              nacimientos: nacimientosCamp,
+              mortandad: resumenEficiencia.bajasMortandadCampana,
+              lluvias_mm: Math.round(lluviasCampMm),
+              kilos_vendidos: Math.round(resumenEficiencia.kilosProducidos),
+            };
+
+            // 1. Guardar snapshot histórico en localStorage
+            try {
+              const raw = localStorage.getItem('san_jose_cierres_ejercicio');
+              const prev = raw ? JSON.parse(raw) : [];
+              const next = [
+                ...(Array.isArray(prev) ? prev.filter((x) => x.campana !== campanaCerrar) : []),
+                snapshotEjercicio,
+              ];
+              localStorage.setItem('san_jose_cierres_ejercicio', JSON.stringify(next));
+            } catch {}
+
+            // 2. Guardar respaldo histórico en system_snapshots (best-effort)
+            try {
+              await supabase.from('system_snapshots').insert({
+                nombre: `Cierre Ejercicio ${campanaCerrar} (31/08)`,
+                tipo: 'cierre_ejercicio',
+                datos_json: snapshotEjercicio,
+              });
+            } catch (snapErr) {
+              console.warn('Aviso guardando cierre en system_snapshots:', snapErr);
+            }
+
+            // 3. Si el usuario marcó archivar verdeos/anuales, pasar solo cultivos anuales a Histórica
+            // (conservando rodeos actuales, pasturas perennes activas, insumos y caravanas disponibles)
+            if (cierreArchivarAnuales && siembrasAnualesParaArchivar.length > 0) {
+              const idsAnuales = siembrasAnualesParaArchivar.map((s) => s.id).filter(Boolean);
+              if (idsAnuales.length > 0) {
+                await supabase
+                  .from('labores_siembras')
+                  .update({ vigencia: 'Histórica', archivada: true, archivado: true })
+                  .in('id', idsAnuales);
+              }
+            }
+
+            // 4. Cambiar la campaña global activa a la nueva campaña (flujos anuales inician en 0)
+            onChangeCampanaGlobal?.(siguienteCampana);
+            setCampanaEficiencia(siguienteCampana);
+            setShowCierreEjercicioModal(false);
+            notify?.(
+              `✓ Ejercicio ${campanaCerrar} cerrado y guardado. Campaña activa cambiada a ${siguienteCampana} (saldos físicos conservados, flujos anuales en 0).`,
+              'success'
+            );
+            await onRefresh?.({ silent: true });
+          } catch (err) {
+            notify?.(`Error cerrando ejercicio: ${err.message}`, 'error');
+          } finally {
+            setCerrandoEjercicio(false);
+          }
+        };
+
+        return (
+          <div className="no-print fixed inset-0 z-[1100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden">
+              <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-black flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-amber-400" />
+                    Cerrar Ejercicio ({campanaCerrar}) · Punto Cero de Campaña
+                  </h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Período contable y productivo: {rangoInfo.label} → Inicia {siguienteCampana}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={cerrandoEjercicio}
+                  onClick={() => setShowCierreEjercicioModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Vista previa del Snapshot Histórico a guardar ({campanaCerrar})
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Stock Final</div>
+                    <div className="text-base font-black text-slate-900 tabular-nums">
+                      {resumenEficiencia.cabezasActual.toLocaleString('es-AR')} cab.
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-[10px] font-bold text-emerald-800 uppercase">Ingresos Ventas</div>
+                    <div className="text-base font-black text-emerald-950 tabular-nums">
+                      USD {Math.round(resumenEficiencia.ingresosVentasUsd).toLocaleString('es-AR')}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                    <div className="text-[10px] font-bold text-amber-800 uppercase">Gastos OPEX</div>
+                    <div className="text-base font-black text-amber-950 tabular-nums">
+                      USD {Math.round(resumenEficiencia.costoTotalActual).toLocaleString('es-AR')}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase">Nacimientos</div>
+                    <div className="text-base font-black text-slate-900 tabular-nums">
+                      {nacimientosCamp} cab.
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                    <div className="text-[10px] font-bold text-rose-800 uppercase">Mortandad</div>
+                    <div className="text-base font-black text-rose-950 tabular-nums">
+                      {resumenEficiencia.bajasMortandadCampana} cab.
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-sky-50 border border-sky-200">
+                    <div className="text-[10px] font-bold text-sky-800 uppercase">Lluvias</div>
+                    <div className="text-base font-black text-sky-950 tabular-nums">
+                      {Math.round(lluviasCampMm)} mm
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-emerald-950">
+                    ¿Qué se arrastra a la nueva campaña {siguienteCampana}?
+                  </div>
+                  <p className="text-[11px] text-emerald-900 leading-relaxed">
+                    Se conservan intactos los <strong>saldos físicos vigentes</strong> (rodeos actuales, pasturas perennes activas, insumos en depósito y caravanas disponibles). Los tableros de flujos anuales (Ventas, Finanzas, Lluvias) arrancan en <strong>0</strong> para {siguienteCampana}, pudiendo volver a consultar {campanaCerrar} en cualquier momento desde el Selector Global de Campaña.
+                  </p>
+                  <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cierreArchivarAnuales}
+                      onChange={(e) => setCierreArchivarAnuales(e.target.checked)}
+                      className="mt-0.5 rounded border-emerald-400 text-emerald-700"
+                    />
+                    <span className="text-[11px] font-bold text-emerald-950">
+                      Archivar verdeos / cultivos anuales finalizados ({siembrasAnualesParaArchivar.length} lotes) conservando pasturas perennes activas
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={cerrandoEjercicio}
+                  onClick={() => setShowCierreEjercicioModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={cerrandoEjercicio}
+                  onClick={handleConfirmarCierreEjercicio}
+                  className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                >
+                  {cerrandoEjercicio
+                    ? 'Cerrando ejercicio...'
+                    : `Confirmar Cierre ${campanaCerrar} e Iniciar ${siguienteCampana}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

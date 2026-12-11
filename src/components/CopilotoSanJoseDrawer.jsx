@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { jsPDF } from 'jspdf';
 import {
   Bot,
   Send,
@@ -38,12 +39,15 @@ import {
   Printer,
   TrendingUp,
   Compass,
+  Users,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from './ConfirmDialog';
 import { crearSystemSnapshot } from '../utils/systemSnapshots';
+import { drawSanJosePdfHeader } from '../utils/pdfHelper';
 import {
   enviarMensajeCopilotoSanJose,
+  callGeminiApi,
   GEMINI_PRO_MODEL,
   formatGeminiErrorMessage,
   fileToBase64,
@@ -830,9 +834,31 @@ function renderFormattedMessage(contenido, esUser, onAmpliarSvg, onExportPdf) {
   return <div className="space-y-2">{elements}</div>;
 }
 
+const MESA_IA_PRESETS = [
+  {
+    id: 'suplementacion',
+    label: 'Suplementación destete precoz vs. CC',
+    query:
+      'Evaluar conveniencia técnica y económica de aplicar destete precoz y suplementación estratégica en los rodeos con Condición Corporal menor a 2.5 estrellas para asegurar el próximo entore.',
+  },
+  {
+    id: 'rotacion_seca',
+    label: 'Rotación en bajos dulces ante seca',
+    query:
+      'Diseñar un plan de rotación de hacienda y descanso de potreros ante un escenario de déficit hídrico en los bajos dulces de San José, priorizando vientres con cría al pie.',
+  },
+  {
+    id: 'venta_cut',
+    label: 'Venta vacas CUT vs. engorde',
+    query:
+      'Analizar si conviene vender ahora las vacas CUT de rechazo o destinar un potrero de pastura/verdeo para engordarlas 60 a 90 días considerando margen USD/ha y disponibilidad forrajera.',
+  },
+];
+
 export default function CopilotoSanJoseDrawer({
   isOpen = false,
   onClose,
+  initialTab = 'chat',
   potreros = [],
   rodeos = [],
   tareas = [],
@@ -853,6 +879,43 @@ export default function CopilotoSanJoseDrawer({
   onRefresh,
   notify,
 }) {
+  // Pestaña activa dentro del Copiloto: 'chat' (Chat Directo) | 'mesa' (Mesa Técnica 4 Especialistas)
+  const [drawerTab, setDrawerTab] = useState(initialTab === 'mesa' ? 'mesa' : 'chat');
+  const [mesaHistorial, setMesaHistorial] = useState(() => {
+    try {
+      const raw = localStorage.getItem('sanjose_mesa_ia_historial');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [mesaInput, setMesaInput] = useState('');
+  const [mesaLoading, setMesaLoading] = useState(false);
+  const [exportingMesaId, setExportingMesaId] = useState(null);
+  const mesaEndRef = useRef(null);
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setDrawerTab(initialTab === 'mesa' ? 'mesa' : 'chat');
+    }
+  }, [isOpen, initialTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sanjose_mesa_ia_historial', JSON.stringify(mesaHistorial.slice(-20)));
+    } catch {}
+  }, [mesaHistorial]);
+
+  useEffect(() => {
+    if (drawerTab === 'mesa') {
+      setTimeout(() => {
+        mesaEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 80);
+    }
+  }, [mesaHistorial, mesaLoading, drawerTab]);
+
   // Identificador del hilo de conversación continua del Copiloto
   const [selectedTopicoId, setSelectedTopicoId] = useState(null);
 
@@ -2319,6 +2382,483 @@ export default function CopilotoSanJoseDrawer({
 
   if (!isOpen) return null;
 
+  // ============================================================================
+  // MESA DE DECISIONES IA — COMITÉ TÉCNICO MULTIDISCIPLINARIO (CHAT CONTINUO)
+  // ============================================================================
+  async function handleEnviarMesaIA(textoOpcional) {
+    const q = String(textoOpcional !== undefined ? textoOpcional : mesaInput).trim();
+    if (!q || mesaLoading) return;
+
+    // Limpiar el input inmediatamente para experiencia tipo chat
+    setMesaInput('');
+    setMesaLoading(true);
+
+    const turnId = `mesa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nowLabel = new Date().toLocaleString('es-AR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    try {
+      const systemPrompt = `Sos el Consejo Asesor Agropecuario Integral de Establecimiento San José (Agroganadera Rincón del Sur S.A., 2.068 ha en Las Flores, Cuenca del Salado).
+Tu función es responder a la Dirección analizando el planteo simultáneamente desde las 4 perspectivas técnicas del establecimiento, manteniendo coherencia con los dictámenes previos de esta misma sesión cuando el usuario hace repreguntas:
+
+1. 🩺 VETERINARIO SANITARIO (Dr. Sanitario San José):
+   Enfocado en condición corporal (★), mermas tacto-destete, sanidad preventiva, andrología de toros, parición y bienestar animal.
+2. 🌾 INGENIERO AGRÓNOMO FORRAJERO (Ing. Forrajes San José):
+   Enfocado en receptividad (EV/ha), oferta forrajera, descanso de potreros (30-60d verano / 60-90d invierno), pasturas perennes y régimen de lluvias.
+3. 🤠 ENCARGADO DE CAMPO OPERATIVO (Encargado Operativo San José):
+   Enfocado en la viabilidad práctica, disponibilidad de aguadas/molinos, mangas, boyeros eléctricos, personal y estado de caminos.
+4. 💼 EMPRESARIO AGROPECUARIO / FINANCIERO (Dirección Ejecutiva San José):
+   Enfocado en margen neto (USD/ha), costo por cabeza, relación precio ternero vs insumos, costo financiero y liquidez.
+
+REGLAS DE FORMATO:
+- Respondé ÚNICAMENTE en formato JSON estructurado estricto:
+{
+  "resumen_ejecutivo": "Síntesis clara de la respuesta en 2 a 3 líneas",
+  "veterinario": "Dictamen del Veterinario con números y recomendaciones sanitarias",
+  "agronomo": "Dictamen del Ingeniero Agrónomo con pautas forrajeras y de potreros",
+  "encargado": "Dictamen del Encargado con viabilidad operativa, aguadas y logística",
+  "empresario": "Dictamen del Financiero con impacto en USD/ha, caja y márgenes",
+  "consenso_final": "Plan de acción coordinado en 3 a 5 puntos concretos ordenados por prioridad"
+}`;
+
+      const tc = Number(dolarRef) > 0 ? Number(dolarRef) : 1540;
+      const rodeosResumen = (rodeos || [])
+        .slice(0, 14)
+        .map((r) => {
+          const cab = Number(r.cantidad_cabezas ?? r.cabezas ?? r.cantidad ?? 0);
+          const cc = r.condicion_corporal ?? r.cc ?? '-';
+          const pot = r.potrero_nombre || (r.potrero_numero ? `P#${r.potrero_numero}` : '');
+          return `${r.nombre || r.categoria || 'Rodeo'} (${cab} cab, CC:${cc}★${pot ? `, ${pot}` : ''})`;
+        })
+        .join('; ');
+
+      const potrerosResumen = (potreros || [])
+        .slice(0, 12)
+        .map((p) => `P#${p.numero || p.id} (${p.hectareas || p.superficie_ha || 0}ha${p.cultivo_actual ? `, ${p.cultivo_actual}` : ''})`)
+        .join('; ');
+
+      const lluviaTotal = (registrosLluvias || []).reduce(
+        (acc, l) => acc + Number(l.milimetros ?? l.mm ?? 0),
+        0
+      );
+
+      const siembrasActivas = (laboresSiembras || [])
+        .slice(0, 8)
+        .map((s) => `${s.cultivo || s.recurso || 'Lote'} ${s.superficie_ha || s.hectareas || 0}ha (${s.estado || 'Activa'})`)
+        .join('; ');
+
+      const totalGastosUsd = (gastos || []).reduce((acc, g) => {
+        const usd = Number(g.monto_usd || 0);
+        if (usd > 0) return acc + usd;
+        return acc + Number(g.monto || 0) / tc;
+      }, 0);
+
+      const totalVentasUsd = (ventas || []).reduce((acc, v) => {
+        const usd = Number(v.total_usd || v.monto_usd || 0);
+        if (usd > 0) return acc + usd;
+        return acc + Number(v.monto_neto || v.monto_total || v.monto_bruto || 0) / tc;
+      }, 0);
+
+      // Incluir historial reciente de la sesión para permitir repreguntas encadenadas
+      const historialPrevio = mesaHistorial
+        .filter((h) => h.dictamen)
+        .slice(-5)
+        .map(
+          (h, idx) =>
+            `[Turno ${idx + 1}] Pregunta: "${h.pregunta}"\nResumen previo: ${h.dictamen?.resumen_ejecutivo || ''}\nConsenso previo: ${h.dictamen?.consenso_final || ''}`
+        )
+        .join('\n\n');
+
+      const prompt = `${
+        historialPrevio
+          ? `HISTORIAL DE ESTA SESIÓN DEL COMITÉ (tenelo en cuenta para responder esta repregunta con continuidad):\n${historialPrevio}\n\n`
+          : ''
+      }NUEVO PLANTEO DE DIRECCIÓN:
+"${q}"
+
+DATOS EN VIVO DE ESTABLECIMIENTO SAN JOSÉ:
+- Rodeos activos (${(rodeos || []).length}): ${rodeosResumen || 'Sin rodeos cargados'}
+- Potreros destacados: ${potrerosResumen || 'Sin detalle'}
+- Siembras / Verdeos: ${siembrasActivas || 'Sin siembras registradas'}
+- Lluvias acumuladas campaña: ${Math.round(lluviaTotal)} mm
+- Finanzas campaña: Ingresos USD ${Math.round(totalVentasUsd).toLocaleString('es-AR')} · Gastos USD ${Math.round(totalGastosUsd).toLocaleString('es-AR')} · Dólar ref: $${tc}`;
+
+      const res = await callGeminiApi({
+        prompt,
+        systemPrompt,
+        responseJson: true,
+      });
+
+      setMesaHistorial((prev) => [
+        ...prev,
+        {
+          id: turnId,
+          timestamp: nowLabel,
+          pregunta: q,
+          dictamen: res,
+          error: null,
+        },
+      ]);
+    } catch (err) {
+      const msg = formatGeminiErrorMessage(err);
+      setMesaHistorial((prev) => [
+        ...prev,
+        {
+          id: turnId,
+          timestamp: nowLabel,
+          pregunta: q,
+          dictamen: null,
+          error: msg,
+        },
+      ]);
+      notify?.(`Error en Mesa Técnica: ${msg}`, 'error');
+    } finally {
+      setMesaLoading(false);
+    }
+  }
+
+  function handleNuevaSesionMesa() {
+    if (mesaHistorial.length === 0) return;
+    setMesaHistorial([]);
+    try {
+      localStorage.removeItem('sanjose_mesa_ia_historial');
+    } catch {}
+    notify?.('✓ Nueva sesión de Mesa Técnica iniciada.', 'info');
+  }
+
+  async function handleDescargarDictamenPdf(turn) {
+    if (!turn?.dictamen) return;
+    setExportingMesaId(turn.id);
+    try {
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 14;
+      const contentWidth = pageWidth - margin * 2;
+
+      await drawSanJosePdfHeader(doc, {
+        title: 'DICTAMEN — MESA DE DECISIONES IA (COMITÉ TÉCNICO)',
+        subtitle: `Establecimiento San José · Emitido: ${turn.timestamp || fechaOperacion || ''}`,
+        fechaOperacion,
+      });
+
+      let y = 46;
+      const ensureSpace = (needed = 16) => {
+        if (y + needed > pageHeight - 16) {
+          doc.addPage();
+          y = 18;
+        }
+      };
+
+      const addSection = (title, body, fillRgb = null) => {
+        const textStr = String(body || '-').trim();
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        const lines = doc.splitTextToSize(textStr, contentWidth - 8);
+        const boxHeight = 10 + lines.length * 4.6;
+        ensureSpace(boxHeight + 4);
+
+        if (fillRgb) {
+          doc.setFillColor(fillRgb[0], fillRgb[1], fillRgb[2]);
+          doc.roundedRect(margin, y, contentWidth, boxHeight, 2, 2, 'F');
+        } else {
+          doc.setDrawColor(226, 232, 240);
+          doc.roundedRect(margin, y, contentWidth, boxHeight, 2, 2, 'S');
+        }
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text(title, margin + 4, y + 6);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(51, 65, 85);
+        doc.text(lines, margin + 4, y + 11.5);
+        y += boxHeight + 4;
+      };
+
+      addSection('PLANTEO DE DIRECCIÓN', turn.pregunta, [241, 245, 249]);
+      addSection('RESUMEN EJECUTIVO', turn.dictamen.resumen_ejecutivo, [236, 253, 245]);
+      addSection('1. VETERINARIO SANITARIO', turn.dictamen.veterinario);
+      addSection('2. INGENIERO AGRÓNOMO FORRAJERO', turn.dictamen.agronomo);
+      addSection('3. ENCARGADO DE CAMPO OPERATIVO', turn.dictamen.encargado);
+      addSection('4. EMPRESARIO AGROPECUARIO / FINANCIERO', turn.dictamen.empresario);
+      addSection('CONSENSO FINAL — PLAN DE ACCIÓN COORDINADO', turn.dictamen.consenso_final, [238, 242, 255]);
+
+      const safeDate = new Date().toISOString().slice(0, 10);
+      doc.save(`SanJose_Mesa_Decisiones_${safeDate}.pdf`);
+      notify?.('✓ Dictamen PDF descargado.', 'success');
+    } catch (err) {
+      notify?.(`No se pudo generar el PDF: ${err.message}`, 'error');
+    } finally {
+      setExportingMesaId(null);
+    }
+  }
+
+  function renderMesaTecnicaPanel() {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50">
+        {/* Sub-barra de la Mesa Técnica */}
+        <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-black">
+              <Users className="w-3.5 h-3.5" />
+              Comité Técnico (4 Especialistas)
+            </span>
+            <span className="text-[11px] text-slate-500 hidden sm:inline truncate">
+              Hilo continuo con memoria de sesión · Veterinario · Agrónomo · Encargado · Financiero
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleNuevaSesionMesa}
+            disabled={mesaHistorial.length === 0 || mesaLoading}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Limpiar el hilo y comenzar una nueva consulta estratégica"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Nueva Sesión</span>
+          </button>
+        </div>
+
+        {/* Hilo de Conversación Persistente */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-5">
+          {mesaHistorial.length === 0 && !mesaLoading && (
+            <div className="max-w-2xl mx-auto py-4 space-y-4">
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-slate-900">
+                      Mesa de Decisiones IA — Comité Multidisciplinario
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Planteá una decisión y recibí el dictamen simultáneo de los 4 especialistas. Podés hacer repreguntas encadenadas en este mismo hilo.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  <div className="px-2.5 py-2 rounded-xl bg-rose-50 border border-rose-100 text-[11px] font-bold text-rose-800">
+                    🩺 Veterinario
+                  </div>
+                  <div className="px-2.5 py-2 rounded-xl bg-emerald-50 border border-emerald-100 text-[11px] font-bold text-emerald-800">
+                    🌾 Ing. Agrónomo
+                  </div>
+                  <div className="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-100 text-[11px] font-bold text-amber-800">
+                    🤠 Encargado
+                  </div>
+                  <div className="px-2.5 py-2 rounded-xl bg-indigo-50 border border-indigo-100 text-[11px] font-bold text-indigo-800">
+                    💼 Financiero
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-black uppercase tracking-wider text-slate-500 px-1">
+                  Consultas estratégicas sugeridas
+                </p>
+                <div className="grid grid-cols-1 gap-2">
+                  {MESA_IA_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handleEnviarMesaIA(p.query)}
+                      className="text-left p-3 rounded-xl bg-white hover:bg-indigo-50/70 border border-slate-200 hover:border-indigo-300 transition shadow-xs cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-800 group-hover:text-indigo-900">
+                          {p.label}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 shrink-0" />
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{p.query}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {mesaHistorial.map((turn, idx) => (
+            <div key={turn.id || idx} className="space-y-3 max-w-4xl mx-auto">
+              {/* Burbuja de pregunta del usuario */}
+              <div className="flex justify-end">
+                <div className="max-w-[85%] bg-slate-900 text-white rounded-2xl rounded-tr-sm px-4 py-3 shadow-xs">
+                  <div className="flex items-center justify-between gap-3 mb-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Planteo #{idx + 1}
+                    </span>
+                    <span className="text-[10px] text-slate-400">{turn.timestamp}</span>
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">{turn.pregunta}</p>
+                </div>
+              </div>
+
+              {/* Error o Dictamen Consensuado */}
+              {turn.error ? (
+                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-black">No se pudo obtener el dictamen</p>
+                    <p className="mt-0.5 text-rose-700">{turn.error}</p>
+                  </div>
+                </div>
+              ) : turn.dictamen ? (
+                <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+                  {/* Cabecera del Dictamen */}
+                  <div className="px-4 py-3 bg-gradient-to-r from-indigo-950 via-slate-900 to-emerald-950 text-white flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span className="text-xs font-black tracking-tight">
+                        Dictamen Consensuado #{idx + 1}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDescargarDictamenPdf(turn)}
+                      disabled={exportingMesaId === turn.id}
+                      className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      title="Descargar este dictamen en PDF"
+                    >
+                      <FileDown className="w-3.5 h-3.5" />
+                      <span>{exportingMesaId === turn.id ? 'Generando...' : 'Descargar PDF'}</span>
+                    </button>
+                  </div>
+
+                  <div className="p-4 space-y-3.5">
+                    {/* Resumen Ejecutivo */}
+                    {turn.dictamen.resumen_ejecutivo && (
+                      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-emerald-800 mb-1">
+                          Resumen Ejecutivo
+                        </p>
+                        <p className="text-xs text-emerald-950 leading-relaxed font-medium whitespace-pre-wrap">
+                          {turn.dictamen.resumen_ejecutivo}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* 4 Especialistas */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/80">
+                        <p className="text-[11px] font-black text-rose-900 mb-1">
+                          🩺 Veterinario Sanitario
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {turn.dictamen.veterinario || '-'}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                        <p className="text-[11px] font-black text-emerald-900 mb-1">
+                          🌾 Ing. Agrónomo Forrajero
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {turn.dictamen.agronomo || '-'}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80">
+                        <p className="text-[11px] font-black text-amber-900 mb-1">
+                          🤠 Encargado de Campo
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {turn.dictamen.encargado || '-'}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200/80">
+                        <p className="text-[11px] font-black text-indigo-900 mb-1">
+                          💼 Empresario / Financiero
+                        </p>
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                          {turn.dictamen.empresario || '-'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Consenso Final */}
+                    {turn.dictamen.consenso_final && (
+                      <div className="p-3.5 rounded-xl bg-indigo-950 text-white">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-amber-300 mb-1.5 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Consenso Final — Plan de Acción Coordinado
+                        </p>
+                        <p className="text-xs text-slate-100 leading-relaxed whitespace-pre-wrap">
+                          {turn.dictamen.consenso_final}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ))}
+
+          {mesaLoading && (
+            <div className="max-w-4xl mx-auto">
+              <div className="bg-white border border-indigo-200 rounded-2xl p-4 shadow-xs flex items-center gap-3">
+                <RefreshCw className="w-5 h-5 text-indigo-600 animate-spin shrink-0" />
+                <div>
+                  <p className="text-xs font-black text-slate-900">
+                    Los 4 especialistas están deliberando...
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Cruzando rodeos, potreros, lluvias y finanzas vigentes de San José.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div ref={mesaEndRef} />
+        </div>
+
+        {/* Barra de entrada fija inferior */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleEnviarMesaIA();
+          }}
+          className="p-3 bg-white border-t border-slate-200 shrink-0"
+        >
+          <div className="max-w-4xl mx-auto flex items-end gap-2">
+            <textarea
+              rows={2}
+              value={mesaInput}
+              onChange={(e) => setMesaInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleEnviarMesaIA();
+                }
+              }}
+              disabled={mesaLoading}
+              placeholder={
+                mesaHistorial.length > 0
+                  ? 'Hacé una repregunta o ajustá el escenario para el Comité Técnico...'
+                  : 'Planteá una decisión estratégica para los 4 especialistas...'
+              }
+              className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none text-xs sm:text-sm text-slate-900 resize-none disabled:bg-slate-50"
+            />
+            <button
+              type="submit"
+              disabled={mesaLoading || !mesaInput.trim()}
+              className="px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span className="hidden sm:inline">Consultar</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 overflow-hidden">
       {/* BACKDROP SEMITRANSPARENTE OSCURO (solo si no está en Full IA) */}
@@ -2394,17 +2934,30 @@ export default function CopilotoSanJoseDrawer({
               )}
             </button>
 
-            {/* Botón discreto Limpiar chat */}
-            <button
-              type="button"
-              onClick={handleClearChat}
-              disabled={mensajes.length === 0}
-              className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-white/5 hover:border-rose-400/40 transition text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-              title="Vaciar historial del chat e iniciar una conversación limpia"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Limpiar chat</span>
-            </button>
+            {/* Botón discreto Limpiar chat / Nueva Sesión */}
+            {drawerTab === 'mesa' ? (
+              <button
+                type="button"
+                onClick={handleNuevaSesionMesa}
+                disabled={mesaHistorial.length === 0 || mesaLoading}
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-white/5 hover:border-rose-400/40 transition text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Iniciar nueva sesión de Mesa Técnica"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Nueva Sesión</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleClearChat}
+                disabled={mensajes.length === 0}
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-white/5 hover:border-rose-400/40 transition text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Vaciar historial del chat e iniciar una conversación limpia"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Limpiar chat</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2417,8 +2970,41 @@ export default function CopilotoSanJoseDrawer({
           </div>
         </div>
 
+        {/* BARRA DE PESTAÑAS PRINCIPALES: CHAT DIRECTO | MESA TÉCNICA 4 ESPECIALISTAS */}
+        <div className="px-4 sm:px-6 py-2 bg-slate-900 border-b border-slate-800 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setDrawerTab('chat')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+              drawerTab === 'chat'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Chat Directo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDrawerTab('mesa')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer ${
+              drawerTab === 'mesa'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Mesa Técnica 4 Especialistas</span>
+            {mesaHistorial.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-black">
+                {mesaHistorial.length}
+              </span>
+            )}
+          </button>
+        </div>
+
         {/* Selector de pestañas móvil (< md) en Modo Full IA */}
-        {isFullIaMode && (
+        {drawerTab === 'chat' && isFullIaMode && (
           <div className="flex md:hidden bg-slate-900 border-b border-slate-800 px-3 py-1.5 gap-2 shrink-0">
             <button
               type="button"
@@ -2445,8 +3031,10 @@ export default function CopilotoSanJoseDrawer({
           </div>
         )}
 
-        {/* CUERPO PRINCIPAL: VISTA DIVIDIDA (FULL IA) O DRAWER UNIFICADO */}
-        {isFullIaMode ? (
+        {/* CUERPO PRINCIPAL: MESA TÉCNICA O CHAT DIRECTO (FULL IA / DRAWER) */}
+        {drawerTab === 'mesa' ? (
+          renderMesaTecnicaPanel()
+        ) : isFullIaMode ? (
           <div className="flex-1 grid grid-cols-1 md:grid-cols-12 min-h-0 overflow-hidden bg-slate-100">
             {/* PANEL IZQUIERDO: CONVERSACIÓN & BRAINSTORMING (md:col-span-5) */}
             <div
