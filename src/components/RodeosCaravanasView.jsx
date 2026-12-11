@@ -117,15 +117,22 @@ export function formatPotreroNum(num) {
   return `Potrero ${num}`;
 }
 
+function toNonNegInt(val, fallback = 0) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(0, Math.trunc(n));
+}
+
 export function calcTotalRodeoRow(r) {
   if (!r) return 0;
   return (
-    (parseInt(r.vacas, 10) || 0) +
-    (parseInt(r.terneros, 10) || 0) +
-    (parseInt(r.toros_padres, 10) || 0) +
-    (parseInt(r.toritos, 10) || 0) +
-    (parseInt(r.vacas_cut, 10) || 0) +
-    (parseInt(r.vaquillonas_reposicion, 10) || 0)
+    toNonNegInt(r.vacas, 0) +
+    toNonNegInt(r.terneros, 0) +
+    toNonNegInt(r.toros_padres, 0) +
+    toNonNegInt(r.toritos, 0) +
+    toNonNegInt(r.vacas_cut, 0) +
+    toNonNegInt(r.vaquillonas_reposicion, 0)
   );
 }
 
@@ -1222,30 +1229,37 @@ export default function RodeosCaravanasView({
           ? parseInt(row.potrero_numero, 10)
           : null;
 
-      const tMachos = parseInt(row.terneros_machos, 10) || 0;
-      const tHembras = parseInt(row.terneros_hembras, 10) || 0;
-      const tTotal = tMachos + tHembras > 0 ? tMachos + tHembras : parseInt(row.terneros, 10) || 0;
+      const tMachos = toNonNegInt(row.terneros_machos, 0);
+      const tHembras = toNonNegInt(row.terneros_hembras, 0);
+      const hasSexedExplicit =
+        row.terneros_machos !== undefined &&
+        row.terneros_machos !== null &&
+        row.terneros_hembras !== undefined &&
+        row.terneros_hembras !== null;
+      const tTotal = hasSexedExplicit
+        ? tMachos + tHembras
+        : toNonNegInt(row.terneros, 0);
 
       // Nota: total_cabezas es GENERATED ALWAYS en Postgres; enviamos mamones_machos=0 y mamones_hembras=0 para que no duplique terneros
       const payload = {
-        nombre: String(row.nombre || '').trim(),
+        nombre: String(row.nombre ?? '').trim(),
         rol_protocolo: row.rol_protocolo || inferirRolProtocolo(row),
-        potrero_numero: !Number.isNaN(potNum) ? potNum : null,
+        potrero_numero: potNum !== null && !Number.isNaN(potNum) ? potNum : null,
         parcela_nombre: row.parcela_nombre?.trim() || null,
-        vacas: parseInt(row.vacas, 10) || 0,
+        vacas: toNonNegInt(row.vacas, 0),
         terneros: tTotal,
         terneros_machos: tMachos,
         terneros_hembras: tHembras,
         mamones_machos: 0,
         mamones_hembras: 0,
-        toros_padres: parseInt(row.toros_padres, 10) || 0,
-        toritos: parseInt(row.toritos, 10) || 0,
+        toros_padres: toNonNegInt(row.toros_padres, 0),
+        toritos: toNonNegInt(row.toritos, 0),
         toros_en_servicio: row.toros_en_servicio !== undefined ? Boolean(row.toros_en_servicio) : true,
         toro_lote_asignado: row.toro_lote_asignado?.trim() || null,
         fecha_entore: row.fecha_entore || null,
         fecha_salida_toros: row.fecha_salida_toros || null,
-        vacas_cut: parseInt(row.vacas_cut, 10) || 0,
-        vaquillonas_reposicion: parseInt(row.vaquillonas_reposicion, 10) || 0,
+        vacas_cut: toNonNegInt(row.vacas_cut, 0),
+        vaquillonas_reposicion: toNonNegInt(row.vaquillonas_reposicion, 0),
         manejo_iatf: Boolean(row.manejo_iatf || row.fecha_inseminacion),
         fecha_inseminacion: row.fecha_inseminacion || null,
         repaso_toros: Boolean(row.repaso_toros || row.fecha_repaso_toros),
@@ -1253,8 +1267,14 @@ export default function RodeosCaravanasView({
         en_enfermeria: false,
         estado_observaciones: row.estado_observaciones?.trim() || null,
         fecha_ingreso_potrero: potNum ? row.fecha_ingreso_potrero || '2026-10-30' : null,
-        dias_estimados_pastoreo: parseInt(row.dias_estimados_pastoreo, 10) || 30,
-        condicion_corporal: parseFloat(row.condicion_corporal) || 3.0,
+        dias_estimados_pastoreo:
+          row.dias_estimados_pastoreo !== '' && row.dias_estimados_pastoreo != null
+            ? toNonNegInt(row.dias_estimados_pastoreo, 30)
+            : 30,
+        condicion_corporal:
+          row.condicion_corporal !== '' && row.condicion_corporal != null && !Number.isNaN(Number(row.condicion_corporal))
+            ? Number(row.condicion_corporal)
+            : 3.0,
         fecha_actualizacion: new Date().toISOString().slice(0, 10),
       };
 
@@ -1330,9 +1350,11 @@ export default function RodeosCaravanasView({
     const nextRow = { ...prevRow, [field]: val };
 
     if (field === 'terneros_machos' || field === 'terneros_hembras') {
-      const m = parseInt(nextRow.terneros_machos, 10) || 0;
-      const h = parseInt(nextRow.terneros_hembras, 10) || 0;
-      if (m + h > 0) nextRow.terneros = m + h;
+      const m = toNonNegInt(nextRow.terneros_machos, 0);
+      const h = toNonNegInt(nextRow.terneros_hembras, 0);
+      nextRow.terneros_machos = m;
+      nextRow.terneros_hembras = h;
+      nextRow.terneros = m + h;
     }
 
     // Actualizar pendingRowsRef y editedRodeosRef al instante sin esperar ciclo de React
@@ -1375,15 +1397,17 @@ export default function RodeosCaravanasView({
     if (field && e && e.target) {
       const rawVal = e.target.value;
       const numericFields = ['vacas', 'terneros', 'terneros_machos', 'terneros_hembras', 'toros_padres', 'toritos', 'vacas_cut', 'vaquillonas_reposicion'];
-      const parsedVal = numericFields.includes(field) ? (Number(rawVal) || 0) : rawVal;
+      const parsedVal = numericFields.includes(field) ? toNonNegInt(rawVal, 0) : rawVal;
 
       const baseRow = pendingRowsRef.current[rodeoId] || editedRodeosRef.current[rodeoId] || editedRodeos[rodeoId] || rodeos.find((r) => r.id === rodeoId) || {};
       rowToSave = { ...baseRow, [field]: parsedVal };
 
       if (field === 'terneros_machos' || field === 'terneros_hembras') {
-        const m = parseInt(rowToSave.terneros_machos, 10) || 0;
-        const h = parseInt(rowToSave.terneros_hembras, 10) || 0;
-        if (m + h > 0) rowToSave.terneros = m + h;
+        const m = toNonNegInt(rowToSave.terneros_machos, 0);
+        const h = toNonNegInt(rowToSave.terneros_hembras, 0);
+        rowToSave.terneros_machos = m;
+        rowToSave.terneros_hembras = h;
+        rowToSave.terneros = m + h;
       }
 
       pendingRowsRef.current[rodeoId] = rowToSave;
@@ -1422,9 +1446,14 @@ export default function RodeosCaravanasView({
     setSavingRodeoDrawer(true);
     try {
       const r = editingRodeoDrawer;
-      const m = parseInt(r.terneros_machos, 10) || 0;
-      const h = parseInt(r.terneros_hembras, 10) || 0;
-      const tTotal = m + h > 0 ? m + h : (parseInt(r.terneros, 10) || 0);
+      const m = toNonNegInt(r.terneros_machos, 0);
+      const h = toNonNegInt(r.terneros_hembras, 0);
+      const hasSexedExplicit =
+        r.terneros_machos !== undefined &&
+        r.terneros_machos !== null &&
+        r.terneros_hembras !== undefined &&
+        r.terneros_hembras !== null;
+      const tTotal = hasSexedExplicit ? m + h : toNonNegInt(r.terneros, 0);
 
       const potNum =
         r.potrero_numero !== '' && r.potrero_numero != null
@@ -1433,19 +1462,25 @@ export default function RodeosCaravanasView({
 
       const finalPayload = {
         ...r,
-        nombre: String(r.nombre || '').trim(),
+        nombre: String(r.nombre ?? '').trim(),
         rol_protocolo: r.rol_protocolo || inferirRolProtocolo(r),
-        potrero_numero: !Number.isNaN(potNum) ? potNum : null,
-        vacas: parseInt(r.vacas, 10) || 0,
+        potrero_numero: potNum !== null && !Number.isNaN(potNum) ? potNum : null,
+        vacas: toNonNegInt(r.vacas, 0),
         terneros: tTotal,
         terneros_machos: m,
         terneros_hembras: h,
-        toros_padres: parseInt(r.toros_padres, 10) || 0,
-        toritos: parseInt(r.toritos, 10) || 0,
-        vacas_cut: parseInt(r.vacas_cut, 10) || 0,
-        vaquillonas_reposicion: parseInt(r.vaquillonas_reposicion, 10) || 0,
-        condicion_corporal: parseFloat(r.condicion_corporal) || 3.0,
-        dias_estimados_pastoreo: parseInt(r.dias_estimados_pastoreo, 10) || 30,
+        toros_padres: toNonNegInt(r.toros_padres, 0),
+        toritos: toNonNegInt(r.toritos, 0),
+        vacas_cut: toNonNegInt(r.vacas_cut, 0),
+        vaquillonas_reposicion: toNonNegInt(r.vaquillonas_reposicion, 0),
+        condicion_corporal:
+          r.condicion_corporal !== '' && r.condicion_corporal != null && !Number.isNaN(Number(r.condicion_corporal))
+            ? Number(r.condicion_corporal)
+            : 3.0,
+        dias_estimados_pastoreo:
+          r.dias_estimados_pastoreo !== '' && r.dias_estimados_pastoreo != null
+            ? toNonNegInt(r.dias_estimados_pastoreo, 30)
+            : 30,
         toro_lote_asignado: r.toro_lote_asignado?.trim() || null,
       };
 
@@ -9600,36 +9635,51 @@ export default function RodeosCaravanasView({
       {/* Drawer Lateral Derecho Limpio de Edición de Categorías (Field Daylight UI) */}
       {editingRodeoDrawer && (() => {
         const r = editingRodeoDrawer;
-        const cantVacas = parseInt(r.vacas, 10) || 0;
-        const cantM = parseInt(r.terneros_machos, 10) || 0;
-        const cantH = parseInt(r.terneros_hembras, 10) || 0;
-        const cantTerneros = cantM + cantH > 0 ? cantM + cantH : (parseInt(r.terneros, 10) || 0);
-        const cantPadres = parseInt(r.toros_padres, 10) || 0;
-        const cantToritos = parseInt(r.toritos, 10) || 0;
+        const cantVacas = toNonNegInt(r.vacas, 0);
+        const cantM = toNonNegInt(r.terneros_machos, 0);
+        const cantH = toNonNegInt(r.terneros_hembras, 0);
+        const hasSexed =
+          r.terneros_machos !== undefined &&
+          r.terneros_machos !== null &&
+          r.terneros_hembras !== undefined &&
+          r.terneros_hembras !== null;
+        const cantTerneros = hasSexed ? cantM + cantH : toNonNegInt(r.terneros, 0);
+        const cantPadres = toNonNegInt(r.toros_padres, 0);
+        const cantToritos = toNonNegInt(r.toritos, 0);
         const totalToros = cantPadres + cantToritos;
-        const cantVaq = parseInt(r.vaquillonas_reposicion, 10) || 0;
-        const cantCut = parseInt(r.vacas_cut, 10) || 0;
+        const cantVaq = toNonNegInt(r.vaquillonas_reposicion, 0);
+        const cantCut = toNonNegInt(r.vacas_cut, 0);
         const totalCabezas = cantVacas + cantTerneros + totalToros + cantVaq + cantCut;
+        const evRodeoDrawer = calcRodeoEV({
+          ...r,
+          vacas: cantVacas,
+          terneros: cantTerneros,
+          terneros_machos: cantM,
+          terneros_hembras: cantH,
+          toros_padres: cantPadres,
+          toritos: cantToritos,
+          vaquillonas_reposicion: cantVaq,
+          vacas_cut: cantCut,
+        });
 
         const potreroObj = potreros.find((p) => Number(p.numero) === Number(r.potrero_numero));
         const haRaw = potreroObj ? (parseFloat(String(potreroObj.hectareas).replace(',', '.')) || 0) : 0;
-        const cargaInstantanea = haRaw > 0 ? (totalCabezas / haRaw).toFixed(2) : null;
-        const pctAlPie = cantVacas > 0 ? Math.round((cantTerneros / cantVacas) * 100) : null;
+        const cargaEvHaDrawer = haRaw > 0 ? (evRodeoDrawer / haRaw).toFixed(2) : null;
 
         const updateDrawerField = (field, val) => {
           setEditingRodeoDrawer((prev) => {
             const next = { ...prev, [field]: val };
             if (field === 'terneros_machos' || field === 'terneros_hembras') {
-              const m = parseInt(field === 'terneros_machos' ? val : next.terneros_machos, 10) || 0;
-              const h = parseInt(field === 'terneros_hembras' ? val : next.terneros_hembras, 10) || 0;
-              if (m + h > 0) next.terneros = m + h;
+              const m = toNonNegInt(field === 'terneros_machos' ? val : next.terneros_machos, 0);
+              const h = toNonNegInt(field === 'terneros_hembras' ? val : next.terneros_hembras, 0);
+              next.terneros = m + h;
             }
             return next;
           });
         };
 
         const handleStepDrawer = (field, delta) => {
-          const current = parseInt(r[field], 10) || 0;
+          const current = toNonNegInt(r[field], 0);
           const nextVal = Math.max(0, current + delta);
           updateDrawerField(field, nextVal);
         };
@@ -9760,12 +9810,7 @@ export default function RodeosCaravanasView({
                       <div>
                         <span className="text-xs font-black text-emerald-950">Terneros al Pie</span>
                         <div className="text-[10px] text-emerald-800 font-semibold mt-0.5">
-                          Total calculado: <strong className="text-emerald-950 text-xs font-black">{cantTerneros} cab.</strong>
-                          {pctAlPie != null && (
-                            <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-emerald-100 border border-emerald-300 font-extrabold text-[9px]">
-                              {pctAlPie}% al pie
-                            </span>
-                          )}
+                          Total actual al pie: <strong className="text-emerald-950 text-xs font-black">{cantTerneros} cab.</strong>
                         </div>
                       </div>
                     </div>
@@ -10023,11 +10068,9 @@ export default function RodeosCaravanasView({
                     <span className="text-xs font-black uppercase tracking-wider text-emerald-950">
                       Resumen de Carga en Vivo
                     </span>
-                    {cargaInstantanea && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white font-extrabold text-xs shadow-2xs">
-                        {cargaInstantanea} cab/ha
-                      </span>
-                    )}
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-600 text-white font-extrabold text-xs shadow-2xs tabular-nums">
+                      {evRodeoDrawer} EV{cargaEvHaDrawer ? ` · ${cargaEvHaDrawer} EV/ha` : ''}
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 text-center pt-1">
@@ -10042,9 +10085,9 @@ export default function RodeosCaravanasView({
                       </span>
                     </div>
                     <div className="bg-white p-2.5 rounded-xl border border-emerald-100">
-                      <span className="block text-[10px] font-extrabold text-slate-500 uppercase">Carga</span>
+                      <span className="block text-[10px] font-extrabold text-slate-500 uppercase">Carga (EV/ha)</span>
                       <span className="text-lg font-black text-emerald-900 tabular-nums">
-                        {cargaInstantanea ? `${cargaInstantanea}` : '—'}
+                        {cargaEvHaDrawer ? cargaEvHaDrawer : '—'}
                       </span>
                     </div>
                   </div>

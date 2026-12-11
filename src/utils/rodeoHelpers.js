@@ -3,27 +3,40 @@
  * Establecimiento San José · Agroganadera Rincón del Sur S.A.
  */
 
+function toNonNegInt(val, fallback = 0) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(0, Math.trunc(n));
+}
+
 export function calcRodeoCabezas(r) {
   if (!r) return 0;
-  // Suma de categorías oficiales de la planilla maestra de San José
-  const sumCats =
-    (parseInt(r.vacas, 10) || 0) +
-    (parseInt(r.terneros, 10) || 0) +
-    (parseInt(r.toros_padres, 10) || 0) +
-    (parseInt(r.toritos, 10) || 0) +
-    (parseInt(r.vacas_cut, 10) || 0) +
-    (parseInt(r.vaquillonas_reposicion, 10) || 0);
+  const hasCategoryFields =
+    r.vacas !== undefined ||
+    r.terneros !== undefined ||
+    r.toros_padres !== undefined ||
+    r.toritos !== undefined ||
+    r.vacas_cut !== undefined ||
+    r.vaquillonas_reposicion !== undefined;
 
-  if (sumCats > 0) return sumCats;
+  if (hasCategoryFields) {
+    return (
+      toNonNegInt(r.vacas, 0) +
+      calcRodeoTernerosAlPie(r) +
+      toNonNegInt(r.toros_padres, 0) +
+      toNonNegInt(r.toritos, 0) +
+      toNonNegInt(r.vacas_cut, 0) +
+      toNonNegInt(r.vaquillonas_reposicion, 0)
+    );
+  }
 
-  // Fallback si viene en campo pre-calculado
+  // Fallback solo si el objeto no trae campos de categoría
   return (
-    Number(r.total_cabezas) ||
-    Number(r.cantidad_cabezas) ||
-    Number(r.total) ||
-    Number(r.cabezas) ||
-    Number(r.stock) ||
-    0
+    toNonNegInt(
+      r.total_cabezas ?? r.cantidad_cabezas ?? r.total ?? r.cabezas ?? r.stock,
+      0
+    )
   );
 }
 
@@ -110,10 +123,16 @@ export function calcPotreroHacienda(potrero, rodeos = []) {
 // ============================================================================
 export function calcRodeoTernerosAlPie(r) {
   if (!r) return 0;
-  const m = parseInt(r.terneros_machos, 10) || 0;
-  const h = parseInt(r.terneros_hembras, 10) || 0;
-  if (m + h > 0) return m + h;
-  return parseInt(r.terneros, 10) || 0;
+  const hasM = r.terneros_machos !== undefined && r.terneros_machos !== null && r.terneros_machos !== '';
+  const hasH = r.terneros_hembras !== undefined && r.terneros_hembras !== null && r.terneros_hembras !== '';
+  const m = toNonNegInt(r.terneros_machos, 0);
+  const h = toNonNegInt(r.terneros_hembras, 0);
+  if (hasM || hasH) {
+    // Si tiene sexado cargado (incluso 0 y 0) y r.terneros no contradice con valor legado sin sexar
+    if (m + h > 0) return m + h;
+    if (r.terneros === undefined || r.terneros === null || Number(r.terneros) === 0) return 0;
+  }
+  return toNonNegInt(r.terneros, 0);
 }
 
 export function calcRodeoEV(r) {
