@@ -260,6 +260,7 @@ export default function TableroInicioView({
       ventasNetasArs,
       ventasNetasUsd,
       kgVendidos,
+      precioPromedioVentaUsdKg: metVentas.precioPromedioPonderadoUsdKg,
       margenArs,
       margenUsd,
       baseHa,
@@ -1307,7 +1308,7 @@ export default function TableroInicioView({
                   <Clock className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-slate-900">Tareas Urgentes & Decisiones</h3>
+                  <h3 className="text-sm font-black text-slate-900">Foco Operativo & Decisiones</h3>
                   <p className="text-[11px] text-slate-500">Acción prioritaria y ventanas críticas (≤ 5d)</p>
                 </div>
               </div>
@@ -1948,58 +1949,48 @@ export default function TableroInicioView({
             </div>
           </div>
 
-          {/* 4. Gasto Acumulado (Modo Admin) o Carga Animal Técnica (Modo Producción) */}
+          {/* 4. Resultado / Margen Neto Operativo + Precio Promedio Real de Venta (Modo Admin) */}
           {appMode !== 'produccion' ? (
             <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-col justify-between">
               <div>
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
-                  Gasto Campaña · USD/ha · Margen Neto
+                  Resultado Neto · Precio Real Venta
                 </div>
                 <div className="mt-1.5 flex items-baseline justify-between gap-2">
                   <div>
-                    <span className="text-lg font-black text-slate-900">
-                      US${' '}
-                    {kpiEconomicos.gastoTotalUsd.toLocaleString('es-AR', {
-                      maximumFractionDigits: 0,
-                    })}
-                  </span>
-                  <span className="block text-[10px] font-bold text-slate-500">
-                    Gasto Acum. ($
-                    {kpiEconomicos.gastoTotalArs.toLocaleString('es-AR', {
-                      maximumFractionDigits: 0,
-                    })}
-                    )
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="text-sm font-black text-emerald-900">
-                    US$ {kpiEconomicos.costoPorHaUsd.toFixed(2)}/ha
-                  </span>
-                  <span className="block text-[10px] font-bold text-emerald-800">
-                    Costo por Hectárea
-                  </span>
+                    <span
+                      className={`text-lg font-black tabular-nums ${
+                        kpiEconomicos.margenUsd >= 0 ? 'text-emerald-900' : 'text-rose-800'
+                      }`}
+                    >
+                      {kpiEconomicos.margenUsd >= 0 ? '+' : '-'}US${' '}
+                      {Math.abs(kpiEconomicos.margenUsd).toLocaleString('es-AR', {
+                        maximumFractionDigits: 0,
+                      })}
+                    </span>
+                    <span className="block text-[10px] font-bold text-slate-500">
+                      Margen Neto Operativo
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-base font-black text-slate-900 tabular-nums">
+                      {kpiEconomicos.precioPromedioVentaUsdKg > 0
+                        ? `US$ ${kpiEconomicos.precioPromedioVentaUsdKg.toFixed(2)}/kg`
+                        : '—'}
+                    </span>
+                    <span className="block text-[10px] font-bold text-emerald-800">
+                      Precio Prom. Real Venta
+                    </span>
+                  </div>
                 </div>
               </div>
+              <div className="mt-3 pt-2 border-t border-emerald-200/80 text-[11px] flex items-center justify-between text-slate-600 tabular-nums">
+                <span>Ingresos Netos Ventas:</span>
+                <strong className="text-slate-900">
+                  US$ {kpiEconomicos.ventasNetasUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </strong>
+              </div>
             </div>
-            <div className="mt-3 pt-2 border-t border-emerald-200/80 text-[11px] flex items-center justify-between">
-              <span className="font-bold text-slate-700">Margen Neto Operativo:</span>
-              <span
-                className={`font-black ${
-                  kpiEconomicos.margenUsd >= 0 ? 'text-emerald-900' : 'text-amber-900'
-                }`}
-              >
-                {kpiEconomicos.margenUsd >= 0 ? '+' : '-'}US${' '}
-                {Math.abs(kpiEconomicos.margenUsd).toLocaleString('es-AR', {
-                  maximumFractionDigits: 0,
-                })}{' '}
-                ($
-                {Math.abs(kpiEconomicos.margenArs).toLocaleString('es-AR', {
-                  maximumFractionDigits: 0,
-                })}
-                )
-              </span>
-            </div>
-          </div>
           ) : (
             <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between">
               <div>
@@ -2036,202 +2027,6 @@ export default function TableroInicioView({
             </div>
           )}
         </div>
-      </div>
-
-      {/* ==================================================================== */}
-      {/* BLOQUE 2: GESTOR DE TAREAS SEMANAL / MENSUAL + HOJA DE TRABAJO PDF   */}
-      {/* ==================================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-amber-100 text-amber-900">
-              <ClipboardList className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Tareas Operativas ({tareasPendientes.length} pendientes)
-              </h3>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowQuickTareaForm(!showQuickTareaForm)}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 transition"
-            >
-              <Plus className="w-3.5 h-3.5 text-emerald-800" />
-              {showQuickTareaForm ? 'Cerrar Carga' : '+ Cargar Tarea para Personal'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                exportarHojaTareasPDF(tareasPendientes.length > 0 ? tareasPendientes : tareas, {
-                  periodoLabel: 'Planilla Semanal / Mensual de Campo',
-                  fechaOperacion,
-                  notify,
-                })
-              }
-              className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-2 shadow-sm transition"
-            >
-              <FileDown className="w-4 h-4 text-emerald-300" />
-              Exportar Hoja de Tareas (PDF)
-            </button>
-          </div>
-        </div>
-
-        {showQuickTareaForm && (
-          <form
-            onSubmit={handleCreateQuickTarea}
-            className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end"
-          >
-            <div className="lg:col-span-4">
-              <label className="block text-[10px] font-bold uppercase text-slate-700 mb-1">
-                Título / Descripción Operativa *
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="Ej: Revisar chupón Molino 3 / Arreglar varillas P16..."
-                value={quickTarea.titulo}
-                onChange={(e) => setQuickTarea({ ...quickTarea, titulo: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-              />
-            </div>
-            <div className="lg:col-span-2">
-              <label className="block text-[10px] font-bold uppercase text-slate-700 mb-1">
-                Potrero / Ubicación
-              </label>
-              <select
-                value={quickTarea.potrero_numero}
-                onChange={(e) =>
-                  setQuickTarea({ ...quickTarea, potrero_numero: e.target.value })
-                }
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-              >
-                <option value="">General / Casco</option>
-                {potreros.map((p) => (
-                  <option key={p.numero} value={p.numero}>
-                    {p.nombre}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="lg:col-span-2">
-              <label className="block text-[10px] font-bold uppercase text-slate-700 mb-1">
-                Responsable
-              </label>
-              <input
-                type="text"
-                placeholder="Encargado / Personal"
-                value={quickTarea.responsable}
-                onChange={(e) =>
-                  setQuickTarea({ ...quickTarea, responsable: e.target.value })
-                }
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
-              />
-            </div>
-            <div className="lg:col-span-1">
-              <label className="block text-[10px] font-bold uppercase text-slate-700 mb-1">
-                Prioridad
-              </label>
-              <select
-                value={quickTarea.prioridad}
-                onChange={(e) =>
-                  setQuickTarea({ ...quickTarea, prioridad: e.target.value })
-                }
-                className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
-              >
-                <option value="Alta">Alta</option>
-                <option value="Normal">Normal</option>
-                <option value="Urgente">Urgente</option>
-              </select>
-            </div>
-            <div className="lg:col-span-2">
-              <label className="block text-[10px] font-bold uppercase text-slate-700 mb-1">
-                Fecha Límite
-              </label>
-              <input
-                type="date"
-                value={quickTarea.fecha_limite}
-                onChange={(e) =>
-                  setQuickTarea({ ...quickTarea, fecha_limite: e.target.value })
-                }
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold"
-              />
-            </div>
-            <div className="lg:col-span-1">
-              <button
-                type="submit"
-                disabled={savingTarea}
-                className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold"
-              >
-                Guardar
-              </button>
-            </div>
-          </form>
-        )}
-
-        {tareas.length === 0 ? (
-          <div className="py-6 text-center text-xs font-medium text-slate-400">
-            Sin tareas operativas registradas.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {tareas.slice(0, 6).map((t) => (
-              <div
-                key={t.id}
-                className={`p-3 rounded-xl border flex items-start justify-between gap-2.5 text-xs ${
-                  t.completada
-                    ? 'bg-slate-50 border-slate-200 opacity-70'
-                    : 'bg-white border-slate-200 hover:border-emerald-300'
-                }`}
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleQuickTarea(t)}
-                    className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
-                      t.completada
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'border-slate-300 bg-white hover:border-emerald-700'
-                    }`}
-                    title={t.completada ? 'Marcar como Pendiente' : 'Marcar como Hecha'}
-                  >
-                    {t.completada && <CheckCircle2 className="w-3.5 h-3.5" />}
-                  </button>
-                  <div className="min-w-0">
-                    <div
-                      className={`font-extrabold truncate ${
-                        t.completada ? 'line-through text-slate-400' : 'text-slate-900'
-                      }`}
-                    >
-                      {t.titulo}
-                    </div>
-                    <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
-                      {t.potrero_numero && (
-                        <span className="font-bold text-emerald-800">
-                          P#{t.potrero_numero === 2 ? '2/3' : t.potrero_numero}
-                        </span>
-                      )}
-                      {t.responsable && <span>· {t.responsable}</span>}
-                      {t.fecha_limite && <span>· Lím: {t.fecha_limite}</span>}
-                    </div>
-                  </div>
-                </div>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                    t.prioridad === 'Urgente' || t.prioridad === 'Alta'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-slate-100 text-slate-700'
-                  }`}
-                >
-                  {t.completada ? 'Hecha' : t.prioridad || 'Normal'}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* ==================================================================== */}
@@ -2281,68 +2076,127 @@ export default function TableroInicioView({
       {/* TAB 1: Resumen por Categoría + Distribución por Ambiente */}
       {tabInferior === 'hacienda_superficie' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-in fade-in duration-150">
-        {/* Resumen por Categoría de Hacienda */}
-        <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
+        {/* Patrimonio Ganadero & Base Forrajera (valuationEngine.js + Siembras Activas) */}
+        {(() => {
+          const val = kpiEconomicos.valuacionHacienda;
+          const detMap = {};
+          (val?.detallePorCategoria || []).forEach((d) => {
+            detMap[d.key] = d;
+          });
+          const criaCab = (resumenRodeos.vacas || 0) + (resumenRodeos.vacas_cut || 0);
+          const criaUsd = (detMap.vacas?.valorUsd || 0) + (detMap.vacas_cut?.valorUsd || 0);
+          const terCab = resumenRodeos.terneros || 0;
+          const terUsd = (detMap.terneros?.valorUsd || 0) + (detMap.terneras?.valorUsd || 0);
+          const repoCab = resumenRodeos.vaquillonas_reposicion || 0;
+          const repoUsd = (detMap.vaquillonas?.valorUsd || 0) + (detMap.novillitos?.valorUsd || 0) + (detMap.novillos?.valorUsd || 0);
+          const torosCab = (resumenRodeos.toros_padres || 0) + (resumenRodeos.toritos || 0);
+          const torosUsd = (detMap.toros_padres?.valorUsd || 0) + (detMap.toritos?.valorUsd || 0);
+
+          const bloquesPatrimonio = [
+            { label: 'Cría (Vacas + CUT)', cab: criaCab, usd: criaUsd, color: 'bg-emerald-800' },
+            { label: 'Terneros al Pie', cab: terCab, usd: terUsd, color: 'bg-emerald-600' },
+            { label: 'Reposición / Vaquillonas', cab: repoCab, usd: repoUsd, color: 'bg-sky-600' },
+            { label: 'Toros (Padres + Toritos)', cab: torosCab, usd: torosUsd, color: 'bg-slate-700' },
+          ].filter((b) => b.cab > 0);
+
+          const siembrasVigentes = (laboresSiembras || []).filter(
+            (s) => s.vigencia !== 'Histórica' && !s.archivada && !s.archivado
+          );
+          const haImplantadas = siembrasVigentes.reduce(
+            (acc, s) => acc + (Number(s.ha_sembradas || s.hectareas) || 0),
+            0
+          );
+
+          return (
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 flex flex-col justify-between">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Resumen de Hacienda por Categoría
-                </h3>
-                <p className="text-xs text-slate-500 tabular-nums">
-                  {totalCabezasActivas.toLocaleString('es-AR')} cabezas en {rodeos.length} rodeos
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('rodeos')}
-                className="text-xs font-bold text-emerald-800 hover:text-emerald-950 flex items-center gap-1"
-              >
-                Abrir Planilla de Rodeos
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-3.5">
-              {resumenCategorias.map((item) => (
-                <div key={item.categoria} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-800" />
-                      <span className="font-bold text-slate-800">{item.categoria}</span>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="font-extrabold text-slate-900">
-                        {item.cantidad.toLocaleString('es-AR')} cab.
-                      </span>
-                      <span className="text-slate-400 w-12 text-right font-semibold">
-                        {item.porcentaje}%
-                      </span>
-                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
+                  <div>
+                    <h3 className="text-base font-semibold text-slate-900">
+                      Patrimonio Ganadero & Base Forrajera
+                    </h3>
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      {totalCabezasActivas.toLocaleString('es-AR')} cabezas en {rodeos.length} rodeos
+                      {appMode !== 'produccion' && val?.totalUsd > 0 && (
+                        <>
+                          {' · '}
+                          <strong className="text-emerald-900">
+                            Valuación viva: US$ {Math.round(val.totalUsd).toLocaleString('es-AR')}
+                          </strong>
+                        </>
+                      )}
+                    </p>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all bg-emerald-800"
-                      style={{ width: `${Math.max(item.porcentaje, 2)}%` }}
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('rodeos')}
+                    className="text-xs font-bold text-emerald-800 hover:text-emerald-950 flex items-center gap-1 cursor-pointer"
+                  >
+                    Abrir Rodeos
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              ))}
-            </div>
-          </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <span>
-              Rodeos activos: <strong className="text-slate-800">{rodeos.length} rodeos</strong>
-            </span>
-            <span>
-              Padrón individual:{' '}
-              <strong className="text-slate-800">
-                {animalesActivos.length} caravanas ({cajasCaravanas.length} cajas)
-              </strong>
-            </span>
-          </div>
-        </div>
+                <div className="mt-4 space-y-3">
+                  {bloquesPatrimonio.map((item) => {
+                    const pct = totalCabezasActivas > 0 ? Math.round((item.cab / totalCabezasActivas) * 100) : 0;
+                    return (
+                      <div key={item.label} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${item.color}`} />
+                            <span className="font-bold text-slate-800 truncate">{item.label}</span>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                            <span className="font-extrabold text-slate-900">
+                              {item.cab.toLocaleString('es-AR')} cab.
+                            </span>
+                            {appMode !== 'produccion' && (
+                              <span className="font-bold text-emerald-800 w-24 text-right">
+                                US$ {Math.round(item.usd).toLocaleString('es-AR')}
+                              </span>
+                            )}
+                            <span className="text-slate-400 w-9 text-right font-semibold">
+                              {pct}%
+                            </span>
+                          </div>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${item.color}`}
+                            style={{ width: `${Math.max(pct, 2)}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Micro-resumen de Siembras & Verdeos Activos */}
+              <div className="mt-5 pt-3.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('siembras')}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200/80 text-emerald-950 font-bold transition cursor-pointer"
+                >
+                  <Sprout className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>
+                    Siembras & Verdeos Activos:{' '}
+                    <strong>{haImplantadas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>{' '}
+                    ({siembrasVigentes.length} lotes)
+                  </span>
+                </button>
+                <span className="text-slate-500 tabular-nums">
+                  Padrón:{' '}
+                  <strong className="text-slate-800">
+                    {animalesActivos.length} colocadas
+                  </strong>
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Ocupación & Rotación de Potreros Hoy */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-col justify-between space-y-3.5">
