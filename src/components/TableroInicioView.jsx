@@ -53,6 +53,7 @@ import { exportarHojaTareasPDF, calcPermanenciaPotrero } from '../utils/pdfHelpe
 import GeminiRecetaModal from './GeminiRecetaModal.jsx';
 import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 import InicioEjecutivoInferior from './InicioEjecutivoInferior.jsx';
+import MiDiaCard from './MiDiaCard.jsx';
 import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog.jsx';
 
@@ -1585,6 +1586,16 @@ export default function TableroInicioView({
       </div>
 
       {/* PULSO RÁPIDO DEL CAMPO: 4 INDICADORES OPERATIVOS LIMPIOS */}
+      {/* BLOQUE PROTAGONISTA: ☀️ MI DÍA (HOY) */}
+      <MiDiaCard
+        tareas={tareas}
+        eventosSanitarios={eventosSanitarios}
+        laboresSiembras={laboresSiembras}
+        fechaOperacion={fechaOperacion}
+        onRefreshAll={onRefresh}
+        notify={notify}
+      />
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* 1. Hacienda Activa */}
         <div

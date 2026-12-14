@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { jsPDF } from 'jspdf';
+import { getMiDiaIds, toggleMiDiaId } from './MiDiaCard.jsx';
 import {
   ClipboardList,
   Plus,
@@ -140,6 +141,16 @@ export default function TareasCampoView({
   });
   const [draggedTareaId, setDraggedTareaId] = useState(null);
   const [dragOverQuadrant, setDragOverQuadrant] = useState(null);
+  const [miDiaIds, setMiDiaIds] = useState(() => getMiDiaIds());
+
+  function handleToggleMiDia(tareaItem) {
+    const added = toggleMiDiaId(tareaItem.id);
+    setMiDiaIds(getMiDiaIds());
+    notify?.(
+      added ? `"${tareaItem.titulo}" sumada a ☀️ Mi Día (Inicio).` : `"${tareaItem.titulo}" quitada de Mi Día.`,
+      'info'
+    );
+  }
   const [formPreselectedCuadrante, setFormPreselectedCuadrante] = useState(null);
   const [filterPrioridad, setFilterPrioridad] = useState('TODAS');
   const [filterHorizonte, setFilterHorizonte] = useState('TODAS'); // 'TODAS' | 'SEMANAL' | 'MENSUAL'
@@ -2723,6 +2734,18 @@ export default function TareasCampoView({
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleMiDia(item)}
+                                  title={miDiaIds.has(String(item.id)) ? 'Quitar de Mi Día' : 'Sumar a Mi Día (Hoy)'}
+                                  className={`px-1.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer transition ${
+                                    miDiaIds.has(String(item.id))
+                                      ? 'bg-amber-100 border-amber-300 text-amber-900'
+                                      : 'bg-white hover:bg-amber-50 border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  {miDiaIds.has(String(item.id)) ? '☀️ En Mi Día' : '☀️ Mi Día'}
+                                </button>
                                 <select
                                   value={q.id}
                                   onChange={(e) => handleMoveTareaCuadrante(item, e.target.value)}
