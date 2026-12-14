@@ -452,7 +452,9 @@ export default function VentasView({
           }
 
           const gastos = Number(parsed.descuentos_comisiones_flete) || 0;
-          const neto = Number(parsed.importe_neto_liquidado) || Math.max(0, bruto - gastos);
+          const gastosPct = bruto > 0 ? Math.round((gastos / bruto) * 10000) / 100 : 0;
+          // Neto a Cobrar ARS = Bruto - Gastos Comerciales (nunca sumar IVA al ingreso neto)
+          const neto = Math.max(0, Math.round((bruto - gastos) * 100) / 100);
           const netoUsd = tc > 0 ? Math.round((neto / tc) * 100) / 100 : 0;
           // Calcular precio_kg usando Importe Bruto / Kilos Totales
           const precioKg = totalKg > 0 ? Math.round((bruto / totalKg) * 100) / 100 : 0;
@@ -484,6 +486,7 @@ export default function VentasView({
             kilos_totales: totalKg,
             precio_kg: precioKg,
             importe_bruto_ars: bruto,
+            gastos_comercializacion_pct: gastosPct,
             gastos_comercializacion_ars: gastos,
             ingreso_neto_ars: neto,
             tipo_cambio: tc,
@@ -496,8 +499,9 @@ export default function VentasView({
             partidas_detalle: parsed.partidas_detalle || [],
             renglones: parsed.renglones || [],
             caravanas_detectadas: Array.isArray(parsed.caravanas_detectadas) ? parsed.caravanas_detectadas : [],
-            rodeo_nombre: rodeos[0]?.nombre || '',
-            descontar_stock: true,
+            caravanas_texto: Array.isArray(parsed.caravanas_detectadas) ? parsed.caravanas_detectadas.join(', ') : '',
+            rodeo_nombre: '',
+            descontar_stock: false,
             advertenciaSanidad,
             status: advertenciaSanidad ? 'alerta' : (totalCab > 0 || neto > 0 ? 'ok' : 'alerta'),
           };
@@ -545,16 +549,27 @@ export default function VentasView({
       prev.map((item) => {
         if (item.temp_id !== temp_id) return item;
         const next = { ...item, [field]: value };
-        if (field === 'cantidad_cabezas' || field === 'kilos_totales' || field === 'precio_kg' || field === 'gastos_comercializacion_ars') {
+        if (
+          field === 'cantidad_cabezas' ||
+          field === 'kilos_totales' ||
+          field === 'precio_kg' ||
+          field === 'gastos_comercializacion_pct' ||
+          field === 'gastos_comercializacion_ars'
+        ) {
           const kg = Number(field === 'kilos_totales' ? value : next.kilos_totales) || 0;
           const precio = Number(field === 'precio_kg' ? value : next.precio_kg) || 0;
-          const gastos = Number(field === 'gastos_comercializacion_ars' ? value : next.gastos_comercializacion_ars) || 0;
-          const tc = Number(next.tipo_cambio) || 1600;
-          const bruto = kg * precio;
-          const neto = Math.max(0, bruto - gastos);
-          next.importe_bruto_ars = Math.round(bruto * 100) / 100;
-          next.ingreso_neto_ars = Math.round(neto * 100) / 100;
-          next.ingreso_neto_usd = Math.round((neto / tc) * 100) / 100;
+          const tc = Number(next.tipo_cambio) || dolarRef || 1600;
+          const bruto = Math.round(kg * precio * 100) / 100;
+          const pct = Math.max(0, Number(field === 'gastos_comercializacion_pct' ? value : next.gastos_comercializacion_pct) || 0);
+          const gastos =
+            field === 'gastos_comercializacion_ars'
+              ? Math.max(0, Number(value) || 0)
+              : Math.round(bruto * (pct / 100) * 100) / 100;
+          const neto = Math.max(0, Math.round((bruto - gastos) * 100) / 100);
+          next.importe_bruto_ars = bruto;
+          next.gastos_comercializacion_ars = gastos;
+          next.ingreso_neto_ars = neto;
+          next.ingreso_neto_usd = tc > 0 ? Math.round((neto / tc) * 100) / 100 : 0;
           next.monto_iva = Math.round(bruto * 0.105 * 100) / 100;
         }
         return next;
@@ -1670,171 +1685,219 @@ export default function VentasView({
               </button>
             </div>
 
-            <div className="p-4 overflow-y-auto flex-1 space-y-4">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-slate-100 text-slate-600 font-black uppercase text-[10px]">
-                    <tr>
-                      <th className="p-2">Fecha</th>
-                      <th className="p-2">Comprador</th>
-                      <th className="p-2">Categoría</th>
-                      <th className="p-2 text-center">Cabezas</th>
-                      <th className="p-2 text-right">Kilos</th>
-                      <th className="p-2 text-right">Precio $/kg</th>
-                      <th className="p-2 text-right">Neto ARS</th>
-                      <th className="p-2 text-right">Neto USD</th>
-                      <th className="p-2">Rodeo Origen</th>
-                      <th className="p-2 text-center">Desc. Stock</th>
-                      <th className="p-2 text-center">Quitar</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {batchItems.map((item) => (
-                      <React.Fragment key={item.temp_id}>
-                        <tr className={item.status === 'error' ? 'bg-rose-50/50' : 'hover:bg-slate-50'}>
-                          <td className="p-2">
-                            <input
-                              type="date"
-                              value={item.fecha}
-                              onChange={(e) => updateBatchItem(item.temp_id, 'fecha', e.target.value)}
-                              className="px-2 py-1 rounded border border-slate-300 text-xs font-bold"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.comprador}
-                              onChange={(e) => updateBatchItem(item.temp_id, 'comprador', e.target.value)}
-                              className="w-40 px-2 py-1 rounded border border-slate-300 text-xs font-bold"
-                            />
-                          </td>
-                          <td className="p-2">
-                            <input
-                              type="text"
-                              value={item.categoria}
-                              onChange={(e) => updateBatchItem(item.temp_id, 'categoria', e.target.value)}
-                              className="w-32 px-2 py-1 rounded border border-slate-300 text-xs font-medium"
-                            />
-                          </td>
-                          <td className="p-2 text-center">
-                            <NumericInput
-                              value={item.cantidad_cabezas}
-                              onChange={(val) => updateBatchItem(item.temp_id, 'cantidad_cabezas', val)}
-                              allowDecimals={false}
-                              className="w-16 px-1 py-1 rounded border border-slate-300 text-xs font-black text-center"
-                            />
-                          </td>
-                          <td className="p-2 text-right">
-                            <NumericInput
-                              value={item.kilos_totales}
-                              onChange={(val) => updateBatchItem(item.temp_id, 'kilos_totales', val)}
-                              allowDecimals={true}
-                              maxDecimals={2}
-                              className="w-20 px-1 py-1 rounded border border-slate-300 text-xs font-black text-right"
-                            />
-                          </td>
-                          <td className="p-2 text-right">
-                            <NumericInput
-                              value={item.precio_kg}
-                              onChange={(val) => updateBatchItem(item.temp_id, 'precio_kg', val)}
-                              allowDecimals={true}
-                              maxDecimals={2}
-                              className="w-20 px-1 py-1 rounded border border-slate-300 text-xs font-black text-right text-emerald-800"
-                            />
-                          </td>
-                          <td className="p-2 text-right font-black font-mono text-slate-900 whitespace-nowrap">
-                            ${item.ingreso_neto_ars.toLocaleString('es-AR')}
-                          </td>
-                          <td className="p-2 text-right font-black font-mono text-emerald-800 whitespace-nowrap">
-                            USD ${item.ingreso_neto_usd.toLocaleString('es-AR')}
-                          </td>
-                          <td className="p-2">
-                            <select
-                              value={item.rodeo_nombre}
-                              onChange={(e) => updateBatchItem(item.temp_id, 'rodeo_nombre', e.target.value)}
-                              className="w-36 px-2 py-1 rounded border border-slate-300 text-xs font-bold bg-white"
-                            >
-                              <option value="">(Sin rodeo)</option>
-                              {rodeos.map((r) => (
-                                <option key={r.id} value={r.nombre}>
-                                  {r.nombre} (P#{r.potrero_numero || '—'})
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="p-2 text-center">
-                            <input
-                              type="checkbox"
-                              checked={item.descontar_stock}
-                              onChange={(e) => updateBatchItem(item.temp_id, 'descontar_stock', e.target.checked)}
-                              className="rounded border-slate-300 text-emerald-800 focus:ring-emerald-700"
-                            />
-                          </td>
-                          <td className="p-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => removeBatchItem(item.temp_id)}
-                              className="p-1 text-slate-400 hover:text-red-600 rounded transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                        {(() => {
-                          const coh = validarCoherenciaLiquidacion({
-                            cantidad_cabezas: item.cantidad_cabezas,
-                            kilos_totales: item.kilos_totales,
-                            precio_kg: item.precio_kg,
-                            importe_bruto_ars: item.importe_bruto_ars,
-                            ingreso_neto_ars: item.ingreso_neto_ars,
-                            tipo_cambio: item.tipo_cambio,
-                            dolarVenta: dolarRef,
-                          });
-                          if (coh.valido) return null;
-                          return (
-                            <tr className="bg-amber-50 border-b border-amber-300">
-                              <td colSpan={11} className="px-3 py-2 text-xs text-amber-950">
-                                <div className="flex items-start gap-2">
-                                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                                  <div>
-                                    <span className="font-black text-amber-900">Alerta de coherencia IA: </span>
-                                    <span className="font-medium">{coh.alertas.join(' · ')}</span>
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })()}
-                        {item.advertenciaSanidad && (
-                          <tr className="bg-amber-50/80">
-                            <td colSpan={11} className="px-3 py-1.5 text-xs text-amber-900 font-bold border-b border-amber-200">
-                              {item.advertenciaSanidad}
-                            </td>
-                          </tr>
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 bg-slate-50/70">
+              {batchItems.map((item, idx) => {
+                const coh = validarCoherenciaLiquidacion({
+                  cantidad_cabezas: item.cantidad_cabezas,
+                  kilos_totales: item.kilos_totales,
+                  precio_kg: item.precio_kg,
+                  importe_bruto_ars: item.importe_bruto_ars,
+                  ingreso_neto_ars: item.ingreso_neto_ars,
+                  tipo_cambio: item.tipo_cambio,
+                  dolarVenta: dolarRef,
+                });
+                const brutoArs = Number(item.importe_bruto_ars) || 0;
+                const ivaArs = Number(item.monto_iva) || Math.round(brutoArs * 0.105 * 100) / 100;
+                const netoArs = Number(item.ingreso_neto_ars) || 0;
+                const netoUsd = Number(item.ingreso_neto_usd) || 0;
+
+                return (
+                  <div
+                    key={item.temp_id}
+                    className={`border rounded-xl p-4 bg-white space-y-3 ${
+                      item.status === 'error' ? 'border-rose-300 bg-rose-50/30' : 'border-slate-300'
+                    }`}
+                  >
+                    {/* Encabezado de tarjeta */}
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[11px] font-bold">
+                          Comprobante #{idx + 1}
+                        </span>
+                        {item.displayName && (
+                          <span className="text-xs font-medium text-slate-600 truncate">
+                            {item.displayName}
+                          </span>
                         )}
-                        {item.notas_auditoria_ia && (
-                          <tr className="bg-emerald-50/60 border-b border-emerald-100">
-                            <td colSpan={11} className="px-3 py-2 text-xs text-emerald-950">
-                              <div className="flex items-center gap-1.5 font-bold text-[10px] uppercase text-emerald-800 mb-0.5">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                                <span>Auditoría Ganadera Gemini 2.5 Pro:</span>
-                                {item.moneda && (
-                                  <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-mono text-[9px]">
-                                    {item.moneda}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] font-sans text-slate-700 leading-snug">
-                                {item.notas_auditoria_ia}
-                              </p>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeBatchItem(item.temp_id)}
+                        className="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-flex items-center gap-1 text-xs font-semibold"
+                        title="Quitar comprobante del lote"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    </div>
+
+                    {/* Fila 1: Grid 4 columnas en desktop, 2 en móvil */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Fecha</label>
+                        <input
+                          type="date"
+                          value={item.fecha}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'fecha', e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Comprador / Consignatario
+                        </label>
+                        <input
+                          type="text"
+                          value={item.comprador}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'comprador', e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div className="col-span-2 md:col-span-1">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Categoría</label>
+                        <input
+                          type="text"
+                          value={item.categoria}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'categoria', e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div className="col-span-2 md:col-span-1">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Rodeo Origen</label>
+                        <select
+                          value={item.rodeo_nombre}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'rodeo_nombre', e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 bg-white"
+                        >
+                          <option value="">Sin rodeo asignado</option>
+                          {rodeos.map((r) => (
+                            <option key={r.id} value={r.nombre}>
+                              {r.nombre} (P#{r.potrero_numero || '—'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Fila 2: Grid 5 columnas (Cabezas, Kilos, Precio, Gastos %, Totales) */}
+                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3 items-end">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Cabezas</label>
+                        <NumericInput
+                          value={item.cantidad_cabezas}
+                          onChange={(val) => updateBatchItem(item.temp_id, 'cantidad_cabezas', val)}
+                          allowDecimals={false}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-black text-center text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Kilos Totales</label>
+                        <NumericInput
+                          value={item.kilos_totales}
+                          onChange={(val) => updateBatchItem(item.temp_id, 'kilos_totales', val)}
+                          allowDecimals={true}
+                          maxDecimals={2}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-black text-right text-slate-900 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Precio $/kg</label>
+                        <NumericInput
+                          value={item.precio_kg}
+                          onChange={(val) => updateBatchItem(item.temp_id, 'precio_kg', val)}
+                          allowDecimals={true}
+                          maxDecimals={2}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-black text-right text-emerald-800 bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Gastos Comerc. (%)
+                        </label>
+                        <NumericInput
+                          value={item.gastos_comercializacion_pct ?? 0}
+                          onChange={(val) => updateBatchItem(item.temp_id, 'gastos_comercializacion_pct', val)}
+                          allowDecimals={true}
+                          maxDecimals={2}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-right text-rose-700 bg-white"
+                        />
+                      </div>
+                      <div className="col-span-2 md:col-span-1 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-right space-y-0.5">
+                        <div className="text-[10.5px] text-slate-600 font-medium">
+                          Bruto: <strong className="text-slate-800 font-mono">${Math.round(brutoArs).toLocaleString('es-AR')}</strong>
+                        </div>
+                        <div className="text-[10.5px] text-slate-600 font-medium">
+                          IVA 10,5%: <span className="font-mono">${Math.round(ivaArs).toLocaleString('es-AR')}</span>
+                        </div>
+                        <div className="text-xs font-black text-slate-900 font-mono pt-0.5 border-t border-slate-200">
+                          Neto: ${Math.round(netoArs).toLocaleString('es-AR')}
+                        </div>
+                        <div className="text-[11px] font-black text-emerald-800 font-mono">
+                          USD ${Math.round(netoUsd).toLocaleString('es-AR')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Fila 3: Control de Stock y Caravanas */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100 items-center">
+                      <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(item.descontar_stock)}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'descontar_stock', e.target.checked)}
+                          className="rounded border-slate-300 text-emerald-800 focus:ring-emerald-700"
+                        />
+                        <span>Descontar automáticamente del stock del rodeo</span>
+                      </label>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Caravanas vendidas (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={item.caravanas_texto || ''}
+                          onChange={(e) => updateBatchItem(item.temp_id, 'caravanas_texto', e.target.value)}
+                          placeholder="Pegar números separados por coma o espacio..."
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-300 font-mono text-xs text-slate-900 bg-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Alertas de coherencia / sanidad */}
+                    {!coh.valido && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="whitespace-normal leading-relaxed">
+                          <span className="font-black text-amber-900">Alerta de coherencia IA: </span>
+                          <span>{coh.alertas.join(' · ')}</span>
+                        </div>
+                      </div>
+                    )}
+                    {item.advertenciaSanidad && (
+                      <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-900 font-bold whitespace-normal leading-relaxed">
+                        {item.advertenciaSanidad}
+                      </div>
+                    )}
+
+                    {/* Fila 4: Dictamen IA completo sin truncar */}
+                    {item.notas_auditoria_ia && (
+                      <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/80 text-xs text-slate-800 space-y-1">
+                        <div className="flex items-center gap-1.5 font-bold text-[10.5px] uppercase text-emerald-900">
+                          <span>Dictamen IA (Gemini 2.5 Flash)</span>
+                          {item.moneda && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 font-mono text-[9.5px]">
+                              {item.moneda}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-700 whitespace-normal leading-relaxed">
+                          {item.notas_auditoria_ia}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
