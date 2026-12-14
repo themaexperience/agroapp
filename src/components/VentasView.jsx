@@ -1395,15 +1395,22 @@ export default function VentasView({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
-              <input
-                type="checkbox"
-                checked={manualForm.descontar_stock}
-                onChange={(e) => setManualForm({ ...manualForm, descontar_stock: e.target.checked })}
-                className="rounded border-slate-300 text-emerald-800 focus:ring-emerald-700"
-              />
-              Descontar automáticamente del stock del rodeo seleccionado
-            </label>
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={manualForm.descontar_stock}
+                  onChange={(e) => setManualForm({ ...manualForm, descontar_stock: e.target.checked })}
+                  className="rounded border-slate-300 text-emerald-800 focus:ring-emerald-700"
+                />
+                Descontar cabezas del stock de rodeos
+              </label>
+              {manualForm.descontar_stock && (
+                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                  ⚠️ Solo tildar si estas cabezas aún no fueron descontadas manualmente en Rodeos.
+                </p>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <button

@@ -6808,10 +6808,17 @@ export default function RodeosCaravanasView({
                               <span className="inline-flex items-center gap-1">
                                 <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                                 <strong className="text-slate-900">{torosTot}</strong> toros
-                                {(cantVaq > 0 || cantCut > 0) && (
-                                  <span className="text-slate-500">· {cantVaq}Vaq · {cantCut}CUT</span>
-                                )}
                               </span>
+                              {cantVaq > 0 && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-purple-50 border border-purple-200 text-purple-900 font-semibold">
+                                  <strong>{cantVaq}</strong> vaquillonas
+                                </span>
+                              )}
+                              {cantCut > 0 && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-900 font-semibold">
+                                  <strong>{cantCut}</strong> CUT
+                                </span>
+                              )}
                             </div>
                           </div>
                         );
@@ -9623,23 +9630,29 @@ export default function RodeosCaravanasView({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Condición Corporal (1.0 a 5.0)</label>
-                <select
-                  value={editRodeoModal.condicion_corporal ?? 3.0}
-                  onChange={(e) =>
-                    setEditRodeoModal({
-                      ...editRodeoModal,
-                      condicion_corporal: parseFloat(e.target.value) || 3.0,
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-800"
-                >
-                  {[1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0].map((cc) => (
-                    <option key={cc} value={cc}>
-                      {cc.toFixed(1)} ★ {cc <= 2 ? '(Baja)' : cc <= 3.5 ? '(Óptima)' : '(Engorde)'}
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Condición Corporal (1.0 a 5.0 · ej: 2.3, 2.8, 3.2)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.0"
+                    max="5.0"
+                    value={editRodeoModal.condicion_corporal ?? 3.0}
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      setEditRodeoModal({
+                        ...editRodeoModal,
+                        condicion_corporal: Number.isNaN(v) ? '' : Math.max(1.0, Math.min(5.0, Math.round(v * 10) / 10)),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-black text-slate-900 tabular-nums focus:outline-none focus:border-emerald-600"
+                  />
+                  <span className="px-2.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-black shrink-0 tabular-nums">
+                    {Number(editRodeoModal.condicion_corporal || 3.0).toFixed(1)} ★
+                  </span>
+                </div>
               </div>
 
               <div>

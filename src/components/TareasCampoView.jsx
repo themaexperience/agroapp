@@ -472,6 +472,97 @@ export default function TareasCampoView({
     };
   }, [tareas, filterTipoRegistro, cuadranteOverrides]);
 
+  // Exportar Matriz Eisenhower (2×2) en PDF A4 Apaisado (landscape) con casillas [ ]
+  function handleExportarEisenhowerPDF() {
+    try {
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
+      const margin = 12;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(15, 23, 42);
+      doc.text('ESTANCIA SAN JOSÉ — MATRIZ EISENHOWER (2×2)', margin, 14);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      const fechaHoy = formatFechaAR(fechaOperacion || new Date().toISOString().slice(0, 10));
+      doc.text(`Impreso el ${fechaHoy} · ${eisenhowerQuadrants.total} pendientes activos`, pageW - margin, 14, { align: 'right' });
+
+      doc.setDrawColor(21, 128, 61);
+      doc.setLineWidth(0.6);
+      doc.line(margin, 17, pageW - margin, 17);
+
+      const gap = 6;
+      const boxW = (pageW - margin * 2 - gap) / 2;
+      const boxH = (pageH - 22 - margin - gap) / 2;
+
+      const quads = [
+        { title: '1. HACER YA (Urgente e Importante)', items: eisenhowerQuadrants.q1, col: 0, row: 0, accent: [190, 18, 60] },
+        { title: '2. PLANIFICAR (Importante, No Urgente)', items: eisenhowerQuadrants.q2, col: 1, row: 0, accent: [180, 83, 9] },
+        { title: '3. CUADRILLA / DELEGAR (Operativo Campo)', items: eisenhowerQuadrants.q3, col: 0, row: 1, accent: [3, 105, 161] },
+        { title: '4. EN RADAR (Seguimiento / Baja)', items: eisenhowerQuadrants.q4, col: 1, row: 1, accent: [71, 85, 105] },
+      ];
+
+      quads.forEach((q) => {
+        const x = margin + q.col * (boxW + gap);
+        const y = 21 + q.row * (boxH + gap);
+
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(x, y, boxW, boxH, 2, 2, 'FD');
+
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(x, y, boxW, 8, 2, 2, 'F');
+        doc.setDrawColor(q.accent[0], q.accent[1], q.accent[2]);
+        doc.setLineWidth(0.8);
+        doc.line(x, y + 8, x + boxW, y + 8);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(q.accent[0], q.accent[1], q.accent[2]);
+        doc.text(`${q.title} (${q.items.length})`, x + 3, y + 5.5);
+
+        let curY = y + 13;
+        const maxY = y + boxH - 4;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(30, 41, 59);
+
+        if (q.items.length === 0) {
+          doc.setTextColor(148, 163, 184);
+          doc.text('Sin pendientes en este cuadrante.', x + 3, curY);
+        } else {
+          q.items.forEach((it) => {
+            if (curY > maxY) return;
+            const metaLine = [
+              it.responsable ? `[${it.responsable}]` : '',
+              it.fecha_limite ? formatFechaAR(it.fecha_limite) : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            const fullText = `[ ] ${it.titulo}${metaLine ? ` — ${metaLine}` : ''}`;
+            const wrapped = doc.splitTextToSize(fullText, boxW - 6);
+            wrapped.forEach((ln) => {
+              if (curY <= maxY) {
+                doc.text(ln, x + 3, curY);
+                curY += 4.2;
+              }
+            });
+            curY += 1.2;
+          });
+        }
+      });
+
+      doc.save(`San_Jose_Matriz_Eisenhower_${new Date().toISOString().slice(0, 10)}.pdf`);
+      notify?.('Matriz Eisenhower exportada a PDF A4 apaisado.', 'success');
+    } catch (err) {
+      notify?.(`Error generando PDF: ${err.message}`, 'error');
+    }
+  }
+
   // Exportar Lista de Compras en PDF imprimible con casillas [ ]
   async function handleExportarListaComprasPDF() {
     const compras = tareas.filter((t) => {
@@ -2156,10 +2247,10 @@ export default function TareasCampoView({
                       key={tr}
                       type="button"
                       onClick={() => setFilterTipoRegistro(tr)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                      className={`px-3 py-1.5 rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1.5 border ${
                         isAct
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
+                          ? 'bg-slate-900 text-white border-slate-900 font-semibold shadow-xs'
+                          : 'bg-white text-slate-800 border-slate-300 shadow-xs hover:bg-slate-50 font-bold'
                       }`}
                     >
                       <span>{label}</span>
@@ -2199,6 +2290,17 @@ export default function TareasCampoView({
                   <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
                   <span>Parte para Personal</span>
                 </button>
+
+                {vistaEisenhower && (
+                  <button
+                    type="button"
+                    onClick={handleExportarEisenhowerPDF}
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                    title="Descargar Matriz Eisenhower en PDF A4 horizontal"
+                  >
+                    <span>🖨️ Imprimir Matriz</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2562,28 +2664,29 @@ export default function TareasCampoView({
                 const isAvanceFormOpen = activeAvanceFormId === t.id;
                 const isHistoryExpanded = Boolean(expandedAvances[t.id]);
 
-                const leftPriorityBorder = isCompletada
-                  ? 'border-l-emerald-500'
-                  : esVencida || t.prioridad === 'Urgente'
-                  ? 'border-l-rose-500'
-                  : venceHoy || t.prioridad === 'Alta' || t.prioridad === 'Media'
-                  ? 'border-l-amber-500'
-                  : 'border-l-slate-300';
+                const leftListBorder =
+                  metaTarea.tipo_registro === 'Lista de Compras'
+                    ? 'border-l-blue-600'
+                    : metaTarea.tipo_registro === 'Gestión & Decisiones'
+                    ? 'border-l-violet-600'
+                    : metaTarea.tipo_registro === 'Consultas & Notas'
+                    ? 'border-l-amber-600'
+                    : 'border-l-emerald-600';
 
                 const rubroSoftCls =
                   metaTarea.tipo_registro === 'Lista de Compras'
-                    ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                    ? 'bg-blue-50 text-blue-800 border-blue-200'
                     : metaTarea.tipo_registro === 'Gestión & Decisiones'
-                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
+                    ? 'bg-violet-50 text-violet-800 border-violet-200'
                     : metaTarea.tipo_registro === 'Consultas & Notas'
-                    ? 'bg-slate-100 text-slate-700 border-slate-200'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-200/80';
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200';
 
                 return (
                   <div
                     key={t.id}
                     id={`tarea-item-${t.id}`}
-                    className={`bg-white rounded-xl px-4 py-3.5 border border-slate-200/90 border-l-[3px] ${leftPriorityBorder} transition hover:border-slate-300 flex flex-col gap-2.5 ${
+                    className={`bg-white rounded-xl px-4 py-3.5 border border-slate-200/90 border-l-4 ${leftListBorder} transition hover:border-slate-300 flex flex-col gap-2.5 ${
                       isCompletada ? 'opacity-70 bg-slate-50/70' : ''
                     }`}
                   >

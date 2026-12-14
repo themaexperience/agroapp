@@ -1457,10 +1457,33 @@ export async function exportarDetalleLiquidacionPDF(
 
     let y = drawKpiCards(doc, kpiCards, { startY, cardHeight: 16 });
 
-    // Cuadro 1: Datos de la Operación y Hacienda
+    // Cuadro 1: Datos de la Operación y Hacienda (2 columnas amplias con splitTextToSize para cero superposición)
+    const contentW = pageWidth - margin * 2;
+    const colGap = 6;
+    const colW = (contentW - 7 - colGap) / 2;
+    const col1X = margin + 3.5;
+    const col2X = col1X + colW + colGap;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    const leftLines = [
+      ...doc.splitTextToSize(`Fecha Operación: ${safeStr(formatFechaAR(venta.fecha))}`, colW),
+      ...doc.splitTextToSize(`Consignatario: ${safeStr(venta.comprador || venta.destino_consignatario, 'Consignatario')}`, colW),
+      ...doc.splitTextToSize(`Comprobante / Liq: ${safeStr(numLiq)}`, colW),
+      ...doc.splitTextToSize(`Rodeo Origen: ${safeStr(venta.rodeo_nombre, 'General')}`, colW),
+    ];
+    const rightLines = [
+      ...doc.splitTextToSize(`Categoría: ${safeStr(venta.categoria, 'Hacienda')}`, colW),
+      ...doc.splitTextToSize(`Cantidad Cabezas: ${cab} cabezas`, colW),
+      ...doc.splitTextToSize(`Kilos Totales: ${Math.round(kg).toLocaleString('es-AR')} kg (Prom: ${promKg} kg/cab)`, colW),
+      ...doc.splitTextToSize(`Precio Acordado: $${Number(precioKg).toLocaleString('es-AR', { maximumFractionDigits: 2 })} / kg`, colW),
+    ];
+    const maxRows = Math.max(leftLines.length, rightLines.length);
+    const box1H = Math.max(28, 10 + maxRows * 4.2 + 3);
+
     doc.setFillColor(241, 245, 249);
     doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(margin, y, pageWidth - margin * 2, 28, 1.5, 1.5, 'FD');
+    doc.roundedRect(margin, y, contentW, box1H, 1.5, 1.5, 'FD');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
@@ -1468,26 +1491,12 @@ export async function exportarDetalleLiquidacionPDF(
     doc.text('1. DATOS DE LA OPERACIÓN Y HACIENDA VENDIDA', margin + 3.5, y + 5);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
+    doc.setFontSize(7);
     doc.setTextColor(30, 41, 59);
+    leftLines.forEach((ln, idx) => doc.text(ln, col1X, y + 10.5 + idx * 4.2));
+    rightLines.forEach((ln, idx) => doc.text(ln, col2X, y + 10.5 + idx * 4.2));
 
-    const col1X = margin + 3.5;
-    const col2X = margin + 65;
-    const col3X = margin + 125;
-
-    doc.text(`Fecha Operación: ${safeStr(formatFechaAR(venta.fecha))}`, col1X, y + 11);
-    doc.text(`Consignatario: ${safeStr(venta.comprador || venta.destino_consignatario, 'Consignatario')}`, col1X, y + 17);
-    doc.text(`Comprobante / Liq: ${safeStr(numLiq)}`, col1X, y + 23);
-
-    doc.text(`Categoría: ${safeStr(venta.categoria, 'Hacienda')}`, col2X, y + 11);
-    doc.text(`Rodeo Origen: ${safeStr(venta.rodeo_nombre, 'General')}`, col2X, y + 17);
-    doc.text(`Cantidad Cabezas: ${cab} cabezas`, col2X, y + 23);
-
-    doc.text(`Kilos Totales: ${Math.round(kg).toLocaleString('es-AR')} kg`, col3X, y + 11);
-    doc.text(`Promedio Balanza: ${promKg} kg/cabeza`, col3X, y + 17);
-    doc.text(`Precio Acordado: $${Number(precioKg).toLocaleString('es-AR', { maximumFractionDigits: 2 })} / kg`, col3X, y + 23);
-
-    y += 33;
+    y += box1H + 5;
 
     // Cuadro 2: Desglose Económico e Impositivo
     doc.setFillColor(248, 250, 252);
