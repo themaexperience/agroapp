@@ -51,6 +51,8 @@ import {
   Upload,
   Users,
   Printer,
+  LayoutGrid,
+  Table,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR, formatFechaHoraCorteAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
@@ -355,6 +357,19 @@ export default function RodeosCaravanasView({
 
   // Pestaña activa: 'stock_actual' (o 'planilla_rodeos') | 'movimientos_ventas' | 'caravanas' | 'linea_tiempo'
   const [subTab, setSubTab] = useState('stock_actual');
+  const [rodeosViewMode, setRodeosViewMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('sanjose_rodeos_view_mode');
+      if (saved === 'planilla' || saved === 'tarjetas') return saved;
+    } catch {}
+    return 'tarjetas';
+  });
+  const handleChangeRodeosViewMode = (mode) => {
+    setRodeosViewMode(mode);
+    try {
+      localStorage.setItem('sanjose_rodeos_view_mode', mode);
+    } catch {}
+  };
   const [caravanasSubView, setCaravanasSubView] = useState('cajas'); // 'cajas' | 'padron'
   const [caravanasInitialAction, setCaravanasInitialAction] = useState(null);
   const [showConciliadorIaModal, setShowConciliadorIaModal] = useState(false);
@@ -5874,6 +5889,36 @@ export default function RodeosCaravanasView({
               </div>
 
               <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                {/* Toggle de Vista: Tarjetas vs. Planilla */}
+                <div className="inline-flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => handleChangeRodeosViewMode('tarjetas')}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                      rodeosViewMode === 'tarjetas'
+                        ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Vista de tarjetas firmes"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Tarjetas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleChangeRodeosViewMode('planilla')}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                      rodeosViewMode === 'planilla'
+                        ? 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Vista de planilla en tabla"
+                  >
+                    <Table className="w-3.5 h-3.5" />
+                    <span>Planilla</span>
+                  </button>
+                </div>
+
                 {/* Única Acción Primaria Visible: + Nuevo Rodeo */}
                 <button
                   type="button"
@@ -6339,24 +6384,287 @@ export default function RodeosCaravanasView({
               </div>
             </div>
 
-            {/* VISTA DESKTOP / TABLET: TABLA CON SCROLL HORIZONTAL (hidden md:block) */}
-            <div className="hidden md:block overflow-x-auto pb-2 scrollbar-thin [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100/50">
+            {/* VISTA TARJETAS FIRMES (1 col móvil, 2-3 cols desktop) */}
+            {rodeosViewMode === 'tarjetas' && (
+              <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 bg-slate-50/50">
+                {rodeosRender.map((r) => {
+                  const edit = editedRodeos[r.id] || r;
+                  const rowTotal = calcTotalRodeoRow(edit);
+                  const vacas = parseInt(edit.vacas, 10) || 0;
+                  const ternM = parseInt(edit.terneros_m ?? edit.terneros_machos, 10) || 0;
+                  const ternH = parseInt(edit.terneros_h ?? edit.terneros_hembras, 10) || 0;
+                  const ternTot = ternM + ternH > 0 ? ternM + ternH : parseInt(edit.terneros, 10) || 0;
+                  const torosTot = (parseInt(edit.toros_padres, 10) || 0) + (parseInt(edit.toritos, 10) || 0);
+                  const cantVaq = parseInt(edit.vaquillonas_reposicion, 10) || 0;
+                  const cantCut = parseInt(edit.vacas_cut, 10) || 0;
+                  const evTotal =
+                    vacas * 1.0 +
+                    ternTot * 0.4 +
+                    torosTot * 1.3 +
+                    cantVaq * 0.75 +
+                    cantCut * 0.85;
+
+                  const pObj = edit.potrero_numero
+                    ? potreros.find((p) => Number(p.numero) === Number(edit.potrero_numero))
+                    : null;
+                  const haRaw = pObj ? parseFloat(String(pObj.hectareas).replace(',', '.')) || 0 : 0;
+                  const cargaCabHa = haRaw > 0 ? (rowTotal / haRaw).toFixed(2).replace('.', ',') : null;
+                  const perm = calcPermanenciaPotrero(edit, fechaOperacion);
+                  const pctMeta =
+                    perm.enPotrero && perm.diasEstimados > 0
+                      ? Math.min(100, Math.round((perm.dias / perm.diasEstimados) * 100))
+                      : 0;
+
+                  const countCaravanas =
+                    edit.id != null && caravanasPorRodeo[String(edit.id)] != null
+                      ? caravanasPorRodeo[String(edit.id)]
+                      : caravanasPorRodeo[(edit.nombre || '').trim().toUpperCase()] || 0;
+
+                  const enServicio = Boolean(edit.en_servicio || torosTot > 0);
+
+                  return (
+                    <div
+                      key={r.id}
+                      id={`rodeo-card-${r.id}`}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/plain', String(r.id));
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDraggedRodeoId(r.id);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverRodeoId !== r.id) setDragOverRodeoId(r.id);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const sourceId = Number(e.dataTransfer.getData('text/plain')) || draggedRodeoId;
+                        setDraggedRodeoId(null);
+                        setDragOverRodeoId(null);
+                        if (sourceId && sourceId !== r.id) handleReorderRodeo(sourceId, r.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedRodeoId(null);
+                        setDragOverRodeoId(null);
+                      }}
+                      className={`bg-white border rounded-xl shadow-xs p-4 flex flex-col justify-between gap-3.5 transition ${
+                        draggedRodeoId === r.id
+                          ? 'opacity-40 border-slate-300'
+                          : dragOverRodeoId === r.id
+                          ? 'border-emerald-600 ring-2 ring-emerald-500/30'
+                          : 'border-slate-300/90 hover:border-emerald-600/60'
+                      }`}
+                    >
+                      {/* Cabecera de tarjeta */}
+                      <div className="space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="cursor-grab active:cursor-grabbing text-slate-400 hover:text-slate-700 select-none shrink-0"
+                              title="Arrastrar para reordenar"
+                            >
+                              <GripVertical className="w-4 h-4" />
+                            </span>
+                            <h4 className="text-lg font-bold text-slate-900 leading-tight truncate">
+                              {edit.nombre}
+                            </h4>
+                          </div>
+                          {edit.rol_protocolo && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                              {edit.rol_protocolo}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Chip Potrero + barra de días de pastoreo */}
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold">
+                            <MapPin className="w-3 h-3 text-emerald-700" />
+                            <span>
+                              {edit.potrero_numero
+                                ? `Potrero ${edit.potrero_numero}${pObj?.nombre ? ` · ${pObj.nombre}` : ''}`
+                                : 'Sin potrero'}
+                            </span>
+                          </span>
+                          {perm.enPotrero && (
+                            <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
+                              {perm.dias}d / meta {perm.diasEstimados}d
+                            </span>
+                          )}
+                        </div>
+                        {perm.enPotrero && (
+                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                perm.semaforo === 'ROJO'
+                                  ? 'bg-rose-500'
+                                  : perm.semaforo === 'AMBAR'
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${pctMeta}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bloque central de stock (grilla 2x2) */}
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <div className="text-[10px] font-bold uppercase text-slate-600">Total &amp; Carga</div>
+                          <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
+                            {rowTotal} <span className="text-[11px] font-bold text-slate-600">cab.</span>
+                          </div>
+                          <div className="text-[10.5px] font-semibold text-emerald-800 mt-0.5 truncate">
+                            {cargaCabHa ? `${cargaCabHa} cab/ha · ` : ''}
+                            {evTotal.toFixed(1).replace('.', ',')} EV
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <div className="text-[10px] font-bold uppercase text-slate-600">Vientres / Vacas</div>
+                          <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
+                            {vacas} <span className="text-[11px] font-bold text-slate-600">vacas</span>
+                          </div>
+                          <div className="text-[10.5px] text-slate-600 mt-0.5">Stock físico actual</div>
+                        </div>
+
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <div className="text-[10px] font-bold uppercase text-slate-600">Terneros al Pie</div>
+                          <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
+                            {ternTot}
+                          </div>
+                          <div className="text-[10.5px] font-semibold text-slate-600 mt-0.5">
+                            {ternM}M · {ternH}H
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                          <div className="text-[10px] font-bold uppercase text-slate-600">Toros &amp; Repos.</div>
+                          <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
+                            {torosTot} <span className="text-[11px] font-bold text-slate-600">toros</span>
+                          </div>
+                          <div className="text-[10.5px] font-semibold text-slate-600 mt-0.5">
+                            {cantVaq} Vaq. · {cantCut} CUT
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Fila de estado operativo */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCaravanasBadgeClick(edit, countCaravanas)}
+                            className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 inline-flex items-center gap-1 cursor-pointer transition"
+                            title="Ver caravanas de este rodeo en el Padrón"
+                          >
+                            <span>🏷</span>
+                            <span>{countCaravanas} caravanas</span>
+                          </button>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border ${
+                              enServicio
+                                ? 'bg-indigo-50 text-indigo-900 border-indigo-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {enServicio ? 'En servicio' : edit.estado_reproductivo || 'Operativo'}
+                          </span>
+                        </div>
+
+                        <CondicionCorporalStars
+                          value={edit.condicion_corporal ?? 3.0}
+                          onChange={(val) => updateRodeoField(r.id, 'condicion_corporal', val, true)}
+                          size="sm"
+                          showScore={true}
+                        />
+                      </div>
+
+                      {/* Pie de acciones firme */}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                        <button
+                          type="button"
+                          onClick={() => setEditingRodeoDrawer({ ...(editedRodeos[r.id] || r) })}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300/80 text-xs font-bold transition cursor-pointer"
+                        >
+                          Editar
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMoveRodeoModal({
+                              rodeo: edit,
+                              potrero_destino: '',
+                              parcela_nombre: edit.parcela_nombre || '',
+                              fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
+                              observaciones: '',
+                            })
+                          }
+                          className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Mover Potrero</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            if (actionMenuState?.rodeoId === r.id) {
+                              setActionMenuState(null);
+                              return;
+                            }
+                            const spaceBelow = window.innerHeight - rect.bottom;
+                            const openUp = spaceBelow < 300 && rect.top > spaceBelow;
+                            setActionMenuState({
+                              rodeoId: r.id,
+                              rodeo: edit,
+                              openUp,
+                              top: openUp ? undefined : rect.bottom + 6,
+                              bottom: openUp ? window.innerHeight - rect.top + 6 : undefined,
+                              right: Math.max(16, window.innerWidth - rect.right),
+                              maxHeight: openUp
+                                ? Math.max(220, rect.top - 20)
+                                : Math.max(220, window.innerHeight - rect.bottom - 20),
+                            });
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 border transition cursor-pointer ${
+                            actionMenuState?.rodeoId === r.id
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+                          }`}
+                        >
+                          <span>Acciones</span>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* VISTA PLANILLA (TABLA CORREGIDA SIN SOLAPAMIENTO) */}
+            {rodeosViewMode === 'planilla' && (
+            <div className="overflow-x-auto pb-2 scrollbar-thin [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100/50">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-slate-100 text-slate-700 uppercase font-bold text-[11px] tracking-wider border-b border-slate-200">
                   <tr>
-                    <th className="py-2.5 px-3 sticky left-0 bg-slate-100 z-10 whitespace-nowrap min-w-[130px] max-w-[150px]">Rodeo</th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[95px] max-w-[105px]">Rol Protocolo</th>
-                    <th className="py-2.5 px-2 whitespace-nowrap min-w-[135px] max-w-[155px]">Potrero</th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[65px] max-w-[75px]">Vacas</th>
-                    <th className="py-2.5 px-2 text-center bg-emerald-50/80 text-emerald-950 border-x border-emerald-200/70 whitespace-nowrap min-w-[160px] max-w-[175px]">
+                    <th className="py-2.5 px-2.5 sticky left-0 bg-slate-100 z-10 whitespace-nowrap min-w-[140px]">Rodeo</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[100px]">Rol Protocolo</th>
+                    <th className="py-2.5 px-2.5 whitespace-nowrap min-w-[145px]">Potrero</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[70px]">Vacas</th>
+                    <th className="py-2.5 px-2.5 text-center bg-emerald-50/80 text-emerald-950 border-x border-emerald-200/70 whitespace-nowrap min-w-[165px]">
                       Terneros (Tot · M / H)
                     </th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[125px] max-w-[140px]">Toros & Lote</th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[110px] max-w-[125px]">Vaq. Repos. · CUT</th>
-                    <th className="py-2.5 px-2 text-center whitespace-nowrap min-w-[95px] max-w-[105px]">Condición (★)</th>
-                    <th className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100/95 backdrop-blur-xs border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.06)] min-w-[185px]">
-                      <div className="flex items-center justify-end gap-3 font-black text-slate-800">
-                        <span className="min-w-[70px] text-right">Total Cab.</span>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[130px]">Toros &amp; Lote</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[115px]">Vaq. Repos. · CUT</th>
+                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[115px]">Condición (★)</th>
+                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100/95 backdrop-blur-xs border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.06)] min-w-[260px]">
+                      <div className="flex items-center justify-end gap-2.5 font-black text-slate-800">
+                        <span className="min-w-[72px] text-right">Total Cab.</span>
                         <span className="w-16 text-center">Modo</span>
                         <span className="min-w-[95px] text-center">⚡ Acciones</span>
                       </div>
@@ -6712,7 +7020,7 @@ export default function RodeosCaravanasView({
                         </td>
 
                         {/* 7. Condición Corporal (1 a 5 ★ con semáforo) */}
-                        <td className="p-1 text-center align-middle whitespace-nowrap min-w-[95px] max-w-[105px]">
+                        <td className="px-2.5 py-1.5 text-center align-middle whitespace-nowrap min-w-[115px]">
                           <CondicionCorporalStars
                             value={edit.condicion_corporal ?? 3.0}
                             onChange={(val) => updateRodeoField(r.id, 'condicion_corporal', val, true)}
@@ -6722,7 +7030,7 @@ export default function RodeosCaravanasView({
                         </td>
 
                         {/* 8. STICKY RIGHT: Total Cabezas + ✏️ Editar + ⚡ Acciones */}
-                        <td className="p-2 text-right whitespace-nowrap sticky right-0 z-20 bg-white border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.08)] min-w-[185px] align-middle">
+                        <td className="px-2.5 py-2 text-right whitespace-nowrap sticky right-0 z-20 bg-white border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.08)] min-w-[260px] align-middle">
                           <div className="inline-flex items-center justify-end gap-2.5">
                             {/* Total Cabezas y carga cab/ha */}
                             <div className="min-w-[70px] text-right pr-1">
@@ -6846,10 +7154,10 @@ export default function RodeosCaravanasView({
                 </tfoot>
               </table>
             </div>
+            )}
 
-
-{/* VISTA MOBILE: TARJETAS RESPONSIVE TÁCTILES SIN COLUMNAS STICKY (block md:hidden) */}
-            <div className="block md:hidden space-y-3">
+            {/* VISTA MOBILE LEGACY (reemplazada por la grilla responsiva de Vista Tarjetas) */}
+            <div className="hidden space-y-3">
               {rodeosRender.map((r) => {
                 const edit = editedRodeos[r.id] || r;
                 const rowTotal = calcTotalRodeoRow(edit);
