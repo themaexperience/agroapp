@@ -54,6 +54,7 @@ import GeminiRecetaModal from './GeminiRecetaModal.jsx';
 import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 import InicioEjecutivoInferior from './InicioEjecutivoInferior.jsx';
 import MiDiaCard from './MiDiaCard.jsx';
+import { parseSiembraData } from '../utils/siembraUtils.js';
 import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog.jsx';
 
@@ -865,9 +866,18 @@ export default function TableroInicioView({
       }
     });
 
-    // Eventos sanitarios programados en base de datos
+    // Eventos estrictamente sanitarios / reproductivos programados en base de datos
     (eventosSanitarios || []).forEach((e) => {
       if (!e.realizado && e.fecha_programada) {
+        const tipoTxt = String(e.tipo || '').toLowerCase();
+        const titTxt = String(e.nombre_protocolo || e.titulo || '').toLowerCase();
+        if (
+          /tarea|mantenimiento|proveedor|gesti|vencimiento|pago|admin|compra|gasoil/i.test(
+            `${tipoTxt} ${titTxt}`
+          )
+        ) {
+          return;
+        }
         if (!combined.some((c) => c.titulo?.toLowerCase() === e.titulo?.toLowerCase())) {
           combined.push({
             id: `ev_${e.id}`,
@@ -1351,6 +1361,102 @@ export default function TableroInicioView({
                 })
               )}
             </div>
+
+            {/* Sub-bloque: 🌱 Próximas Siembras, Promociones & Ventanas */}
+            {(() => {
+              const hoyBase = fechaOperacion || new Date().toISOString().slice(0, 10);
+              const hoyMs = Date.parse(`${hoyBase}T00:00:00Z`);
+              const hitosAgro = (laboresSiembras || [])
+                .filter((s) => !(s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true))
+                .map((s) => {
+                  const parsed = parseSiembraData(s, potreros);
+                  const ha = parsed.superficieTotalHa || Number(s.ha_sembradas || s.hectareas || 0);
+                  const potLabel =
+                    parsed.lotesAsignados.length > 0
+                      ? parsed.lotesAsignados.map((l) => `P#${l.potrero_numero}`).join(', ')
+                      : `P#${s.potrero_numero || '?'}`;
+                  const fIso = String(s.fecha || '').slice(0, 10);
+                  const fMs = fIso ? Date.parse(`${fIso}T00:00:00Z`) : NaN;
+                  const diffDays = !Number.isNaN(fMs) && !Number.isNaN(hoyMs) ? Math.round((fMs - hoyMs) / 86400000) : null;
+                  const esPlan = String(s.estado || '').toLowerCase().includes('plan');
+                  return {
+                    id: s.id,
+                    cultivo: s.cultivo_variedad || 'Cultivo',
+                    modalidad: parsed.modalidadAgronomica,
+                    potLabel,
+                    ha,
+                    estado: s.estado || 'Planificada',
+                    esPlan,
+                    diffDays,
+                  };
+                })
+                .slice(0, 4);
+
+              if (hitosAgro.length === 0) return null;
+              return (
+                <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                      🌱 Próximas Siembras, Promociones &amp; Ventanas
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate?.('siembras')}
+                      className="text-[10.5px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Ver todas →
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {hitosAgro.map((h) => {
+                      let badgeTxt = '';
+                      let badgeCls = 'bg-slate-100 text-slate-700';
+                      if (h.esPlan && h.diffDays !== null) {
+                        if (h.diffDays === 0) {
+                          badgeTxt = 'Hoy';
+                          badgeCls = 'bg-amber-100 text-amber-900';
+                        } else if (h.diffDays === 1) {
+                          badgeTxt = 'Mañana';
+                          badgeCls = 'bg-amber-100 text-amber-900';
+                        } else if (h.diffDays > 1) {
+                          badgeTxt = `En ${h.diffDays} días`;
+                          badgeCls = 'bg-sky-50 text-sky-800';
+                        } else {
+                          badgeTxt = `Vencida hace ${Math.abs(h.diffDays)}d`;
+                          badgeCls = 'bg-rose-100 text-rose-800';
+                        }
+                      } else if (!h.esPlan && h.diffDays !== null) {
+                        const trans = Math.max(0, -h.diffDays);
+                        badgeTxt = `${h.modalidad === 'Promoción' ? 'Aplicado' : 'Sembrado'} hace ${trans}d`;
+                        badgeCls = trans >= 45 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-50 text-emerald-800';
+                      }
+                      return (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => onNavigate?.('siembras', { siembraId: h.id })}
+                          className="w-full text-left px-2.5 py-2 rounded-xl bg-slate-50 hover:bg-emerald-50/70 border border-slate-200/80 flex items-center justify-between gap-2 transition cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 truncate">
+                              {h.modalidad === 'Promoción' ? '🌿' : '🌱'} {h.cultivo} · {h.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                            </div>
+                            <div className="text-[10.5px] text-slate-500 truncate">
+                              {h.potLabel} · {h.estado}
+                            </div>
+                          </div>
+                          {badgeTxt && (
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${badgeCls}`}>
+                              {badgeTxt}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <button
@@ -1397,8 +1503,8 @@ export default function TableroInicioView({
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'todas', label: 'Todas' },
-                { id: 'campo', label: 'Campo (Luis/Alex/Cabrera)' },
-                { id: 'gestion', label: 'Gestión (Juan)' },
+                { id: 'campo', label: 'Campo (Luis/Alex)' },
+                { id: 'gestion', label: 'Gestión (Juan/Admin)' },
               ].map((pill) => (
                 <button
                   key={pill.id}
