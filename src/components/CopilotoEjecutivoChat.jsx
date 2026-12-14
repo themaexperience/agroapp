@@ -309,16 +309,41 @@ export default function CopilotoEjecutivoChat({
         tools: null,
       });
 
-      const rawText = typeof res === 'string' ? res : res?.text || '';
+      const rawText =
+        typeof res === 'string'
+          ? res
+          : res?.text ||
+            res?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n') ||
+            (res && typeof res === 'object' ? JSON.stringify(res) : '');
+
       let structured = null;
+      let fallbackText = stripLatexArtifacts(rawText);
+
       try {
-        const cleaned = rawText.replace(/```json|```/gi, '').trim();
+        const cleaned = String(rawText || '').replace(/```json|```/gi, '').trim();
         const parsed = JSON.parse(cleaned);
-        if (parsed && typeof parsed === 'object' && parsed.resumen_ejecutivo) {
-          structured = parsed;
+        if (parsed && typeof parsed === 'object') {
+          if (
+            parsed.resumen_ejecutivo ||
+            (Array.isArray(parsed.metricas_clave) && parsed.metricas_clave.length > 0) ||
+            (Array.isArray(parsed.puntos_analisis) && parsed.puntos_analisis.length > 0) ||
+            parsed.recomendacion_accion
+          ) {
+            structured = parsed;
+          } else {
+            // Extraer texto legible si el JSON tiene otras claves
+            const vals = Object.values(parsed)
+              .filter((v) => typeof v === 'string' && v.trim())
+              .join('\n\n');
+            if (vals) fallbackText = stripLatexArtifacts(vals);
+          }
         }
       } catch {
         structured = null;
+      }
+
+      if (!structured && !fallbackText) {
+        fallbackText = 'No se obtuvo contenido de la IA. Probá reformular la consulta en unos segundos.';
       }
 
       setMessages((prev) => [
@@ -326,19 +351,22 @@ export default function CopilotoEjecutivoChat({
         {
           id: `m_${Date.now()}`,
           role: 'model',
-          text: stripLatexArtifacts(rawText),
+          text: fallbackText,
           structured,
+          isError: false,
         },
       ]);
     } catch (err) {
-      notify?.(`Error en Copiloto IA: ${err?.message || err}`, 'error');
+      const errMsg = err?.message || String(err);
+      notify?.(`Error en Copiloto IA: ${errMsg}`, 'error');
       setMessages((prev) => [
         ...prev,
         {
           id: `err_${Date.now()}`,
           role: 'model',
-          text: 'No pude completar la consulta en este momento. Esperá unos segundos y volvé a intentar.',
+          text: `No se pudo completar la consulta (${errMsg}). Esperá unos segundos y volvé a intentar.`,
           structured: null,
+          isError: true,
         },
       ]);
     } finally {
@@ -414,6 +442,10 @@ export default function CopilotoEjecutivoChat({
                 <div className="bg-slate-900 text-white rounded-2xl rounded-br-sm px-4 py-2.5 max-w-[80%] text-sm leading-relaxed">
                   {m.text}
                 </div>
+              ) : m.isError ? (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl rounded-bl-sm p-4 max-w-[92%] text-sm font-medium leading-relaxed">
+                  {m.text}
+                </div>
               ) : (
                 <div className="bg-white border border-slate-200/90 shadow-xs text-slate-800 rounded-2xl rounded-bl-sm p-4 sm:p-5 max-w-[92%] text-sm leading-relaxed">
                   {m.structured ? (
@@ -423,7 +455,9 @@ export default function CopilotoEjecutivoChat({
                       disabled={loading}
                     />
                   ) : (
-                    <p className="whitespace-pre-line">{stripLatexArtifacts(m.text)}</p>
+                    <p className="whitespace-pre-line">
+                      {stripLatexArtifacts(m.text) || 'Sin contenido para mostrar.'}
+                    </p>
                   )}
                 </div>
               )}

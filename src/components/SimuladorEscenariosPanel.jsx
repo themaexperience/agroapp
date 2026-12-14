@@ -10,7 +10,6 @@ import {
 import { safeNum, safeDiv, resolveDolarVenta } from '../utils/valuationEngine.js';
 import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
 import FormattedNumberInput from './ui/FormattedNumberInput.jsx';
-import CopilotoEjecutivoChat from './CopilotoEjecutivoChat.jsx';
 
 const STORAGE_KEY = 'san_jose_escenarios_simulador_v1';
 
@@ -29,6 +28,7 @@ export default function SimuladorEscenariosPanel({
   registrosLluvias = [],
   sharedCopilotMessages = null,
   onChangeSharedCopilotMessages = null,
+  onSimuladorContextChange = null,
   notify,
 }) {
   const tc = resolveDolarVenta(dolarRef);
@@ -217,6 +217,10 @@ export default function SimuladorEscenariosPanel({
       `Reparto margen: Reinversión ${pctReinversion}% (${a1.cabReinv} cab), Reserva ${pctReserva}% (${a1.cabRes} cab), Retiro ${pctRetiro}% (${a1.cabRet} cab).`,
     ].join(' ');
   }, [sim, pctDestete, precioNetoKgArs, pesoMixKg, vacasActivas, pctReinversion, pctReserva, pctRetiro]);
+
+  React.useEffect(() => {
+    onSimuladorContextChange?.(simuladorContext);
+  }, [simuladorContext, onSimuladorContextChange]);
 
   function handleGuardarEscenario() {
     const nuevo = {
@@ -736,22 +740,6 @@ export default function SimuladorEscenariosPanel({
           )}
         </div>
       </div>
-
-      {/* CHAT COPILOTO INTEGRADO DIRECTAMENTE DEBAJO DEL TABLERO (CONECTADO AL SIMULADOR Y A LA APP) */}
-      <CopilotoEjecutivoChat
-        gastos={gastos}
-        ventas={ventas}
-        laboresSiembras={laboresSiembras}
-        rodeos={rodeos}
-        potreros={potreros}
-        eventosSanitarios={eventosSanitarios}
-        registrosLluvias={registrosLluvias}
-        dolarRef={tc}
-        simuladorContext={simuladorContext}
-        sharedMessages={sharedCopilotMessages}
-        onChangeSharedMessages={onChangeSharedCopilotMessages}
-        notify={notify}
-      />
     </div>
   );
 }

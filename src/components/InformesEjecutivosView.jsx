@@ -148,6 +148,7 @@ export default function InformesEjecutivosView({
   const [cierreArchivarAnuales, setCierreArchivarAnuales] = useState(true);
   const [cerrandoEjercicio, setCerrandoEjercicio] = useState(false);
   const [sharedCopilotMessages, setSharedCopilotMessages] = useState([]);
+  const [liveSimuladorContext, setLiveSimuladorContext] = useState(null);
 
   // Control de Solapa Activa de Informes
   const [activeSubTab, setActiveSubTab] = useState(() => {
@@ -1637,59 +1638,59 @@ Datos en vivo de San José:
         </div>
       </div>
 
-      {/* Subnavegación de Solapas Ejecutivas */}
+      {/* Subnavegación de Solapas Ejecutivas (Criterio visual único: Inactiva blanca / Activa sólida) */}
       <div className="no-print flex flex-wrap items-center gap-2 border-b border-slate-200/90 pb-3">
         <button
           type="button"
           onClick={() => setActiveSubTab('dinamica_stock')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 ${
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
             activeSubTab === 'dinamica_stock'
-              ? 'bg-emerald-950 text-emerald-300 shadow-md ring-1 ring-emerald-500/30'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
           }`}
         >
-          <Activity className="w-4 h-4 text-emerald-400" />
-          <span>📊 Dinámica de Stock & Bajas</span>
+          <Activity className="w-4 h-4" />
+          <span>Dinámica de Stock & Bajas</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('costos_eficiencia')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 ${
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
             activeSubTab === 'costos_eficiencia'
-              ? 'bg-emerald-950 text-emerald-300 shadow-md ring-1 ring-emerald-500/30'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
           }`}
         >
-          <Scale className="w-4 h-4 text-emerald-400" />
-          <span>💵 Costos & Eficiencia Ganadera</span>
+          <Scale className="w-4 h-4" />
+          <span>Costos & Eficiencia Ganadera</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('planificacion')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
             activeSubTab === 'planificacion'
-              ? 'bg-emerald-950 text-emerald-300 shadow-md ring-1 ring-emerald-500/30'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
           }`}
         >
-          <Sparkles className="w-4 h-4 text-emerald-500" />
+          <Sparkles className="w-4 h-4" />
           <span>Planificación & Escenarios</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveSubTab('mesa_ia')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
             activeSubTab === 'mesa_ia'
-              ? 'ring-2 ring-purple-300 bg-purple-900 text-white shadow-md'
-              : 'bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 shadow-xs'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
           }`}
-          title="Abrir Mesa de Decisiones IA (Copiloto bajo demanda)"
+          title="Abrir Copiloto IA conectado a datos reales"
         >
-          <Bot className="w-4 h-4 text-amber-300" />
-          <span>🧠 Mesa de Decisiones IA (Copiloto)</span>
+          <Bot className="w-4 h-4" />
+          <span>Copiloto IA</span>
         </button>
       </div>
 
@@ -2478,6 +2479,7 @@ Datos en vivo de San José:
             registrosLluvias={registrosLluvias}
             sharedCopilotMessages={sharedCopilotMessages}
             onChangeSharedCopilotMessages={setSharedCopilotMessages}
+            onSimuladorContextChange={setLiveSimuladorContext}
             notify={notify}
           />
         );
@@ -3110,6 +3112,7 @@ Datos en vivo de San José:
           eventosSanitarios={eventosSanitarios}
           registrosLluvias={registrosLluvias}
           dolarRef={dolarRef}
+          simuladorContext={liveSimuladorContext}
           sharedMessages={sharedCopilotMessages}
           onChangeSharedMessages={setSharedCopilotMessages}
           notify={notify}
