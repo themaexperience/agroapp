@@ -60,6 +60,7 @@ export default function CaravanasPadronView({
   rodeos = [],
   fechaOperacion,
   onRefresh,
+  onNavigate,
   notify,
   confirmAction,
   initialRodeoFilter = 'TODOS',
@@ -125,6 +126,8 @@ export default function CaravanasPadronView({
     dte_numero: '',
     rodeo_id: '',
     descontar_rodeo: true,
+    continuar_a_venta: true,
+    comprador: '',
     categoria_descuento: '',
     observaciones: '',
   });
@@ -709,6 +712,8 @@ export default function CaravanasPadronView({
       dte_numero: '',
       rodeo_id: '',
       descontar_rodeo: true,
+      continuar_a_venta: true,
+      comprador: '',
       categoria_descuento: '',
       observaciones: '',
     });
@@ -723,24 +728,60 @@ export default function CaravanasPadronView({
     return parsePastedCaravanas(bajaForm.lista_texto);
   }, [bajaMode, bajaForm.lista_texto, bajaForm.desde, bajaForm.hasta]);
 
-  // Análisis informativo (NUNCA bloquea la operación)
+  // Análisis informativo (NUNCA bloquea la operación) + detección automática de rodeos
   const bajaAnalysis = useMemo(() => {
     let colocadas = 0;
     let disponibles = 0;
     let yaDadasDeBaja = 0;
     let nuevas = 0;
+    let sinRodeoCount = 0;
+
+    const rodeosByName = new Map();
+    for (const r of rodeos) {
+      if (r?.nombre) {
+        rodeosByName.set(String(r.nombre).trim().toLowerCase(), r);
+      }
+    }
+
+    const rodeoCountsMap = new Map();
 
     for (const code of bajaDetectedCodes) {
       const prev = animalesByCode.get(code);
       if (!prev) {
         nuevas++;
+        sinRodeoCount++;
       } else {
         const st = getEstadoCaravanaCanonico(prev);
         if (st === 'COLOCADA') colocadas++;
         else if (st === 'DISPONIBLE') disponibles++;
         else yaDadasDeBaja++;
+
+        const rodeoRaw = String(prev.rodeo || '').trim();
+        const isUnassigned =
+          !rodeoRaw ||
+          rodeoRaw.toLowerCase() === 'sin asignar' ||
+          rodeoRaw.toLowerCase() === 'sin rodeo';
+
+        if (isUnassigned) {
+          sinRodeoCount++;
+        } else {
+          const key = rodeoRaw.toLowerCase();
+          const matchedObj = rodeosByName.get(key) || null;
+          const displayName = matchedObj?.nombre || rodeoRaw;
+          const existing = rodeoCountsMap.get(key) || {
+            nombre: displayName,
+            rodeoObj: matchedObj,
+            count: 0,
+          };
+          existing.count++;
+          rodeoCountsMap.set(key, existing);
+        }
       }
     }
+
+    const rodeosDetectados = Array.from(rodeoCountsMap.values()).sort(
+      (a, b) => b.count - a.count
+    );
 
     return {
       total: bajaDetectedCodes.length,
@@ -748,13 +789,40 @@ export default function CaravanasPadronView({
       disponibles,
       yaDadasDeBaja,
       nuevas,
+      rodeosDetectados,
+      sinRodeoCount,
     };
-  }, [bajaDetectedCodes, animalesByCode]);
+  }, [bajaDetectedCodes, animalesByCode, rodeos]);
 
   const bajaRodeoObj = useMemo(
     () => rodeos.find((r) => String(r.id) === String(bajaForm.rodeo_id)) || null,
     [rodeos, bajaForm.rodeo_id]
   );
+
+  // Mapa unificado de rodeos a descontar (auto-detectados + fallback para sin rodeo)
+  const bajaRodeosDescuentoList = useMemo(() => {
+    const map = new Map();
+    for (const item of bajaAnalysis.rodeosDetectados) {
+      if (item.rodeoObj) {
+        const k = String(item.rodeoObj.id);
+        const cur = map.get(k) || { rodeoObj: item.rodeoObj, count: 0 };
+        cur.count += item.count;
+        map.set(k, cur);
+      }
+    }
+    if (bajaRodeoObj && bajaAnalysis.sinRodeoCount > 0) {
+      const k = String(bajaRodeoObj.id);
+      const cur = map.get(k) || { rodeoObj: bajaRodeoObj, count: 0 };
+      cur.count += bajaAnalysis.sinRodeoCount;
+      map.set(k, cur);
+    } else if (bajaRodeoObj && map.size === 0 && bajaAnalysis.total > 0) {
+      map.set(String(bajaRodeoObj.id), {
+        rodeoObj: bajaRodeoObj,
+        count: bajaAnalysis.total,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [bajaAnalysis, bajaRodeoObj]);
 
   async function handleConfirmBaja(e) {
     e.preventDefault();
@@ -768,7 +836,7 @@ export default function CaravanasPadronView({
       const fecha = bajaForm.fecha || todayIso;
       const motivo = bajaForm.motivo || 'Venta / DTe';
       const estadoCaravanaFinal =
-        motivo === 'Muerte'
+        motivo === 'Muerte' || motivo === 'Consumo'
           ? 'BAJA_MUERTE'
           : motivo === 'Traslado'
           ? 'BAJA_TRASLADO'
@@ -777,6 +845,7 @@ export default function CaravanasPadronView({
       const obsParts = [
         motivo,
         bajaForm.dte_numero?.trim() ? `DT-e: ${bajaForm.dte_numero.trim()}` : '',
+        bajaForm.comprador?.trim() ? `Comprador: ${bajaForm.comprador.trim()}` : '',
         bajaForm.observaciones?.trim() || '',
       ].filter(Boolean);
       const obsTexto = obsParts.join(' · ');
@@ -786,12 +855,18 @@ export default function CaravanasPadronView({
       const bajaRecords = bajaDetectedCodes.map((code) => {
         const prev = animalesByCode.get(code);
         const eraDisponible = prev && getEstadoCaravanaCanonico(prev) === 'DISPONIBLE';
+        const prevRodeoValid =
+          prev?.rodeo &&
+          String(prev.rodeo).trim().toLowerCase() !== 'sin asignar' &&
+          String(prev.rodeo).trim().toLowerCase() !== 'sin rodeo'
+            ? prev.rodeo
+            : null;
         return {
           caravana: code,
           marca: prev?.marca || 'Allflex SENASA',
           categoria: prev?.categoria || 'Sin asignar',
-          rodeo: bajaRodeoObj?.nombre || prev?.rodeo || 'Sin asignar',
-          potrero_actual: bajaRodeoObj?.potrero_numero ?? prev?.potrero_actual ?? null,
+          rodeo: prevRodeoValid || bajaRodeoObj?.nombre || 'Sin asignar',
+          potrero_actual: prev?.potrero_actual ?? bajaRodeoObj?.potrero_numero ?? null,
           estado: 'Baja',
           estado_caravana: estadoCaravanaFinal,
           fecha_colocacion: prev?.fecha_colocacion || (eraDisponible ? fecha : null),
@@ -816,52 +891,104 @@ export default function CaravanasPadronView({
       // Sincronizar cajas afectadas (descuenta del stock disponible si venían de caja)
       await syncCajasStockInSupabase(bajaDetectedCodes, 'BAJA');
 
-      // Descuento opcional de cabezas en el rodeo de origen
-      let msgDescuento = '';
-      if (bajaRodeoObj && bajaForm.descontar_rodeo) {
-        const { patch, descontadas, detalle } = buildRodeoDescuentoPatch(
-          bajaRodeoObj,
-          bajaDetectedCodes.length,
-          bajaForm.categoria_descuento
-        );
-        if (descontadas > 0 && Object.keys(patch).length > 0) {
-          const { error: errRodeo } = await supabase
-            .from('rodeos')
-            .update(patch)
-            .eq('id', bajaRodeoObj.id);
-          if (errRodeo) {
-            console.warn('Error descontando cabezas del rodeo:', errRodeo);
-          } else {
-            msgDescuento = ` y se descontaron ${descontadas} cab. de "${bajaRodeoObj.nombre}" (${detalle.join(', ')})`;
+      // Descuento automático por cada rodeo afectado (auto-detectados + fallback)
+      const descuentosAplicados = [];
+      if (bajaForm.descontar_rodeo && bajaRodeosDescuentoList.length > 0) {
+        const singleMode = bajaRodeosDescuentoList.length === 1;
+        for (const item of bajaRodeosDescuentoList) {
+          const { patch, descontadas, detalle } = buildRodeoDescuentoPatch(
+            item.rodeoObj,
+            item.count,
+            singleMode ? bajaForm.categoria_descuento : ''
+          );
+          if (descontadas > 0 && Object.keys(patch).length > 0) {
+            const { error: errRodeo } = await supabase
+              .from('rodeos')
+              .update(patch)
+              .eq('id', item.rodeoObj.id);
+            if (errRodeo) {
+              console.warn('Error descontando cabezas del rodeo:', item.rodeoObj.nombre, errRodeo);
+            } else {
+              descuentosAplicados.push(
+                `${descontadas} cab. de "${item.rodeoObj.nombre}"${
+                  detalle.length ? ` (${detalle.join(', ')})` : ''
+                }`
+              );
+            }
           }
         }
       }
 
-      // Registrar movimiento en historial
+      const msgDescuento =
+        descuentosAplicados.length > 0
+          ? ` y se descontaron ${descuentosAplicados.join(' · ')}`
+          : '';
+
+      // Registrar movimiento(s) trazables en historial para Planilla de Recuento / Corte
+      const tipoMov =
+        motivo === 'Muerte'
+          ? 'Mortandad / Baja Caravanas'
+          : motivo === 'Consumo'
+          ? 'Consumo / Baja Caravanas'
+          : motivo === 'Traslado'
+          ? 'Traslado / Salida Caravanas'
+          : 'Venta / Salida DT-e';
+
       try {
-        await supabase.from('movimientos_hacienda').insert({
-          fecha,
-          tipo_movimiento:
-            motivo === 'Muerte'
-              ? 'Mortandad / Baja Caravanas'
-              : motivo === 'Traslado'
-              ? 'Traslado / Salida Caravanas'
-              : 'Venta / Salida DT-e',
-          rodeo_id: bajaRodeoObj?.id || null,
-          rodeo_nombre: bajaRodeoObj?.nombre || 'Baja SENASA',
-          potrero_origen: bajaRodeoObj?.potrero_numero ?? null,
-          potrero_destino: null,
-          categoria_afectada: 'Caravanas SENASA',
-          cantidad_cabezas: bajaDetectedCodes.length,
-          motivo_observaciones: `Baja de ${bajaDetectedCodes.length} caravanas (${motivo}${
-            bajaForm.dte_numero ? ` · DT-e ${bajaForm.dte_numero}` : ''
-          }). ${bajaAnalysis.disponibles > 0 ? `${bajaAnalysis.disponibles} desde caja. ` : ''}${
-            bajaForm.observaciones || ''
-          }`.trim(),
-        });
+        if (bajaRodeosDescuentoList.length > 0) {
+          const movRows = bajaRodeosDescuentoList.map((item) => ({
+            fecha,
+            tipo_movimiento: tipoMov,
+            rodeo_id: item.rodeoObj.id,
+            rodeo_nombre: item.rodeoObj.nombre,
+            potrero_origen: item.rodeoObj.potrero_numero ?? null,
+            potrero_destino: null,
+            categoria_afectada: 'Caravanas SENASA',
+            cantidad_cabezas: item.count,
+            motivo_observaciones: `Baja SENASA (${item.count} cab. · ${motivo}${
+              bajaForm.dte_numero ? ` · DT-e ${bajaForm.dte_numero}` : ''
+            }). ${bajaForm.observaciones || ''}`.trim(),
+          }));
+          await supabase.from('movimientos_hacienda').insert(movRows);
+        } else {
+          await supabase.from('movimientos_hacienda').insert({
+            fecha,
+            tipo_movimiento: tipoMov,
+            rodeo_id: bajaRodeoObj?.id || null,
+            rodeo_nombre: bajaRodeoObj?.nombre || 'Baja SENASA',
+            potrero_origen: bajaRodeoObj?.potrero_numero ?? null,
+            potrero_destino: null,
+            categoria_afectada: 'Caravanas SENASA',
+            cantidad_cabezas: bajaDetectedCodes.length,
+            motivo_observaciones: `Baja de ${bajaDetectedCodes.length} caravanas (${motivo}${
+              bajaForm.dte_numero ? ` · DT-e ${bajaForm.dte_numero}` : ''
+            }). ${bajaAnalysis.disponibles > 0 ? `${bajaAnalysis.disponibles} desde caja. ` : ''}${
+              bajaForm.observaciones || ''
+            }`.trim(),
+          });
+        }
       } catch (histErr) {
         console.warn('Historial baja caravanas:', histErr);
       }
+
+      const rodeosResumen = bajaRodeosDescuentoList
+        .map((item) => `${item.rodeoObj.nombre} (${item.count})`)
+        .join(' · ');
+      const primaryRodeoName =
+        bajaRodeosDescuentoList[0]?.rodeoObj?.nombre || bajaRodeoObj?.nombre || '';
+      const shouldContinueToVenta =
+        motivo === 'Venta / DTe' && bajaForm.continuar_a_venta && typeof onNavigate === 'function';
+      const prefillPayload = shouldContinueToVenta
+        ? {
+            fecha,
+            cabezas: bajaDetectedCodes.length,
+            rodeo_nombre: primaryRodeoName,
+            rodeosResumen,
+            dte: bajaForm.dte_numero?.trim() || '',
+            comprador: bajaForm.comprador?.trim() || '',
+            caravanasTexto: bajaDetectedCodes.join(', '),
+          }
+        : null;
 
       notify?.(
         `✓ ${bajaDetectedCodes.length} caravanas dadas de baja (${motivo})${msgDescuento}.`,
@@ -870,6 +997,10 @@ export default function CaravanasPadronView({
       setSelectedCodes([]);
       setActiveModal(null);
       await onRefresh?.({ silent: true });
+
+      if (prefillPayload) {
+        onNavigate('ventas', { prefillVenta: prefillPayload });
+      }
     } catch (err) {
       notify?.(`Error registrando baja SENASA: ${err.message}`, 'error');
     } finally {
@@ -2183,6 +2314,24 @@ export default function CaravanasPadronView({
                       </span>
                     )}
                   </div>
+                  {(bajaAnalysis.rodeosDetectados.length > 0 || bajaAnalysis.sinRodeoCount > 0) && (
+                    <div className="pt-1.5 mt-1 border-t border-amber-200/80 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="font-bold text-amber-900">Rodeos detectados:</span>
+                      {bajaAnalysis.rodeosDetectados.map((rd) => (
+                        <span
+                          key={rd.nombre}
+                          className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 font-bold border border-indigo-200"
+                        >
+                          {rd.count} en {rd.nombre}
+                        </span>
+                      ))}
+                      {bajaAnalysis.sinRodeoCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">
+                          {bajaAnalysis.sinRodeoCount} sin rodeo asignado
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2211,6 +2360,7 @@ export default function CaravanasPadronView({
                   >
                     <option value="Venta / DTe">Venta / DTe</option>
                     <option value="Muerte">Muerte</option>
+                    <option value="Consumo">Consumo</option>
                     <option value="Traslado">Traslado</option>
                   </select>
                 </div>
@@ -2230,36 +2380,40 @@ export default function CaravanasPadronView({
                 </div>
               </div>
 
-              {/* Rodeo origen opcional + descuento automático de cabezas */}
+              {/* Rodeo origen (fallback para sin rodeo) + descuento automático por rodeo */}
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Rodeo de Origen (opcional)
-                  </label>
-                  <select
-                    value={bajaForm.rodeo_id}
-                    onChange={(e) =>
-                      setBajaForm({
-                        ...bajaForm,
-                        rodeo_id: e.target.value,
-                        categoria_descuento: '',
-                      })
-                    }
-                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
-                  >
-                    <option value="">-- Sin rodeo especificado --</option>
-                    {rodeos.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.nombre}
-                        {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
-                        {getRodeoTotalCabezas(r)} cab.
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {(bajaAnalysis.rodeosDetectados.length === 0 || bajaAnalysis.sinRodeoCount > 0) && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      {bajaAnalysis.rodeosDetectados.length > 0
+                        ? `Rodeo de Origen para las ${bajaAnalysis.sinRodeoCount} caravanas sin rodeo asignado (opcional)`
+                        : 'Rodeo de Origen (opcional)'}
+                    </label>
+                    <select
+                      value={bajaForm.rodeo_id}
+                      onChange={(e) =>
+                        setBajaForm({
+                          ...bajaForm,
+                          rodeo_id: e.target.value,
+                          categoria_descuento: '',
+                        })
+                      }
+                      className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
+                    >
+                      <option value="">-- Sin rodeo especificado --</option>
+                      {rodeos.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.nombre}
+                          {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
+                          {getRodeoTotalCabezas(r)} cab.
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
-                {bajaRodeoObj && (
-                  <div className="space-y-2 pt-1 border-t border-slate-200">
+                {bajaRodeosDescuentoList.length > 0 && (
+                  <div className="space-y-2 pt-1 border-t border-slate-200 first:border-t-0 first:pt-0">
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input
                         type="checkbox"
@@ -2270,12 +2424,16 @@ export default function CaravanasPadronView({
                         className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
                       />
                       <span className="text-xs font-bold text-slate-800">
-                        Descontar automáticamente {bajaDetectedCodes.length || 0} cabezas del rodeo &ldquo;
-                        {bajaRodeoObj.nombre}&rdquo; (actual: {getRodeoTotalCabezas(bajaRodeoObj)} cab.)
+                        Descontar automáticamente del stock de rodeos:{' '}
+                        <span className="text-indigo-800">
+                          {bajaRodeosDescuentoList
+                            .map((item) => `${item.count} cab. en ${item.rodeoObj.nombre}`)
+                            .join(' · ')}
+                        </span>
                       </span>
                     </label>
 
-                    {bajaForm.descontar_rodeo && (
+                    {bajaForm.descontar_rodeo && bajaRodeosDescuentoList.length === 1 && (
                       <div className="pl-6">
                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                           Categoría prioritaria a descontar (opcional, si no se elige descuenta automático)
@@ -2292,10 +2450,10 @@ export default function CaravanasPadronView({
                         >
                           <option value="">Automático (según stock del rodeo)</option>
                           {RODEO_CATEGORY_COLUMNS.filter(
-                            (c) => (parseInt(bajaRodeoObj[c.key], 10) || 0) > 0
+                            (c) => (parseInt(bajaRodeosDescuentoList[0].rodeoObj[c.key], 10) || 0) > 0
                           ).map((c) => (
                             <option key={c.key} value={c.key}>
-                              {c.label} ({bajaRodeoObj[c.key]} cab.)
+                              {c.label} ({bajaRodeosDescuentoList[0].rodeoObj[c.key]} cab.)
                             </option>
                           ))}
                         </select>
@@ -2305,9 +2463,45 @@ export default function CaravanasPadronView({
                 )}
               </div>
 
+              {bajaForm.motivo === 'Venta / DTe' && typeof onNavigate === 'function' && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={bajaForm.continuar_a_venta}
+                      onChange={(e) =>
+                        setBajaForm({ ...bajaForm, continuar_a_venta: e.target.checked })
+                      }
+                      className="mt-0.5 rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <div className="text-xs">
+                      <span className="font-bold text-emerald-950 block">
+                        💰 Continuar a carga de Ticket / Liquidación de Venta (Ventas y Finanzas)
+                      </span>
+                      <span className="text-[11px] text-emerald-800">
+                        Abre el formulario de venta pre-cargado con fecha, cabezas, DT-e y caravanas (sin volver a descontar stock).
+                      </span>
+                    </div>
+                  </label>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Observaciones / Comprador (opcional)
+                  Comprador / Destino (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={bajaForm.comprador}
+                  onChange={(e) => setBajaForm({ ...bajaForm, comprador: e.target.value })}
+                  placeholder="Ej. Consignataria / Frigorífico"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Observaciones (opcional)
                 </label>
                 <input
                   type="text"
@@ -2315,9 +2509,10 @@ export default function CaravanasPadronView({
                   onChange={(e) =>
                     setBajaForm({ ...bajaForm, observaciones: e.target.value })
                   }
-                  placeholder="Ej. Consignataria / Frigorífico / Detalle"
+                  placeholder="Detalle adicional"
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white"
                 />
+              </div>
               </div>
             </div>
 

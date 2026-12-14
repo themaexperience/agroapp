@@ -2384,7 +2384,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-8 pt-4 pb-28 sm:py-6 space-y-6">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-8 pt-4 pb-24 sm:pt-6 sm:pb-24 space-y-6">
           {syncError && (
             <div className="bg-red-50 border border-red-300 text-red-900 rounded-xl p-4 text-xs flex items-center justify-between">
               <div>
@@ -2618,6 +2618,8 @@ export default function App() {
               campanaGlobal={campanaGlobal}
               dolarRef={Number(dolarRef) || 1600}
               fechaOperacion={fechaOperacion}
+              navContext={navContext}
+              onClearNavContext={handleClearNavContext}
               notify={notify}
               onRefresh={fetchAllData}
             />

@@ -109,6 +109,8 @@ export default function VentasView({
   animales = [],
   dolarRef = 1600,
   fechaOperacion = '',
+  navContext = null,
+  onClearNavContext,
   notify,
   onRefresh,
 }) {
@@ -155,6 +157,33 @@ export default function VentasView({
     caravanas_vendidas: '',
     observaciones: '',
   });
+
+  // Pre-cargar venta desde Baja de Caravanas (SENASA) sin volver a descontar stock
+  useEffect(() => {
+    const prefill = navContext?.prefillVenta;
+    if (!prefill) return;
+    const obsParts = [
+      prefill.dte ? `DT-e: ${prefill.dte}` : '',
+      prefill.rodeosResumen ? `Rodeos: ${prefill.rodeosResumen}` : '',
+      'Origen: Baja SENASA (stock ya descontado)',
+    ].filter(Boolean);
+
+    setManualForm((prev) => ({
+      ...prev,
+      fecha: prefill.fecha || fechaOperacion || new Date().toISOString().slice(0, 10),
+      comprador: prefill.comprador || '',
+      rodeo_nombre: prefill.rodeo_nombre || '',
+      cantidad_cabezas: prefill.cabezas ? String(prefill.cabezas) : '',
+      kilos_totales: '',
+      precio_kg: '',
+      tipo_cambio: dolarRef || 1600,
+      descontar_stock: false,
+      caravanas_vendidas: prefill.caravanasTexto || '',
+      observaciones: obsParts.join(' · '),
+    }));
+    setShowManualForm(true);
+    onClearNavContext?.();
+  }, [navContext, onClearNavContext, fechaOperacion, dolarRef]);
 
   const availablePeriods = useMemo(() => {
     const s = new Set();

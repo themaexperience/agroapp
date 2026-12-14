@@ -8460,6 +8460,7 @@ export default function RodeosCaravanasView({
           rodeos={rodeos}
           fechaOperacion={fechaOperacion}
           onRefresh={onRefresh}
+          onNavigate={onNavigate}
           notify={notify}
           confirmAction={confirmAction}
           initialRodeoFilter={filterRodeo}
