@@ -1244,19 +1244,14 @@ export default function CalendarioSanitarioView({
   }
 
   async function handleDeleteEvento(item) {
+    if (!item) return;
     const isTarea =
       item.originTable === 'tareas_campo' ||
       item.source === 'tarea' ||
       /^tar(ea)?-/i.test(String(item.id || ''));
-    const isSanidad =
-      !isTarea &&
-      (item.source === 'sanidad' ||
-        item.originTable === 'eventos_sanitarios' ||
-        /^(san|ev)/i.test(String(item.id || '')));
-    if (!isTarea && !isSanidad) return;
 
     const ok = await confirmAction({
-      title: `¿Eliminar "${item.title}"?`,
+      title: `¿Eliminar "${item.title || item.nombre_protocolo || 'este evento'}"?`,
       description: isTarea
         ? 'La tarea será eliminada definitivamente del Calendario y del Cuaderno de Campo.'
         : 'El evento será eliminado definitivamente del calendario.',
@@ -1265,17 +1260,69 @@ export default function CalendarioSanitarioView({
     });
     if (!ok) return;
     try {
-      const targetTable = isTarea ? 'tareas_campo' : 'eventos_sanitarios';
+      const primaryTable = isTarea ? 'tareas_campo' : 'eventos_sanitarios';
+      const secondaryTable = isTarea ? 'eventos_sanitarios' : 'tareas_campo';
       const rawId = item.originalId ?? item.rawId ?? item.raw?.id ?? item.id;
       const cleanId =
         typeof rawId === 'string'
           ? rawId.replace(/^(tarea-|tar-|sanidad-|san-|evento-|ev-|cal-|prov-)/i, '')
           : rawId;
       const finalId = /^\d+$/.test(String(cleanId)) ? Number(cleanId) : cleanId;
-      const { error } = await supabase.from(targetTable).delete().eq('id', finalId);
-      if (error) throw error;
+
+      const { data: delPrimary, error: errPrimary } = await supabase
+        .from(primaryTable)
+        .delete()
+        .eq('id', finalId)
+        .select('id');
+
+      if (errPrimary) throw errPrimary;
+
+      let deletedCount = Array.isArray(delPrimary) ? delPrimary.length : 0;
+
+      // Si devolvió 0 filas en la tabla primaria, intentar en la tabla secundaria por si el origen difería
+      if (deletedCount === 0) {
+        const { data: delSec, error: errSec } = await supabase
+          .from(secondaryTable)
+          .delete()
+          .eq('id', finalId)
+          .select('id');
+        if (!errSec && Array.isArray(delSec)) {
+          deletedCount += delSec.length;
+        }
+      }
+
+      // Limpiar espejo huérfano por título + fecha en la otra tabla si existiera
+      const titleClean = String(item.title || item.nombre_protocolo || '').trim();
+      const dateClean = String(item.date || item.fecha_programada || item.fecha_limite || '').slice(0, 10);
+      if (titleClean && dateClean) {
+        try {
+          if (primaryTable === 'tareas_campo') {
+            await supabase
+              .from('eventos_sanitarios')
+              .delete()
+              .eq('nombre_protocolo', titleClean)
+              .eq('fecha_programada', dateClean);
+          } else {
+            await supabase
+              .from('tareas_campo')
+              .delete()
+              .eq('titulo', titleClean)
+              .eq('fecha_limite', dateClean);
+          }
+        } catch {}
+      }
+
+      if (deletedCount === 0) {
+        notify?.(
+          `No se pudo eliminar en Supabase (0 filas afectadas para ID ${finalId} en ${primaryTable}). Revisá permisos RLS.`,
+          'error'
+        );
+        return;
+      }
+
       notify?.('Evento eliminado definitivamente.', 'success');
       setModalEventDetail(null);
+      setEditingEvento(null);
       await onRefresh?.();
     } catch (err) {
       notify?.(`Error al eliminar: ${err.message}`, 'error');
@@ -3859,6 +3906,15 @@ export default function CalendarioSanitarioView({
                       <ClipboardList className="w-3.5 h-3.5" />
                       <span>Ver en Cuaderno →</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteEvento(modalEventDetail)}
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                      title="Eliminar tarea definitivamente"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar</span>
+                    </button>
                   </div>
                   <button
                     type="button"
@@ -3901,6 +3957,14 @@ export default function CalendarioSanitarioView({
                     >
                       <Truck className="w-4 h-4" />
                       <span>Ver en Insumos →</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteEvento(modalEventDetail)}
+                      className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer transition shadow-2xs"
+                      title="Eliminar evento"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
