@@ -10,8 +10,10 @@ import {
   Edit3,
   Save,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { confirmAction } from './ConfirmDialog';
 import {
   formatFechaAR,
   getLocalTodayIso,
@@ -672,17 +674,69 @@ export default function TareaQuickViewModal({
               </a>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowAplazar(false);
-                setMode('edit');
-              }}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Editar</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAplazar(false);
+                  setMode('edit');
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Editar</span>
+              </button>
+              <button
+                type="button"
+                title="Eliminar"
+                aria-label="Eliminar"
+                onClick={async () => {
+                  const ok = await confirmAction({
+                    title: `¿Eliminar "${tarea.titulo || 'esta tarea'}"?`,
+                    description: 'Se eliminará definitivamente del Cuaderno de Campo y del Calendario.',
+                    confirmText: 'Sí, eliminar',
+                    variant: 'danger',
+                  });
+                  if (!ok) return;
+                  try {
+                    const rawId = tarea.id;
+                    const cleanId =
+                      typeof rawId === 'string'
+                        ? rawId.replace(/^(tarea-|tar-|evento-|ev-|sanidad-|san-)/i, '')
+                        : rawId;
+                    const finalId = /^\d+$/.test(String(cleanId)) ? Number(cleanId) : cleanId;
+                    const { data: delRows, error } = await supabase
+                      .from('tareas_campo')
+                      .delete()
+                      .eq('id', finalId)
+                      .select('id');
+                    if (error) throw error;
+                    if (!delRows || delRows.length === 0) {
+                      notify?.('No se pudo eliminar la tarea (0 filas afectadas).', 'error');
+                      return;
+                    }
+                    // Limpiar posible espejo en eventos_sanitarios
+                    if (tarea.titulo && tarea.fecha_limite) {
+                      try {
+                        await supabase
+                          .from('eventos_sanitarios')
+                          .delete()
+                          .eq('nombre_protocolo', tarea.titulo)
+                          .eq('fecha_programada', String(tarea.fecha_limite).slice(0, 10));
+                      } catch {}
+                    }
+                    notify?.('Tarea eliminada definitivamente.', 'success');
+                    onClose?.();
+                    await onRefresh?.();
+                  } catch (err) {
+                    notify?.(`Error al eliminar: ${err.message}`, 'error');
+                  }
+                }}
+                className="w-10 h-10 flex items-center justify-center rounded-xl border border-red-200 text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
       </div>
