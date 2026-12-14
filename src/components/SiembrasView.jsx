@@ -578,7 +578,7 @@ export default function SiembrasView({
 
       if (est === 'En Pastoreo') {
         haEnPastoreo += ha;
-      } else if (est === 'Sembrada' || est === 'Emergida') {
+      } else if (est === 'Sembrada' || est === 'Emergida' || est === 'Aplicada / En Clausura') {
         haEnCrecimiento += ha;
         let dias = null;
         if (s.fecha) {
@@ -608,10 +608,12 @@ export default function SiembrasView({
       }
 
       if (resumen.totalInvertido > 0) {
-        totalInvertido += resumen.totalInvertido;
-        haValorizadas += ha;
-        lotesValorizados += 1;
-      } else {
+        if (est !== 'Planificada') {
+          totalInvertido += resumen.totalInvertido;
+          haValorizadas += ha;
+          lotesValorizados += 1;
+        }
+      } else if (est !== 'Planificada') {
         lotesSinValorizar += 1;
       }
     });

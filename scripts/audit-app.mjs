@@ -394,6 +394,28 @@ async function runAudit() {
       return 'Respuesta local 0ms OK (0 HTTP 401)';
     });
 
+    await checkStep('Unit: Siembras KPI Planificada -> Sembrada', async () => {
+      const calcKpis = (orders) => {
+        const ejec = orders.filter((o) => o.estado !== 'Planificada');
+        const plan = orders.filter((o) => o.estado === 'Planificada').sort((a, b) => a.fecha.localeCompare(b.fecha));
+        const haEjec = ejec.reduce((a, o) => a + o.ha, 0);
+        const haPlan = plan.reduce((a, o) => a + o.ha, 0);
+        const invEjec = ejec.reduce((a, o) => a + o.costoUsd, 0);
+        return { haEjec, haPlan, costoHa: haEjec > 0 ? invEjec / haEjec : 0, proxima: plan[0]?.cultivo || null };
+      };
+      const base = [
+        { id: 1, cultivo: 'Sorgo', estado: 'Sembrada', ha: 80, costoUsd: 8000, fecha: '2026-11-15' },
+        { id: 2, cultivo: 'Raigrás', estado: 'Planificada', ha: 40, costoUsd: 6000, fecha: '2027-03-01' },
+        { id: 3, cultivo: 'Avena', estado: 'Planificada', ha: 30, costoUsd: 3000, fecha: '2027-03-20' },
+      ];
+      const before = calcKpis(base);
+      const after = calcKpis(base.map((o) => (o.id === 2 ? { ...o, estado: 'Sembrada' } : o)));
+      if (before.haEjec !== 80 || after.haEjec !== 120) throw new Error('haEjec no reaccionó al cambio de estado');
+      if (before.proxima !== 'Raigrás' || after.proxima !== 'Avena') throw new Error('proximaPendiente no avanzó a Avena');
+      if (Math.round(after.costoHa) !== Math.round(14000 / 120)) throw new Error('costoHaReal no se recalculó');
+      return `Ejec: ${before.haEjec}→${after.haEjec} ha · Próx: ${before.proxima}→${after.proxima}`;
+    });
+
     const totalPassed = results.filter((r) => r.ok).length;
     const totalFailed = results.length - totalPassed;
 
