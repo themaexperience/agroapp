@@ -35,13 +35,15 @@ import {
   parseSiembraVentana,
   encodeSiembraVentanaObs,
 } from '../utils/dateHelper';
-import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine';
+import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, getSiembraCostoUsd } from '../utils/valuationEngine';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
 import GeminiPresupuestoSiembraModal from './GeminiPresupuestoSiembraModal.jsx';
 
 const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
+
+const TIPOS_RECURSO = ['Verdeo Anual', 'Pastura Perenne', 'Grano/Silaje'];
 
 const TIPOS_INSUMO = ['Semilla', 'Fertilizante', 'Agroquímico/Coadyuvante'];
 
@@ -87,8 +89,96 @@ function getTipoInsumoBadge(tipo) {
   return 'bg-sky-50 text-sky-800 border-sky-200';
 }
 
+function stripMultiPotreroObs(observacionesRaw = '') {
+  return String(observacionesRaw || '')
+    .replace(/\[MultiLotes:\{[\s\S]*?\}\]/gi, '')
+    .trim();
+}
+
+function encodeMultiPotreroObs(obsRaw = '', meta = {}) {
+  const clean = stripMultiPotreroObs(obsRaw);
+  const lotesClean = (Array.isArray(meta.lotes_asignados) ? meta.lotes_asignados : [])
+    .filter((l) => l && l.potrero_numero != null && l.potrero_numero !== '')
+    .map((l) => ({
+      potrero_id: l.potrero_id ?? null,
+      potrero_numero: Number(l.potrero_numero),
+      potrero_nombre: l.potrero_nombre || `Potrero ${l.potrero_numero}`,
+      hectareas_sembradas: Number(l.hectareas_sembradas) || 0,
+      hectareas_totales_potrero: Number(l.hectareas_totales_potrero) || 0,
+    }));
+  const payload = {
+    tipo_recurso: meta.tipo_recurso || 'Verdeo Anual',
+    lotes_asignados: lotesClean,
+  };
+  const tag = `[MultiLotes:${JSON.stringify(payload)}]`;
+  return clean ? `${tag} ${clean}` : tag;
+}
+
+function parseMultiPotreroMeta(siembra, potreros = []) {
+  const raw = String(siembra?.observaciones || '');
+  const match = raw.match(/\[MultiLotes:(\{[\s\S]*?\})\]/i);
+  let parsed = null;
+  if (match) {
+    try {
+      parsed = JSON.parse(match[1]);
+    } catch {
+      parsed = null;
+    }
+  }
+
+  let lotesAsignados = [];
+  if (parsed && Array.isArray(parsed.lotes_asignados) && parsed.lotes_asignados.length > 0) {
+    lotesAsignados = parsed.lotes_asignados.map((l) => {
+      const potObj = (potreros || []).find((p) => Number(p.numero) === Number(l.potrero_numero));
+      const haTotPot = Number(l.hectareas_totales_potrero || potObj?.hectareas || 0);
+      const haSemb = Number(l.hectareas_sembradas || haTotPot || 0);
+      return {
+        potrero_id: l.potrero_id ?? potObj?.id ?? null,
+        potrero_numero: Number(l.potrero_numero),
+        potrero_nombre: l.potrero_nombre || potObj?.nombre || `Potrero ${l.potrero_numero}`,
+        hectareas_sembradas: haSemb,
+        hectareas_totales_potrero: haTotPot,
+      };
+    });
+  } else if (siembra?.potrero_numero != null && siembra?.potrero_numero !== '') {
+    const potObj = (potreros || []).find((p) => Number(p.numero) === Number(siembra.potrero_numero));
+    const haTotPot = Number(potObj?.hectareas || siembra.hectareas || 0);
+    const haSemb = Number(siembra.ha_sembradas || siembra.hectareas || haTotPot || 0);
+    lotesAsignados = [
+      {
+        potrero_id: potObj?.id ?? siembra.potrero_id ?? null,
+        potrero_numero: Number(siembra.potrero_numero),
+        potrero_nombre: potObj?.nombre || `Potrero ${siembra.potrero_numero}`,
+        hectareas_sembradas: haSemb,
+        hectareas_totales_potrero: haTotPot,
+      },
+    ];
+  }
+
+  const superficieTotalHa =
+    lotesAsignados.length > 0
+      ? Math.round(
+          lotesAsignados.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10
+        ) / 10
+      : Number(siembra?.ha_sembradas || siembra?.hectareas || 0);
+
+  const defaultTipo =
+    clasificarRecursoForrajero(siembra?.cultivo_variedad, siembra?.variedad_hibrido) === 'perenne'
+      ? 'Pastura Perenne'
+      : 'Verdeo Anual';
+  const tipoRecurso = TIPOS_RECURSO.includes(parsed?.tipo_recurso)
+    ? parsed.tipo_recurso
+    : defaultTipo;
+
+  return {
+    tipo_recurso: tipoRecurso,
+    lotes_asignados: lotesAsignados,
+    superficie_total_ha: superficieTotalHa,
+  };
+}
+
 function splitCaldoYNotas(observacionesRaw = '') {
-  const raw = String(observacionesRaw || '').trim();
+  const raw = stripMultiPotreroObs(observacionesRaw);
   if (!raw) return { caldo: '', notas: '' };
   const match = raw.match(/\[Caldo\/Dilución:\s*([^\]]+)\]/i);
   if (match) {
@@ -303,6 +393,8 @@ export default function SiembrasView({
   const showMoney = isAdmin && appMode !== 'produccion';
 
   // Filtros de la vista principal (sincronizado con Selector Global de Campaña)
+  const tcDolar = resolveDolarVenta(dolarRef);
+
   const [campanaFilter, setCampanaFilter] = useState(campanaGlobal || 'TODAS');
   useEffect(() => {
     if (campanaGlobal) setCampanaFilter(campanaGlobal);
@@ -323,18 +415,24 @@ export default function SiembrasView({
     }
   }, [showMoney, fichaTab]);
 
-  // Estado del Modal Centrado de Carga y Edición (3 Secciones) + Borrador y detección de cambios
+  // Estado del Modal Centrado de Carga y Edición (4 Bloques Multi-Potrero) + Borrador y detección de cambios
   const DRAFT_STORAGE_KEY = 'draft_nueva_siembra';
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [initialFormSnapshot, setInitialFormSnapshot] = useState('');
+  const [selectedPotreroToAdd, setSelectedPotreroToAdd] = useState('');
   const [form, setForm] = useState({
     id: null,
     potrero_numero: '',
     ha_sembradas: '',
+    lotes_asignados: [],
+    tipo_recurso: 'Verdeo Anual',
     cultivo_variedad: '',
     variedad_hibrido: '',
     fecha: todayIso,
+    ventana_desde: '',
+    ventana_hasta: '',
+    contratista_equipo: '',
     estado: 'Planificada',
     campana: '2026/2027',
     vigencia: 'Activa',
@@ -386,13 +484,20 @@ export default function SiembrasView({
 
   const fichaData = useMemo(() => {
     if (!fichaSiembra) return null;
+    const multiMeta = parseMultiPotreroMeta(fichaSiembra, potreros);
     const potObj = potreros.find((p) => Number(p.numero) === Number(fichaSiembra.potrero_numero));
-    const ha = Number(fichaSiembra.ha_sembradas || fichaSiembra.hectareas || potObj?.hectareas || 0);
+    const ha =
+      multiMeta.superficie_total_ha ||
+      Number(fichaSiembra.ha_sembradas || fichaSiembra.hectareas || potObj?.hectareas || 0);
     const resumen = calcResumenEconomicoSiembra(fichaSiembra, ha);
     const { caldo, notas } = splitCaldoYNotas(fichaSiembra.observaciones || '');
+    const vent = parseSiembraVentana(fichaSiembra);
     return {
       siembra: fichaSiembra,
       potObj,
+      lotesAsignados: multiMeta.lotes_asignados,
+      tipoRecurso: multiMeta.tipo_recurso,
+      contratistaEquipo: vent.contratista_equipo || '',
       estadoNorm: normalizarEstadoSiembra(fichaSiembra.estado),
       caldo,
       notas,
@@ -412,8 +517,12 @@ export default function SiembrasView({
 
         const q = searchQuery.trim().toLowerCase();
         if (q) {
+          const meta = parseMultiPotreroMeta(s, potreros);
+          const lotesStr = meta.lotes_asignados
+            .map((l) => `p${l.potrero_numero} ${l.potrero_nombre}`)
+            .join(' ');
           const pot = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-          const hay = `${s.potrero_numero || ''} ${pot?.nombre || ''} ${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''} ${s.observaciones || ''}`.toLowerCase();
+          const hay = `${s.potrero_numero || ''} ${pot?.nombre || ''} ${lotesStr} ${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''} ${s.observaciones || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -442,19 +551,33 @@ export default function SiembrasView({
     const hoyDate = new Date(`${todayIso}T12:00:00`);
 
     siembrasFiltradas.forEach((s) => {
+      const meta = parseMultiPotreroMeta(s, potreros);
       const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-      const ha = Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+      const ha = meta.superficie_total_ha || Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
       const resumen = calcResumenEconomicoSiembra(s, ha);
       const est = normalizarEstadoSiembra(s.estado);
 
       totalHa += ha;
-      if (clasificarRecursoForrajero(s.cultivo_variedad, s.variedad_hibrido) === 'perenne') {
+      if (
+        meta.tipo_recurso === 'Pastura Perenne' ||
+        clasificarRecursoForrajero(s.cultivo_variedad, s.variedad_hibrido) === 'perenne'
+      ) {
         haPasturas += ha;
       } else {
         haVerdeos += ha;
       }
 
       if (porEstado[est] !== undefined) porEstado[est] += 1;
+
+      const labelLotes =
+        meta.lotes_asignados.length > 1
+          ? `${meta.lotes_asignados.length} potreros (${meta.lotes_asignados
+              .slice(0, 2)
+              .map((l) => `P#${l.potrero_numero}`)
+              .join(', ')})`
+          : meta.lotes_asignados[0]?.potrero_nombre ||
+            potObj?.nombre ||
+            (s.potrero_numero ? `Potrero ${s.potrero_numero}` : 'Lote');
 
       if (est === 'En Pastoreo') {
         haEnPastoreo += ha;
@@ -469,7 +592,7 @@ export default function SiembrasView({
         }
         enCrecimientoList.push({
           id: s.id,
-          potreroNumero: s.potrero_numero,
+          potreroNumero: meta.lotes_asignados[0]?.potrero_numero ?? s.potrero_numero,
           cultivo: s.cultivo_variedad || 'Cultivo',
           fecha: s.fecha || '',
           dias,
@@ -479,8 +602,8 @@ export default function SiembrasView({
         haPlanificadas += ha;
         planificadasList.push({
           id: s.id,
-          potreroNumero: s.potrero_numero,
-          potreroNombre: potObj?.nombre || (s.potrero_numero ? `Potrero ${s.potrero_numero}` : 'Lote'),
+          potreroNumero: meta.lotes_asignados[0]?.potrero_numero ?? s.potrero_numero,
+          potreroNombre: labelLotes,
           cultivo: s.cultivo_variedad || 'Cultivo pendiente',
           fecha: s.fecha || '',
           ha,
@@ -546,14 +669,95 @@ export default function SiembrasView({
     } catch {}
   }
 
+  function recalcFormForLotes(prevForm, nextLotes) {
+    const totalHa =
+      Math.round(
+        (nextLotes || []).reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10
+      ) / 10;
+    const firstPotNum = nextLotes?.[0]?.potrero_numero != null ? String(nextLotes[0].potrero_numero) : '';
+    return {
+      ...prevForm,
+      lotes_asignados: nextLotes,
+      potrero_numero: firstPotNum,
+      ha_sembradas: totalHa,
+      insumos: (prevForm.insumos || []).map((row) => calcInsumoRow(row, totalHa)),
+      laboreos: (prevForm.laboreos || []).map((row) => ({
+        ...row,
+        subtotal: Math.round((Number(row.costo_ha) || 0) * totalHa * 100) / 100,
+      })),
+    };
+  }
+
+  function handleAddPotreroToOrder(potNumStr) {
+    if (!potNumStr) return;
+    const potObj = potreros.find((p) => String(p.numero) === String(potNumStr));
+    if (!potObj) return;
+    setForm((prev) => {
+      const existing = Array.isArray(prev.lotes_asignados) ? prev.lotes_asignados : [];
+      if (existing.some((l) => Number(l.potrero_numero) === Number(potObj.numero))) {
+        return prev;
+      }
+      const haTot = Number(potObj.hectareas || 0);
+      const nextLotes = [
+        ...existing,
+        {
+          potrero_id: potObj.id ?? null,
+          potrero_numero: Number(potObj.numero),
+          potrero_nombre: potObj.nombre || `Potrero ${potObj.numero}`,
+          hectareas_sembradas: haTot,
+          hectareas_totales_potrero: haTot,
+        },
+      ];
+      return recalcFormForLotes(prev, nextLotes);
+    });
+    setSelectedPotreroToAdd('');
+  }
+
+  function handleUpdateLoteHa(potreroNum, newHaRaw) {
+    setForm((prev) => {
+      const nextLotes = (prev.lotes_asignados || []).map((l) => {
+        if (Number(l.potrero_numero) !== Number(potreroNum)) return l;
+        const maxHa = Number(l.hectareas_totales_potrero) || 9999;
+        const parsed = Math.max(0, Math.min(maxHa, Number(newHaRaw) || 0));
+        return { ...l, hectareas_sembradas: parsed };
+      });
+      return recalcFormForLotes(prev, nextLotes);
+    });
+  }
+
+  function handleSetLoteFullHa(potreroNum) {
+    setForm((prev) => {
+      const nextLotes = (prev.lotes_asignados || []).map((l) =>
+        Number(l.potrero_numero) === Number(potreroNum)
+          ? { ...l, hectareas_sembradas: Number(l.hectareas_totales_potrero) || 0 }
+          : l
+      );
+      return recalcFormForLotes(prev, nextLotes);
+    });
+  }
+
+  function handleRemoveLoteFromOrder(potreroNum) {
+    setForm((prev) => {
+      const nextLotes = (prev.lotes_asignados || []).filter(
+        (l) => Number(l.potrero_numero) !== Number(potreroNum)
+      );
+      return recalcFormForLotes(prev, nextLotes);
+    });
+  }
+
   function openNewDrawer() {
     const emptyForm = {
       id: null,
       potrero_numero: '',
-      ha_sembradas: '',
+      ha_sembradas: 0,
+      lotes_asignados: [],
+      tipo_recurso: 'Verdeo Anual',
       cultivo_variedad: '',
       variedad_hibrido: '',
       fecha: todayIso,
+      ventana_desde: '',
+      ventana_hasta: '',
+      contratista_equipo: '',
       estado: 'Planificada',
       campana: campanaFilter !== 'TODAS' ? campanaFilter : '2026/2027',
       vigencia: 'Activa',
@@ -572,6 +776,7 @@ export default function SiembrasView({
           parsed &&
           parsed.id == null &&
           (parsed.potrero_numero ||
+            (Array.isArray(parsed.lotes_asignados) && parsed.lotes_asignados.length > 0) ||
             parsed.cultivo_variedad ||
             (Array.isArray(parsed.insumos) && parsed.insumos.length > 0) ||
             (Array.isArray(parsed.laboreos) && parsed.laboreos.length > 0) ||
@@ -579,25 +784,36 @@ export default function SiembrasView({
             parsed.notas);
         if (hasContent) {
           restoredForm = { ...emptyForm, ...parsed, id: null };
-          notify?.('Se recuperó el borrador temporal de tu Nueva Siembra.', 'info');
+          notify?.('Se recuperó el borrador temporal de tu Orden de Siembra.', 'info');
         }
       }
     } catch {}
 
+    setSelectedPotreroToAdd('');
     setForm(restoredForm);
     setInitialFormSnapshot(JSON.stringify(emptyForm));
     setDrawerOpen(true);
   }
 
   function openEditDrawer(siembra) {
+    const multiMeta = parseMultiPotreroMeta(siembra, potreros);
     const potObj = potreros.find((p) => Number(p.numero) === Number(siembra.potrero_numero));
-    const ha = Number(siembra.ha_sembradas || siembra.hectareas || potObj?.hectareas || 0);
+    const ha =
+      multiMeta.superficie_total_ha ||
+      Number(siembra.ha_sembradas || siembra.hectareas || potObj?.hectareas || 0);
     const vent = parseSiembraVentana(siembra);
     const { caldo, notas } = splitCaldoYNotas(vent.observacionesLimpias || '');
     const editForm = {
       id: siembra.id,
-      potrero_numero: siembra.potrero_numero != null ? String(siembra.potrero_numero) : '',
+      potrero_numero:
+        multiMeta.lotes_asignados[0]?.potrero_numero != null
+          ? String(multiMeta.lotes_asignados[0].potrero_numero)
+          : siembra.potrero_numero != null
+          ? String(siembra.potrero_numero)
+          : '',
       ha_sembradas: ha,
+      lotes_asignados: multiMeta.lotes_asignados,
+      tipo_recurso: multiMeta.tipo_recurso,
       cultivo_variedad: siembra.cultivo_variedad || '',
       variedad_hibrido: siembra.variedad_hibrido || '',
       fecha: siembra.fecha || todayIso,
@@ -612,6 +828,7 @@ export default function SiembrasView({
       notas,
       laboreos: normalizarLaboreosLista(siembra, ha, siembra.fecha || todayIso),
     };
+    setSelectedPotreroToAdd('');
     setForm(editForm);
     setInitialFormSnapshot(JSON.stringify(editForm));
     setDrawerOpen(true);
@@ -743,12 +960,15 @@ export default function SiembrasView({
   }, [form.ha_sembradas, form.insumos, form.laboreos]);
 
   // =========================================================================
-  // GUARDAR SIEMBRA (UPDATE ESTRICTO POR ID / INSERT + SYNC POTRERO Y AGENDA)
+  // GUARDAR SIEMBRA MULTI-POTRERO (UPDATE ESTRICTO POR ID / INSERT + SYNC POTREROS)
   // =========================================================================
   async function handleSaveSiembra(e) {
     e.preventDefault();
-    if (!form.potrero_numero) {
-      notify?.('Seleccioná un Potrero / Lote.', 'error');
+    const lotesValidados = (form.lotes_asignados || []).filter(
+      (l) => l && l.potrero_numero != null && Number(l.hectareas_sembradas) > 0
+    );
+    if (lotesValidados.length === 0) {
+      notify?.('Agregá al menos un potrero con hectáreas > 0 a la Orden de Siembra.', 'error');
       return;
     }
     if (!confirmarEscrituraEjercicioCerrado(form.fecha)) return;
@@ -759,9 +979,11 @@ export default function SiembrasView({
 
     setSaving(true);
     try {
-      const potNum = parseInt(form.potrero_numero, 10);
-      const potObj = potreros.find((p) => Number(p.numero) === potNum);
-      const ha = Number(form.ha_sembradas) || Number(potObj?.hectareas) || 0;
+      const potNum = Number(lotesValidados[0].potrero_numero);
+      const ha =
+        Math.round(
+          lotesValidados.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10
+        ) / 10;
       const isActiva = form.vigencia !== 'Histórica';
 
       const insumosLimpios = (form.insumos || [])
@@ -806,7 +1028,11 @@ export default function SiembrasView({
       const costoTotalLote = Math.round((costoInsumosTotal + costoLaboresTotal) * 100) / 100;
 
       const obsBase = joinCaldoYNotas(form.indicaciones_caldo, form.notas);
-      const obsFinal = encodeSiembraVentanaObs(obsBase, {
+      const obsConMulti = encodeMultiPotreroObs(obsBase, {
+        tipo_recurso: form.tipo_recurso || 'Verdeo Anual',
+        lotes_asignados: lotesValidados,
+      });
+      const obsFinal = encodeSiembraVentanaObs(obsConMulti, {
         ventana_desde: form.ventana_desde || '',
         ventana_hasta: form.ventana_hasta || '',
         contratista_equipo: form.contratista_equipo || '',
@@ -844,6 +1070,7 @@ export default function SiembrasView({
         observaciones: obsFinal,
       };
 
+      const resumenPots = lotesValidados.map((l) => `P#${l.potrero_numero}`).join(', ');
       if (form.id != null) {
         // UPDATE estricto por ID único: sincroniza con Calendario/Agenda sin duplicar
         const { error } = await supabase
@@ -852,28 +1079,30 @@ export default function SiembrasView({
           .eq('id', form.id);
         if (error) throw error;
         notify?.(
-          `Siembra de P#${potNum} (${payload.cultivo_variedad}) actualizada y sincronizada en Agenda.`,
+          `Orden de Siembra (${resumenPots} · ${payload.cultivo_variedad}) actualizada y sincronizada en Agenda.`,
           'success'
         );
       } else {
         const { error } = await supabase.from('labores_siembras').insert(payload);
         if (error) throw error;
         notify?.(
-          `Siembra de P#${potNum} (${payload.cultivo_variedad}) creada y agendada en Calendario.`,
+          `Orden de Siembra (${resumenPots} · ${payload.cultivo_variedad}) creada y agendada en Calendario.`,
           'success'
         );
       }
 
       if (isActiva) {
-        await supabase
-          .from('potreros')
-          .update({
-            cultivo_actual: payload.cultivo_variedad,
-            recurso_forrajero: payload.cultivo_variedad,
-            ha_sembradas: ha,
-            fecha_siembra: payload.fecha,
-          })
-          .eq('numero', potNum);
+        for (const lote of lotesValidados) {
+          await supabase
+            .from('potreros')
+            .update({
+              cultivo_actual: payload.cultivo_variedad,
+              recurso_forrajero: payload.cultivo_variedad,
+              ha_sembradas: Number(lote.hectareas_sembradas) || ha,
+              fecha_siembra: payload.fecha,
+            })
+            .eq('numero', Number(lote.potrero_numero));
+        }
       }
 
       clearNuevaSiembraDraft();
@@ -941,42 +1170,53 @@ export default function SiembrasView({
       return String(mon || monGlobal).toUpperCase() === 'ARS' ? Math.round((n / tc) * 100) / 100 : n;
     };
 
-    // Match potrero
-    let matchedPotreroNum = '';
-    let matchedHa = Number(parsed?.hectareas) || Number(form.superficie_ha) || 0;
+    const matchedLotes = [];
+    let matchedHa = Number(parsed?.hectareas) || Number(form.ha_sembradas) || 0;
     if (parsed?.potrero_detectado) {
-      const numMatch = String(parsed.potrero_detectado).match(/\d+/);
-      if (numMatch) {
-        const pObj = (potreros || []).find((p) => Number(p.numero) === Number(numMatch[0]));
-        if (pObj) {
-          matchedPotreroNum = String(pObj.numero);
-          if (!Number(parsed?.hectareas)) matchedHa = Number(pObj.hectareas) || 0;
+      const nums = String(parsed.potrero_detectado).match(/\d+/g) || [];
+      nums.forEach((nStr) => {
+        const pObj = (potreros || []).find((p) => Number(p.numero) === Number(nStr));
+        if (pObj && !matchedLotes.some((l) => l.potrero_numero === Number(pObj.numero))) {
+          const haPot = Number(pObj.hectareas) || 0;
+          const haUse =
+            nums.length === 1 && Number(parsed?.hectareas) > 0
+              ? Math.min(haPot || Number(parsed.hectareas), Number(parsed.hectareas))
+              : haPot;
+          matchedLotes.push({
+            potrero_id: pObj.id ?? null,
+            potrero_numero: Number(pObj.numero),
+            potrero_nombre: pObj.nombre || `Potrero ${pObj.numero}`,
+            hectareas_sembradas: haUse,
+            hectareas_totales_potrero: haPot,
+          });
         }
+      });
+      if (matchedLotes.length > 0) {
+        matchedHa =
+          Math.round(matchedLotes.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10) / 10;
       }
     }
 
     const mappedInsumos = (Array.isArray(parsed?.insumos) ? parsed.insumos : []).map((it, idx) => {
       const dosis = Number(it.dosis_ha) || 0;
       const precioUsd = toUsd(it.precio_unitario, it.moneda);
-      const totalLote = matchedHa > 0 ? Math.round(dosis * matchedHa * 100) / 100 : 0;
-      const costoHa = Math.round(dosis * precioUsd * 100) / 100;
-      return {
-        id: `ia_ins_${Date.now()}_${idx}`,
-        producto: it.producto || '',
-        tipo: TIPOS_INSUMO.includes(it.categoria) ? it.categoria : 'Agroquímico/Coadyuvante',
-        dosis_ha: dosis,
-        unidad: UNIDADES_DOSIS.includes(it.unidad) ? it.unidad : 'kg/ha',
-        precio_unitario: precioUsd,
-        total_lote: totalLote,
-        costo_ha: costoHa,
-        subtotal: Math.round(costoHa * matchedHa * 100) / 100,
-      };
+      return calcInsumoRow(
+        {
+          _key: `ia_ins_${Date.now()}_${idx}`,
+          producto: it.producto || '',
+          tipo: TIPOS_INSUMO.includes(it.categoria) ? it.categoria : 'Agroquímico/Coadyuvante',
+          dosis_ha: dosis,
+          unidad: UNIDADES_DOSIS.includes(it.unidad) ? it.unidad : 'kg/ha',
+          precio_unitario: precioUsd,
+        },
+        matchedHa
+      );
     });
 
     const mappedLaboreos = (Array.isArray(parsed?.laboreos) ? parsed.laboreos : []).map((lb, idx) => {
       const costoHaUsd = toUsd(lb.costo_ha, lb.moneda);
       return {
-        id: `ia_lab_${Date.now()}_${idx}`,
+        _key: `ia_lab_${Date.now()}_${idx}`,
         labor: lb.labor || 'Siembra',
         modalidad: parsed?.contratista ? 'Contratista' : 'Propio',
         fecha: todayIso,
@@ -986,60 +1226,95 @@ export default function SiembrasView({
     });
 
     const mode = presupuestoIaMode;
-    setForm((prev) => ({
-      ...prev,
-      id: mode === 'completa' ? null : prev.id,
-      potrero_numero:
-        mode === 'completa' || mode === 'lote' ? matchedPotreroNum || prev.potrero_numero : prev.potrero_numero,
-      superficie_ha:
-        mode === 'completa' || mode === 'lote'
-          ? matchedHa > 0
-            ? String(matchedHa)
-            : prev.superficie_ha
-          : prev.superficie_ha,
-      cultivo: mode === 'completa' || mode === 'lote' ? parsed?.cultivo || prev.cultivo : prev.cultivo,
-      variedad: mode === 'completa' || mode === 'lote' ? parsed?.variedad || prev.variedad : prev.variedad,
-      campana: mode === 'completa' || mode === 'lote' ? parsed?.campana || prev.campana : prev.campana,
-      estado: mode === 'completa' ? 'Planificada' : prev.estado,
-      insumos:
+    setForm((prev) => {
+      const nextLotes =
+        (mode === 'completa' || mode === 'lote') && matchedLotes.length > 0
+          ? matchedLotes
+          : prev.lotes_asignados || [];
+      const nextHa =
+        nextLotes.length > 0
+          ? Math.round(nextLotes.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10) / 10
+          : matchedHa || Number(prev.ha_sembradas) || 0;
+      const cultivoNew =
+        mode === 'completa' || mode === 'lote' ? parsed?.cultivo || prev.cultivo_variedad : prev.cultivo_variedad;
+      const varNew =
+        mode === 'completa' || mode === 'lote' ? parsed?.variedad || prev.variedad_hibrido : prev.variedad_hibrido;
+      const autoTipo =
+        clasificarRecursoForrajero(cultivoNew, varNew) === 'perenne' ? 'Pastura Perenne' : 'Verdeo Anual';
+      const nextInsumos =
         mode === 'completa' || mode === 'insumos'
           ? mappedInsumos.length > 0
             ? mappedInsumos
             : prev.insumos
-          : prev.insumos,
-      indicaciones_caldo:
-        mode === 'completa' || mode === 'insumos'
-          ? parsed?.indicaciones_caldo || prev.indicaciones_caldo
-          : prev.indicaciones_caldo,
-      laboreos:
+          : prev.insumos;
+      const nextLaboreos =
         mode === 'completa' || mode === 'laboreos'
           ? mappedLaboreos.length > 0
             ? mappedLaboreos
             : prev.laboreos
-          : prev.laboreos,
-      observaciones:
-        mode === 'completa' || mode === 'lote' ? parsed?.notas_campo || prev.observaciones : prev.observaciones,
-    }));
+          : prev.laboreos;
+
+      return {
+        ...prev,
+        id: mode === 'completa' ? null : prev.id,
+        lotes_asignados: nextLotes,
+        potrero_numero:
+          nextLotes[0]?.potrero_numero != null ? String(nextLotes[0].potrero_numero) : prev.potrero_numero,
+        ha_sembradas: nextHa,
+        cultivo_variedad: cultivoNew,
+        variedad_hibrido: varNew,
+        tipo_recurso: prev.tipo_recurso || autoTipo,
+        contratista_equipo:
+          mode === 'completa' || mode === 'lote' ? parsed?.contratista || prev.contratista_equipo : prev.contratista_equipo,
+        campana: mode === 'completa' || mode === 'lote' ? parsed?.campana || prev.campana : prev.campana,
+        estado: mode === 'completa' ? 'Planificada' : prev.estado,
+        insumos: nextInsumos.map((r) => calcInsumoRow(r, nextHa)),
+        indicaciones_caldo:
+          mode === 'completa' || mode === 'insumos'
+            ? parsed?.indicaciones_caldo || prev.indicaciones_caldo
+            : prev.indicaciones_caldo,
+        laboreos: nextLaboreos.map((lb) => ({
+          ...lb,
+          subtotal: Math.round((Number(lb.costo_ha) || 0) * nextHa * 100) / 100,
+        })),
+        notas: mode === 'completa' || mode === 'lote' ? parsed?.notas_campo || prev.notas : prev.notas,
+      };
+    });
     setDrawerOpen(true);
   }
 
   function handleCopyFichaWhatsApp() {
     if (!fichaData) return;
     const s = fichaData.siembra;
+    const lotesTxt = (fichaData.lotesAsignados || [])
+      .map((l) => {
+        const esParcial =
+          l.hectareas_totales_potrero > 0 && l.hectareas_sembradas < l.hectareas_totales_potrero;
+        return `• P#${l.potrero_numero} (${l.potrero_nombre}): ${l.hectareas_sembradas} ha${esParcial ? ' parcial' : ''}`;
+      })
+      .join('\n');
     const lines = [
-      `*FICHA TÉCNICA DE SIEMBRA — ESTANCIA SAN JOSÉ*`,
-      `📍 Potrero: P#${s.potrero_numero || '-'} (${fichaData.ha} ha)`,
-      `🌱 Cultivo: ${s.cultivo || s.cultivo_variedad || '-'}${s.variedad ? ` (${s.variedad})` : ''}`,
+      `*ORDEN DE SIEMBRA — ESTANCIA SAN JOSÉ*`,
+      `🌱 Cultivo: ${s.cultivo_variedad || '-'}${s.variedad_hibrido ? ` (${s.variedad_hibrido})` : ''} · ${fichaData.tipoRecurso}`,
+      `📐 Superficie Total Orden: *${fichaData.ha} ha*`,
       `📅 Fecha: ${formatFechaAR(s.fecha)} · Campaña ${s.campana || '2026/2027'}`,
+      lotesTxt ? `\n*POTREROS ASIGNADOS:*\n${lotesTxt}` : '',
       ``,
-      `*INSUMOS A RETIRAR DEL GALPÓN:*`,
+      `*LISTA CONSOLIDADA DE RETIRO DEL GALPÓN:*`,
       ...(fichaData.insumos || []).map(
-        (it) => `• ${it.producto}: ${it.dosis_ha} ${it.unidad} → *${Number(it.total_lote || 0).toLocaleString('es-AR')} totales*`
+        (it) =>
+          `• ${it.producto}: ${it.dosis_ha} ${it.unidad} → *${formatTotalLoteInsumo(it.total_lote, it.unidad)} totales*`
       ),
       fichaData.caldo ? `\n*INDICACIONES DE CALDO / MEZCLA:*\n${fichaData.caldo}` : '',
+      ...(fichaData.laboreos || []).length > 0
+        ? [
+            `\n*LABOREOS:*`,
+            ...fichaData.laboreos.map((lb) => `• ${lb.labor} (${lb.modalidad})`),
+          ]
+        : [],
     ].filter(Boolean);
     navigator.clipboard?.writeText(lines.join('\n'));
-    notify?.('Ficha Técnica copiada al portapapeles para WhatsApp.', 'success');
+    notify?.('Orden de Siembra copiada al portapapeles para WhatsApp.', 'success');
   }
 
   // Imprimir Ficha limpia (@media print)
@@ -1066,13 +1341,21 @@ export default function SiembrasView({
     }
     try {
       const rows = siembrasFiltradas.map((s) => {
+        const meta = parseMultiPotreroMeta(s, potreros);
         const pot = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-        const ha = Number(s.ha_sembradas || s.hectareas || pot?.hectareas || 0);
+        const ha = meta.superficie_total_ha || Number(s.ha_sembradas || s.hectareas || pot?.hectareas || 0);
         const res = calcResumenEconomicoSiembra(s, ha);
         const { caldo } = splitCaldoYNotas(s.observaciones || '');
+        const potrerosLabel =
+          meta.lotes_asignados.length > 0
+            ? meta.lotes_asignados
+                .map((l) => `P#${l.potrero_numero} (${l.hectareas_sembradas} ha)`)
+                .join(' + ')
+            : `P#${s.potrero_numero}${pot?.nombre ? ` · ${pot.nombre}` : ''}`;
         const base = {
-          Potrero: `P#${s.potrero_numero}${pot?.nombre ? ` · ${pot.nombre}` : ''}`,
-          'Superficie (ha)': ha,
+          Potreros: potrerosLabel,
+          'Superficie Total (ha)': ha,
+          'Tipo Recurso': meta.tipo_recurso,
           'Cultivo / Recurso': s.cultivo_variedad || '',
           'Variedad / Híbrido': s.variedad_hibrido || '',
           Fecha: formatFechaAR(s.fecha),
@@ -1090,7 +1373,7 @@ export default function SiembrasView({
           base['Costo Insumos/ha ($)'] = res.insumosHa;
           base['Costo Laboreos/ha ($)'] = res.laboreosHa;
           base['Costo Total/ha ($)'] = res.totalHa;
-          base['Total Invertido Lote ($)'] = res.totalInvertido;
+          base['Total Invertido Orden ($)'] = res.totalInvertido;
         }
         return base;
       });
@@ -1383,11 +1666,17 @@ export default function SiembrasView({
         ) : (
           <div className="space-y-3">
             {siembrasFiltradas.map((s) => {
+              const multiMeta = parseMultiPotreroMeta(s, potreros);
+              const lotesOrden = multiMeta.lotes_asignados;
               const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
-              const ha = Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+              const ha =
+                multiMeta.superficie_total_ha ||
+                Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
               const estadoNorm = normalizarEstadoSiembra(s.estado);
               const res = calcResumenEconomicoSiembra(s, ha);
               const { caldo } = splitCaldoYNotas(s.observaciones || '');
+              const totalArs = Math.round(res.totalInvertido * tcDolar);
+              const totalHaArs = Math.round(res.totalHa * tcDolar);
 
               return (
                 <div
@@ -1400,68 +1689,93 @@ export default function SiembrasView({
                   className="bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-400 hover:shadow-md shadow-sm p-4 transition cursor-pointer group"
                 >
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    {/* Izquierda: Potrero, Superficie, Cultivo y resumen operativo */}
-                    <div className="flex items-start sm:items-center gap-3 min-w-0">
-                      <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-black text-sm shrink-0 tabular-nums group-hover:bg-emerald-100 transition">
-                        P#{s.potrero_numero}
+                    {/* Izquierda: Cultivo + Variedad protagonista, chips de potreros y resumen */}
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-black text-slate-950 group-hover:text-emerald-900">
+                          {s.cultivo_variedad}
+                        </h3>
+                        {s.variedad_hibrido && (
+                          <span className="text-xs font-semibold text-slate-600">
+                            ({s.variedad_hibrido})
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                          {multiMeta.tipo_recurso}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">
+                          {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales
+                        </span>
                       </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-black text-slate-900 truncate group-hover:text-emerald-900">
-                            {potObj?.nombre || `Potrero #${s.potrero_numero}`}
-                          </h3>
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 tabular-nums">
-                            {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
-                          </span>
-                          <span className="text-xs font-extrabold text-emerald-800">
-                            {s.cultivo_variedad}
-                          </span>
-                          {s.variedad_hibrido && (
-                            <span className="text-[11px] font-medium text-slate-500">
-                              ({s.variedad_hibrido})
-                            </span>
-                          )}
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-3 mt-1 text-[11px] text-slate-500 font-medium">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                            <span>
-                              Siembra:{' '}
-                              <strong className="text-slate-700">{formatFechaAR(s.fecha)}</strong>
-                            </span>
+                      {/* Chips de todos los potreros incluidos */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {lotesOrden.length > 0 ? (
+                          lotesOrden.map((l) => {
+                            const esParcial =
+                              l.hectareas_totales_potrero > 0 &&
+                              l.hectareas_sembradas < l.hectareas_totales_potrero;
+                            return (
+                              <span
+                                key={l.potrero_numero}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-800 tabular-nums"
+                              >
+                                <span className="text-emerald-800 font-black">P#{l.potrero_numero}</span>
+                                <span>
+                                  · {Number(l.hectareas_sembradas || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                                  {esParcial ? ' parcial' : ''}
+                                </span>
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-800">
+                            P#{s.potrero_numero} · {ha} ha
                           </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Package className="w-3.5 h-3.5 text-slate-400" />
-                            <span>
-                              {res.insumos.length}{' '}
-                              {res.insumos.length === 1 ? 'insumo' : 'insumos'}
-                            </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 font-medium">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <span>
+                            Siembra:{' '}
+                            <strong className="text-slate-800">{formatFechaAR(s.fecha)}</strong>
                           </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Tractor className="w-3.5 h-3.5 text-slate-400" />
-                            <span>
-                              {res.laboreos.length}{' '}
-                              {res.laboreos.length === 1 ? 'labor' : 'laboreos'}
-                            </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Package className="w-3.5 h-3.5 text-slate-400" />
+                          <span>
+                            {res.insumos.length}{' '}
+                            {res.insumos.length === 1 ? 'insumo' : 'insumos'}
                           </span>
-                          {showMoney && res.totalInvertido > 0 && (
-                            <span className="font-bold text-emerald-800 tabular-nums">
-                              {formatMoney(res.totalInvertido)}
-                              {ha > 0 ? ` (${formatMoney(res.totalHa)}/ha)` : ''}
-                            </span>
-                          )}
-                          {caldo && (
-                            <span className="inline-flex items-center gap-1 text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
-                              <Droplets className="w-3 h-3" />
-                              <span className="truncate max-w-[200px]">{caldo}</span>
-                            </span>
-                          )}
-                        </div>
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Tractor className="w-3.5 h-3.5 text-slate-400" />
+                          <span>
+                            {res.laboreos.length}{' '}
+                            {res.laboreos.length === 1 ? 'labor' : 'laboreos'}
+                          </span>
+                        </span>
+                        {showMoney && res.totalInvertido > 0 && (
+                          <span className="font-bold text-emerald-800 tabular-nums">
+                            USD {res.totalInvertido.toLocaleString('es-AR', { maximumFractionDigits: 0 })} ($
+                            {totalArs.toLocaleString('es-AR')})
+                            {ha > 0
+                              ? ` · USD ${res.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha ($${totalHaArs.toLocaleString('es-AR')}/ha)`
+                              : ''}
+                          </span>
+                        )}
+                        {caldo && (
+                          <span className="inline-flex items-center gap-1 text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
+                            <Droplets className="w-3 h-3" />
+                            <span className="truncate max-w-[200px]">{caldo}</span>
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    {/* Derecha: Estado rápido + Ficha/Editar + Agenda + Eliminar */}
+                    {/* Derecha: Estado rápido + Ficha + Editar + Agenda + Eliminar */}
                     <div
                       className="flex flex-wrap items-center gap-2 shrink-0"
                       onClick={(e) => e.stopPropagation()}
@@ -1478,6 +1792,18 @@ export default function SiembrasView({
                           </option>
                         ))}
                       </select>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFichaSiembraId(s.id);
+                          setFichaTab('tecnica');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Ficha Técnica / Orden</span>
+                      </button>
 
                       <button
                         type="button"
@@ -1523,13 +1849,14 @@ export default function SiembrasView({
               <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="px-3 py-2 rounded-xl bg-emerald-900 text-white font-black text-sm shrink-0 tabular-nums">
-                    P#{fichaData.siembra.potrero_numero}
+                    {fichaData.lotesAsignados?.length > 1
+                      ? `${fichaData.lotesAsignados.length} Pot.`
+                      : `P#${fichaData.siembra.potrero_numero}`}
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-base font-black text-slate-900 truncate">
-                        {fichaData.potObj?.nombre || `Potrero #${fichaData.siembra.potrero_numero}`}{' '}
-                        — {fichaData.siembra.cultivo_variedad}
+                        Orden de Siembra — {fichaData.siembra.cultivo_variedad}
                       </h2>
                       <span
                         className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${getEstadoBadgeClass(
@@ -1538,10 +1865,13 @@ export default function SiembrasView({
                       >
                         {fichaData.estadoNorm}
                       </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                        {fichaData.tipoRecurso}
+                      </span>
                     </div>
                     <div className="text-xs text-slate-600 font-medium mt-0.5 flex flex-wrap items-center gap-2.5">
                       <span>
-                        <strong>{fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>
+                        <strong>{fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales</strong>
                       </span>
                       {fichaData.siembra.variedad_hibrido && (
                         <span>· Var: {fichaData.siembra.variedad_hibrido}</span>
@@ -1559,7 +1889,7 @@ export default function SiembrasView({
                     className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Copy className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>WhatsApp</span>
+                    <span>Copiar Orden para WhatsApp</span>
                   </button>
                   <button
                     type="button"
@@ -1567,7 +1897,7 @@ export default function SiembrasView({
                     className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Printer className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Imprimir Ficha</span>
+                    <span>Descargar PDF</span>
                   </button>
                   <button
                     type="button"
@@ -1627,28 +1957,36 @@ export default function SiembrasView({
                 {/* PESTAÑA 1: FICHA TÉCNICA (OPERATIVA — 0% PRECIOS) */}
                 {fichaTab === 'tecnica' && (
                   <>
-                    {/* Resumen operativo del lote */}
+                    {/* Resumen operativo multi-potrero de la Orden */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-[10px] font-bold uppercase text-slate-500">Potrero</div>
-                        <div className="text-sm font-black text-slate-900 mt-0.5">
-                          P#{fichaData.siembra.potrero_numero}{' '}
-                          {fichaData.potObj?.nombre ? `· ${fichaData.potObj.nombre}` : ''}
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 col-span-2">
+                        <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          1. Potreros y Hectáreas a Trabajar ({fichaData.lotesAsignados?.length || 1})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(fichaData.lotesAsignados || []).map((l) => {
+                            const esParcial =
+                              l.hectareas_totales_potrero > 0 &&
+                              l.hectareas_sembradas < l.hectareas_totales_potrero;
+                            return (
+                              <span
+                                key={l.potrero_numero}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-900 tabular-nums"
+                              >
+                                <span className="text-emerald-800">P#{l.potrero_numero}</span>
+                                <span>{l.potrero_nombre}</span>
+                                <span className="text-slate-600">
+                                  ({l.hectareas_sembradas} ha{esParcial ? ' parcial' : ''})
+                                </span>
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                       <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-[10px] font-bold uppercase text-slate-500">Superficie</div>
+                        <div className="text-[10px] font-bold uppercase text-slate-500">Superficie Total Orden</div>
                         <div className="text-sm font-black text-emerald-900 mt-0.5 tabular-nums">
                           {fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
-                        </div>
-                      </div>
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                        <div className="text-[10px] font-bold uppercase text-slate-500">Cultivo / Recurso</div>
-                        <div className="text-sm font-black text-slate-900 mt-0.5">
-                          {fichaData.siembra.cultivo_variedad}
-                          {fichaData.siembra.variedad_hibrido
-                            ? ` (${fichaData.siembra.variedad_hibrido})`
-                            : ''}
                         </div>
                       </div>
                       <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -1659,11 +1997,11 @@ export default function SiembrasView({
                       </div>
                     </div>
 
-                    {/* Receta Agronómica (sin precios) */}
+                    {/* Receta Agronómica / Retiro Consolidado de Galpón (sin precios) */}
                     <div className="space-y-2">
                       <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                         <Package className="w-4 h-4 text-emerald-700" />
-                        <span>Receta Agronómica (Insumos a Aplicar)</span>
+                        <span>2. Lista Consolidada de Retiro de Insumos del Galpón</span>
                       </h3>
                       {fichaData.insumos.length === 0 ? (
                         <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
@@ -1934,7 +2272,7 @@ export default function SiembrasView({
         )}
 
         {/* ================================================================= */}
-        {/* 6. MODAL CENTRADO AMPLIO DE CARGA Y EDICIÓN (3 SECCIONES CLARAS)  */}
+        {/* 6. MODAL "ORDEN DE SIEMBRA" EN 4 BLOQUES LÓGICOS MULTI-POTRERO    */}
         {/* ================================================================= */}
         {drawerOpen && (
           <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs z-[1100] animate-in fade-in duration-150">
@@ -1948,11 +2286,11 @@ export default function SiembrasView({
                   <div>
                     <h2 className="text-base font-black text-slate-900">
                       {form.id != null
-                        ? `Editar Siembra · Potrero #${form.potrero_numero}`
-                        : 'Nueva Siembra'}
+                        ? `Editar Orden de Siembra · ${form.cultivo_variedad || 'Cultivo'}`
+                        : 'Nueva Orden de Siembra'}
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Carga en 3 bloques: Lote, Receta Agronómica/ha y Laboreos/ha. Sincronizado con Agenda.
+                      1 Orden → Múltiples Potreros (completos o parciales) · Total de Galpón e IA por bloque.
                     </p>
                   </div>
                 </div>
@@ -1967,80 +2305,30 @@ export default function SiembrasView({
                 </button>
               </div>
 
-              {/* Formulario 3 Secciones con Scroll */}
+              {/* Formulario 4 Bloques Lógicos con Scroll */}
               <form
                 id="siembra-drawer-form"
                 onSubmit={handleSaveSiembra}
                 className="flex-1 overflow-y-auto px-6 py-5 space-y-5 text-xs"
               >
-                {/* SECCIÓN 1: DATOS DEL LOTE */}
+                {/* BLOQUE 1: DEFINICIÓN AGRONÓMICA (QUÉ Y CUÁNDO) */}
                 <div className="space-y-3 bg-slate-50/70 p-4 rounded-2xl border border-slate-200">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Sección 1 — Datos del Lote</span>
+                      <Sprout className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Bloque 1 — Definición Agronómica (Qué y Cuándo)</span>
                     </h3>
                     <button
                       type="button"
-                      onClick={() => openPresupuestoIa('lote')}
+                      onClick={() => openPresupuestoIa('completa')}
                       className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
                     >
                       <Sparkles className="w-3 h-3 text-emerald-600" />
-                      <span>Leer Lote / Plan con IA</span>
+                      <span>✨ Leer Plan / Presupuesto IA</span>
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Potrero / Lote *
-                      </label>
-                      <select
-                        required
-                        value={form.potrero_numero}
-                        onChange={(e) => {
-                          const pNum = e.target.value;
-                          const pObj = potreros.find((p) => String(p.numero) === pNum);
-                          const haVal = pObj ? Number(pObj.hectareas || 0) : form.ha_sembradas;
-                          setForm((prev) => ({
-                            ...prev,
-                            potrero_numero: pNum,
-                            ha_sembradas: haVal,
-                            insumos: prev.insumos.map((row) => calcInsumoRow(row, haVal)),
-                            laboreos: prev.laboreos.map((row) => ({
-                              ...row,
-                              subtotal:
-                                Math.round((Number(row.costo_ha) || 0) * (Number(haVal) || 0) * 100) /
-                                100,
-                            })),
-                          }));
-                        }}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
-                      >
-                        <option value="">Seleccionar potrero...</option>
-                        {potreros.map((p) => (
-                          <option key={p.numero} value={p.numero}>
-                            P#{p.numero} · {p.nombre || `Potrero ${p.numero}`} (
-                            {Number(p.hectareas || 0)} ha)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Superficie Sembrada (ha) *
-                      </label>
-                      <NumericInput
-                        value={form.ha_sembradas}
-                        onChange={handleHaChange}
-                        allowDecimals={true}
-                        maxDecimals={1}
-                        placeholder="Ej: 45,5"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 text-right tabular-nums focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         Cultivo / Recurso *
@@ -2052,7 +2340,7 @@ export default function SiembrasView({
                         onChange={(e) =>
                           setForm((prev) => ({ ...prev, cultivo_variedad: e.target.value }))
                         }
-                        placeholder="Ej: Avena, Raigrás, Pastura, Maíz..."
+                        placeholder="Ej: Avena, Raigrás, Festuca, Maíz..."
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
                       />
                     </div>
@@ -2067,14 +2355,33 @@ export default function SiembrasView({
                         onChange={(e) =>
                           setForm((prev) => ({ ...prev, variedad_hibrido: e.target.value }))
                         }
-                        placeholder="Ej: Bonaerense Payé / Festuca"
+                        placeholder="Ej: Bonaerense Payé / Taita"
                         className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-emerald-600"
                       />
                     </div>
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Fecha *
+                        Tipo de Recurso *
+                      </label>
+                      <select
+                        value={form.tipo_recurso || 'Verdeo Anual'}
+                        onChange={(e) =>
+                          setForm((prev) => ({ ...prev, tipo_recurso: e.target.value }))
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                      >
+                        {TIPOS_RECURSO.map((tr) => (
+                          <option key={tr} value={tr}>
+                            {tr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Fecha Programada / Siembra *
                       </label>
                       <input
                         type="date"
@@ -2119,35 +2426,6 @@ export default function SiembrasView({
                       </div>
                     </div>
 
-                    {/* Ventana de Siembra (Desde -> Hasta) + Contratista/Equipo opcional (proyectada en Calendario) */}
-                    <div>
-                      <label className="block text-[11px] font-bold text-sky-900 mb-1">
-                        Ventana de Siembra Desde
-                      </label>
-                      <input
-                        type="date"
-                        value={form.ventana_desde || ''}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, ventana_desde: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 font-semibold text-slate-900 focus:outline-none focus:border-sky-500"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-sky-900 mb-1">
-                        Ventana de Siembra Hasta
-                      </label>
-                      <input
-                        type="date"
-                        value={form.ventana_hasta || ''}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, ventana_hasta: e.target.value }))
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-sky-200 bg-sky-50/40 font-semibold text-slate-900 focus:outline-none focus:border-sky-500"
-                      />
-                    </div>
-
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         Contratista / Equipo (opcional)
@@ -2165,12 +2443,139 @@ export default function SiembrasView({
                   </div>
                 </div>
 
-                {/* SECCIÓN 2: RECETA AGRONÓMICA (INSUMOS / HA) */}
+                {/* BLOQUE 2: POTREROS INCLUIDOS EN ESTA LABOR (MULTI-SELECCIÓN) */}
+                <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Bloque 2 — Potreros Incluidos en esta Labor</span>
+                    </h3>
+                    <span className="px-3 py-1 rounded-full bg-emerald-900 text-white text-[11px] font-black tabular-nums">
+                      Total Orden: {(Number(form.ha_sembradas) || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha en{' '}
+                      {(form.lotes_asignados || []).length}{' '}
+                      {(form.lotes_asignados || []).length === 1 ? 'potrero' : 'potreros'}
+                    </span>
+                  </div>
+
+                  {/* Selector rápido + Agregar Potrero */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedPotreroToAdd}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedPotreroToAdd(val);
+                        if (val) handleAddPotreroToOrder(val);
+                      }}
+                      className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                    >
+                      <option value="">+ Agregar Potrero a la Orden...</option>
+                      {potreros
+                        .filter(
+                          (p) =>
+                            !(form.lotes_asignados || []).some(
+                              (l) => Number(l.potrero_numero) === Number(p.numero)
+                            )
+                        )
+                        .sort((a, b) => Number(a.numero) - Number(b.numero))
+                        .map((p) => (
+                          <option key={p.numero} value={p.numero}>
+                            P#{p.numero} · {p.nombre || `Potrero ${p.numero}`} ({Number(p.hectareas || 0)} ha)
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => openPresupuestoIa('lote')}
+                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <Sparkles className="w-3 h-3 text-emerald-600" />
+                      <span>Detectar Potreros IA</span>
+                    </button>
+                  </div>
+
+                  {/* Filas de potreros asignados */}
+                  {(form.lotes_asignados || []).length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-300">
+                      Todavía no agregaste potreros a esta orden. Elegí uno o más arriba (ej. P#1, P#4, P#5 parcial).
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {(form.lotes_asignados || []).map((lote) => {
+                        const esParcial =
+                          lote.hectareas_totales_potrero > 0 &&
+                          Number(lote.hectareas_sembradas) < Number(lote.hectareas_totales_potrero);
+                        return (
+                          <div
+                            key={lote.potrero_numero}
+                            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2.5"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-2 py-1 rounded-lg bg-emerald-900 text-white font-black text-xs tabular-nums">
+                                P#{lote.potrero_numero}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 truncate">
+                                  {lote.potrero_nombre}
+                                </div>
+                                <div className="text-[10px] text-slate-500 tabular-nums">
+                                  Superficie GIS total: {lote.hectareas_totales_potrero} ha
+                                  {esParcial && (
+                                    <span className="ml-1.5 text-amber-700 font-bold">· Siembra parcial</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleSetLoteFullHa(lote.potrero_numero)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
+                                  !esParcial
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-white hover:bg-emerald-50 text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                100% ({lote.hectareas_totales_potrero} ha)
+                              </button>
+
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0.1"
+                                  max={lote.hectareas_totales_potrero || undefined}
+                                  value={lote.hectareas_sembradas}
+                                  onChange={(e) =>
+                                    handleUpdateLoteHa(lote.potrero_numero, e.target.value)
+                                  }
+                                  className="w-20 px-2 py-1 rounded-lg border border-slate-300 bg-white text-right font-black text-slate-950 tabular-nums"
+                                />
+                                <span className="text-[11px] font-bold text-slate-500">ha</span>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveLoteFromOrder(lote.potrero_numero)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title="Quitar potrero de esta orden"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* BLOQUE 3: RECETA AGRONÓMICA (INSUMOS / HA + CÁLCULO TOTAL DE GALPÓN) */}
                 <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                       <Package className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Sección 2 — Receta Agronómica (Insumos / ha)</span>
+                      <span>Bloque 3 — Receta Agronómica (Insumos / ha + Total Galpón)</span>
                     </h3>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -2179,7 +2584,7 @@ export default function SiembrasView({
                         className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
                       >
                         <Sparkles className="w-3 h-3 text-emerald-600" />
-                        <span>Leer Receta / Insumos IA</span>
+                        <span>✨ Leer Receta / Presupuesto Insumos IA</span>
                       </button>
                       <button
                         type="button"
@@ -2205,12 +2610,12 @@ export default function SiembrasView({
                             <th className="py-1.5 px-1 min-w-[130px]">Tipo</th>
                             <th className="py-1.5 px-1 w-20 text-right">Dosis/ha</th>
                             <th className="py-1.5 px-1 w-24">Unidad</th>
-                            <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total Lote</th>
+                            <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total Galpón</th>
                             {showMoney && (
                               <>
                                 <th className="py-1.5 px-1 w-24 text-right">Precio Unit.</th>
                                 <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Costo/ha</th>
-                                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Subtotal ($)</th>
+                                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Subtotal (ARS / USD)</th>
                               </>
                             )}
                             <th className="py-1.5 pl-1 w-7" />
@@ -2272,7 +2677,10 @@ export default function SiembrasView({
                                 </select>
                               </td>
                               <td className="py-1.5 px-1.5 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
-                                {formatTotalLoteInsumo(item.total_lote, item.unidad)}
+                                <div>{formatTotalLoteInsumo(item.total_lote, item.unidad)} totales</div>
+                                <div className="text-[10px] font-medium text-slate-500">
+                                  {Number(item.dosis_ha || 0)} × {Number(form.ha_sembradas || 0)} ha
+                                </div>
                               </td>
                               {showMoney && (
                                 <>
@@ -2284,15 +2692,18 @@ export default function SiembrasView({
                                       }
                                       allowDecimals={true}
                                       maxDecimals={2}
-                                      placeholder="$/kg o $/L"
+                                      placeholder="USD/u"
                                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
                                     />
                                   </td>
                                   <td className="py-1.5 px-1.5 text-right text-slate-700 font-semibold tabular-nums whitespace-nowrap">
-                                    {formatMoney(item.costo_ha)}
+                                    USD {Number(item.costo_ha || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}
                                   </td>
                                   <td className="py-1.5 px-1.5 text-right font-black text-emerald-900 tabular-nums whitespace-nowrap">
-                                    {formatMoney(item.subtotal)}
+                                    <div>${Math.round((Number(item.subtotal) || 0) * tcDolar).toLocaleString('es-AR')} ARS</div>
+                                    <div className="text-[10px] font-semibold text-slate-500">
+                                      USD {Number(item.subtotal || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}
+                                    </div>
                                   </td>
                                 </>
                               )}
@@ -2341,12 +2752,12 @@ export default function SiembrasView({
                   </div>
                 </div>
 
-                {/* SECCIÓN 3: LABOREOS / MAQUINARIA (TRABAJOS / HA) */}
+                {/* BLOQUE 4: LABOREOS / MAQUINARIA (TRABAJOS / HA) */}
                 <div className="space-y-3 bg-white p-4 rounded-2xl border border-slate-200">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-[11px] font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                       <Tractor className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Sección 3 — Laboreos / Maquinaria (Trabajos / ha)</span>
+                      <span>Bloque 4 — Laboreos / Maquinaria (Trabajos / ha)</span>
                     </h3>
                     <div className="flex items-center gap-1.5">
                       <button
@@ -2355,7 +2766,7 @@ export default function SiembrasView({
                         className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
                       >
                         <Sparkles className="w-3 h-3 text-amber-600" />
-                        <span>Leer Labores Contratista IA</span>
+                        <span>✨ Leer Labores Contratista IA</span>
                       </button>
                       <button
                         type="button"
@@ -2489,19 +2900,31 @@ export default function SiembrasView({
                 </div>
               </form>
 
-              {/* Footer fijo del Drawer */}
+              {/* Footer fijo del Modal con Costo/ha ($ ARS · USD) e Inversión Total Orden ($ ARS · USD) */}
               <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="text-xs">
                   {showMoney && (
-                    <span className="font-bold text-slate-700">
-                      Implantación Total:{' '}
-                      <strong className="text-emerald-900 tabular-nums">
-                        {formatMoney(drawerTotals.totalHa)}/ha
-                      </strong>{' '}
-                      <span className="text-slate-500">
-                        (Lote: {formatMoney(drawerTotals.totalLote)})
+                    <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                      <span className="font-bold text-slate-700">
+                        Costo/ha:{' '}
+                        <strong className="text-emerald-900">
+                          ${Math.round(drawerTotals.totalHa * tcDolar).toLocaleString('es-AR')} ARS
+                        </strong>{' '}
+                        <span className="text-slate-500">
+                          (USD {drawerTotals.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })})
+                        </span>
                       </span>
-                    </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="font-bold text-slate-700">
+                        Inversión Total Orden ({drawerTotals.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha):{' '}
+                        <strong className="text-slate-950">
+                          ${Math.round(drawerTotals.totalLote * tcDolar).toLocaleString('es-AR')} ARS
+                        </strong>{' '}
+                        <span className="text-emerald-800 font-extrabold">
+                          (USD {drawerTotals.totalLote.toLocaleString('es-AR', { maximumFractionDigits: 0 })})
+                        </span>
+                      </span>
+                    </div>
                   )}
                 </div>
 
@@ -2554,8 +2977,13 @@ export default function SiembrasView({
             </div>
             <div className="text-right text-xs">
               <div className="font-black text-slate-900">
-                Potrero #{fichaData.siembra.potrero_numero}{' '}
-                {fichaData.potObj?.nombre ? `· ${fichaData.potObj.nombre}` : ''}
+                {(fichaData.lotesAsignados || []).length > 1
+                  ? (fichaData.lotesAsignados || [])
+                      .map((l) => `P#${l.potrero_numero} (${l.hectareas_sembradas} ha)`)
+                      .join(' · ')
+                  : `Potrero #${fichaData.siembra.potrero_numero}${
+                      fichaData.potObj?.nombre ? ` · ${fichaData.potObj.nombre}` : ''
+                    }`}
               </div>
               <div className="text-slate-600">
                 {fichaData.ha} ha · {fichaData.siembra.cultivo_variedad}
