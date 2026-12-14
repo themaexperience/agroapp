@@ -40,6 +40,7 @@ import {
   MessageSquare,
   History,
   Construction,
+  GripVertical,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -129,6 +130,17 @@ export default function TareasCampoView({
   const [filterCategoria, setFilterCategoria] = useState('TODAS');
   const [filterTipoRegistro, setFilterTipoRegistro] = useState('TODAS'); // 'TODAS' | TIPOS_REGISTRO_CUADERNO
   const [vistaEisenhower, setVistaEisenhower] = useState(false);
+  const [cuadranteOverrides, setCuadranteOverrides] = useState(() => {
+    try {
+      const raw = localStorage.getItem('eisenhower_cuadrantes_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [draggedTareaId, setDraggedTareaId] = useState(null);
+  const [dragOverQuadrant, setDragOverQuadrant] = useState(null);
+  const [formPreselectedCuadrante, setFormPreselectedCuadrante] = useState(null);
   const [filterPrioridad, setFilterPrioridad] = useState('TODAS');
   const [filterHorizonte, setFilterHorizonte] = useState('TODAS'); // 'TODAS' | 'SEMANAL' | 'MENSUAL'
   const [filterEstado, setFilterEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'EN_CURSO' | 'COMPLETADAS' | 'TODAS'
@@ -328,6 +340,75 @@ export default function TareasCampoView({
     });
   }, [tareas, filterEstado, filterTipoRegistro, filterCategoria, filterPrioridad, filterHorizonte, searchTerm]);
 
+  const VALID_CUADRANTES = ['hacer_ya', 'planificar', 'cuadrilla', 'radar'];
+
+  async function handleMoveTareaCuadrante(tarea, targetCuadrante) {
+    if (!tarea || !VALID_CUADRANTES.includes(targetCuadrante)) return;
+    const tareaId = tarea.id;
+
+    setCuadranteOverrides((prev) => {
+      const next = { ...prev, [String(tareaId)]: targetCuadrante };
+      try {
+        localStorage.setItem('eisenhower_cuadrantes_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    try {
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update({ cuadrante: targetCuadrante })
+        .eq('id', tareaId);
+      if (error) {
+        // Fallback silencioso en localStorage si la columna cuadrante aún no existe en Supabase
+        console.warn('Persistencia de cuadrante en localStorage (columna cuadrante opcional):', error.message);
+      }
+    } catch {}
+  }
+
+  function handleAddTareaInCuadrante(cuadranteId) {
+    const presetMap = {
+      hacer_ya: {
+        prioridad: 'Urgente',
+        ambito_ejecucion: 'Administración',
+        tipo_registro: 'Campo & Mantenimiento',
+      },
+      planificar: {
+        prioridad: 'Alta',
+        ambito_ejecucion: 'Administración',
+        tipo_registro: 'Gestión & Decisiones',
+      },
+      cuadrilla: {
+        prioridad: 'Media',
+        ambito_ejecucion: 'Empleados',
+        tipo_registro: 'Campo & Mantenimiento',
+      },
+      radar: {
+        prioridad: 'Baja',
+        ambito_ejecucion: 'Administración',
+        tipo_registro: 'Consultas & Notas',
+      },
+    };
+    const preset = presetMap[cuadranteId] || presetMap.cuadrilla;
+    setForm((prev) => ({
+      ...prev,
+      id: null,
+      titulo: '',
+      prioridad: preset.prioridad,
+      ambito_ejecucion: preset.ambito_ejecucion,
+      tipo_registro: preset.tipo_registro,
+    }));
+    setFormPreselectedCuadrante(cuadranteId);
+    setShowNewForm(true);
+    setTimeout(() => {
+      const el = document.getElementById('input-titulo-nueva-tarea');
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 100);
+  }
+
   // Matriz Eisenhower 2x2 sobre pendientes activos (filtrados por tipo si aplica)
   const eisenhowerQuadrants = useMemo(() => {
     const activos = tareas.filter((t) => {
@@ -339,30 +420,57 @@ export default function TareasCampoView({
     });
     const hoyIso = new Date().toISOString().slice(0, 10);
     const en3Dias = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    const en7Dias = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 
-    const q1 = []; // Hacer Ya (Urgente o Alta vencida/próxima)
-    const q2 = []; // Planificar (Alta)
-    const q3 = []; // Delegar (Media con responsable o vencimiento próximo)
-    const q4 = []; // En Radar (Baja o seguimiento)
+    const hacer_ya = [];
+    const planificar = [];
+    const cuadrilla = [];
+    const radar = [];
 
     activos.forEach((t) => {
-      const pr = t.prioridad || 'Media';
-      const esProxima = Boolean(t.fecha_limite && t.fecha_limite <= en3Dias);
-      const esVencida = Boolean(t.fecha_limite && t.fecha_limite < hoyIso);
+      const manual = cuadranteOverrides[String(t.id)] || t.cuadrante;
+      if (manual && VALID_CUADRANTES.includes(manual)) {
+        if (manual === 'hacer_ya') hacer_ya.push(t);
+        else if (manual === 'planificar') planificar.push(t);
+        else if (manual === 'cuadrilla') cuadrilla.push(t);
+        else radar.push(t);
+        return;
+      }
 
-      if (pr === 'Urgente' || (pr === 'Alta' && (esVencida || esProxima))) {
-        q1.push(t);
-      } else if (pr === 'Alta') {
-        q2.push(t);
-      } else if (pr === 'Media' || t.responsable) {
-        q3.push(t);
+      const meta = parseTareaMeta(t);
+      const pr = t.prioridad || 'Media';
+      const esVencidaOPronto = Boolean(t.fecha_limite && t.fecha_limite <= en3Dias);
+      const esLargoPlazo = Boolean(t.fecha_limite && t.fecha_limite > en7Dias);
+      const esPersonalCampo =
+        /luis|alex|cabrera|campo|peon|empleado/i.test(t.responsable || '') ||
+        meta.ambito === 'Empleados / Campo';
+
+      if (pr === 'Urgente' || esVencidaOPronto) {
+        hacer_ya.push(t);
+      } else if (
+        meta.tipo_registro === 'Gestión & Decisiones' ||
+        pr === 'Alta' ||
+        esLargoPlazo
+      ) {
+        planificar.push(t);
+      } else if (
+        esPersonalCampo ||
+        meta.tipo_registro === 'Campo & Mantenimiento'
+      ) {
+        cuadrilla.push(t);
       } else {
-        q4.push(t);
+        radar.push(t);
       }
     });
 
-    return { q1, q2, q3, q4, total: activos.length };
-  }, [tareas, filterTipoRegistro]);
+    return {
+      q1: hacer_ya,
+      q2: planificar,
+      q3: cuadrilla,
+      q4: radar,
+      total: activos.length,
+    };
+  }, [tareas, filterTipoRegistro, cuadranteOverrides]);
 
   // Exportar Lista de Compras en PDF imprimible con casillas [ ]
   async function handleExportarListaComprasPDF() {
@@ -487,15 +595,23 @@ export default function TareasCampoView({
         if (error) throw error;
         notify?.(`Registro "${payload.titulo}" actualizado correctamente.`, 'success');
       } else {
-        const { error } = await supabase.from('tareas_campo').insert({
-          ...payload,
-          estado: 'pendiente',
-          completada: false,
-          avances: [],
-        });
+        const { data: insertedRows, error } = await supabase
+          .from('tareas_campo')
+          .insert({
+            ...payload,
+            estado: 'pendiente',
+            completada: false,
+            avances: [],
+          })
+          .select();
         if (error) throw error;
+        const created = Array.isArray(insertedRows) ? insertedRows[0] : insertedRows;
+        if (formPreselectedCuadrante && created?.id != null) {
+          await handleMoveTareaCuadrante(created, formPreselectedCuadrante);
+        }
         notify?.('Registro guardado exitosamente en Cuaderno de Campo.', 'success');
       }
+      setFormPreselectedCuadrante(null);
       setForm({
         titulo: '',
         tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
@@ -2234,128 +2350,184 @@ export default function TareasCampoView({
             })()}
           </div>
 
-          {/* VISTA MATRIZ EISENHOWER (2x2) */}
+          {/* VISTA MATRIZ EISENHOWER INTERACTIVA (2x2 CON DRAG & DROP PERSISTENTE) */}
           {vistaEisenhower ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {[
                 {
-                  id: 'q1',
+                  id: 'hacer_ya',
                   title: '🔥 Hacer Ya (Urgente e Importante)',
-                  subtitle: 'Atención inmediata · Prioridad Urgente o vencimiento inminente',
+                  subtitle: 'Prioridad Urgente, vencidas o vencimiento ≤ 3 días',
                   items: eisenhowerQuadrants.q1,
                   boxCls: 'bg-rose-50/60 border-rose-200',
                   headCls: 'text-rose-900',
                   badgeCls: 'bg-rose-600 text-white',
                 },
                 {
-                  id: 'q2',
+                  id: 'planificar',
                   title: '📅 Planificar (Importante, No Urgente)',
-                  subtitle: 'Programar con fecha y recursos · Prioridad Alta',
+                  subtitle: 'Gestión & Decisiones, Prioridad Alta o fecha > 7 días',
                   items: eisenhowerQuadrants.q2,
                   boxCls: 'bg-amber-50/60 border-amber-200',
                   headCls: 'text-amber-900',
                   badgeCls: 'bg-amber-600 text-white',
                 },
                 {
-                  id: 'q3',
-                  title: '🤝 Delegar (Operativo / Cuadrilla)',
-                  subtitle: 'Asignar a personal o contratista · Prioridad Media',
+                  id: 'cuadrilla',
+                  title: '🤝 Delegar / Cuadrilla (Operativo Campo)',
+                  subtitle: 'Personal operativo (Luis, Alex, Cabrera) y mantenimiento',
                   items: eisenhowerQuadrants.q3,
                   boxCls: 'bg-sky-50/60 border-sky-200',
                   headCls: 'text-sky-900',
                   badgeCls: 'bg-sky-600 text-white',
                 },
                 {
-                  id: 'q4',
+                  id: 'radar',
                   title: '🧭 En Radar (Seguimiento / Baja)',
-                  subtitle: 'Consultas, compras sin apuro y recordatorios',
+                  subtitle: 'Compras sin urgencia, consultas y prioridad Baja',
                   items: eisenhowerQuadrants.q4,
                   boxCls: 'bg-slate-50 border-slate-200',
                   headCls: 'text-slate-800',
                   badgeCls: 'bg-slate-600 text-white',
                 },
-              ].map((q) => (
-                <div key={q.id} className={`rounded-2xl border p-4 space-y-3 ${q.boxCls}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className={`text-sm font-black ${q.headCls}`}>{q.title}</h3>
-                      <p className="text-[11px] text-slate-500">{q.subtitle}</p>
+              ].map((q) => {
+                const isDragOver = dragOverQuadrant === q.id;
+                return (
+                  <div
+                    key={q.id}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverQuadrant !== q.id) setDragOverQuadrant(q.id);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget)) {
+                        setDragOverQuadrant(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setDragOverQuadrant(null);
+                      const droppedId = e.dataTransfer?.getData('text/plain') || draggedTareaId;
+                      setDraggedTareaId(null);
+                      if (!droppedId) return;
+                      const targetTask = tareas.find((t) => String(t.id) === String(droppedId));
+                      if (targetTask) {
+                        handleMoveTareaCuadrante(targetTask, q.id);
+                      }
+                    }}
+                    className={`rounded-2xl border p-4 space-y-3 transition ${
+                      isDragOver
+                        ? 'ring-2 ring-emerald-500 bg-emerald-50/40 border-emerald-400'
+                        : q.boxCls
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className={`text-sm font-black ${q.headCls}`}>{q.title}</h3>
+                        <p className="text-[11px] text-slate-500">{q.subtitle}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleAddTareaInCuadrante(q.id)}
+                          className="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-slate-200 hover:border-emerald-300 text-[10px] font-bold cursor-pointer transition"
+                          title="Crear una tarea directamente en este cuadrante"
+                        >
+                          + Agregar aquí
+                        </button>
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-black ${q.badgeCls}`}>
+                          {q.items.length}
+                        </span>
+                      </div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-black ${q.badgeCls}`}>
-                      {q.items.length}
-                    </span>
-                  </div>
-                  {q.items.length === 0 ? (
-                    <p className="text-xs text-slate-400 italic py-4 text-center">
-                      Sin pendientes en este cuadrante.
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {q.items.map((item) => {
-                        const meta = parseTareaMeta(item);
-                        return (
-                          <div
-                            key={item.id}
-                            className="bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs flex items-start justify-between gap-2"
-                          >
+                    {q.items.length === 0 ? (
+                      <p className="text-xs text-slate-400 italic py-6 text-center border border-dashed border-slate-200/80 rounded-xl">
+                        Sin pendientes en este cuadrante · Arrastrá una tarjeta aquí.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {q.items.map((item) => {
+                          const meta = parseTareaMeta(item);
+                          const isDragging = String(draggedTareaId) === String(item.id);
+                          return (
                             <div
-                              onClick={() => setQuickViewTarea(item)}
-                              className="min-w-0 flex-1 space-y-1 cursor-pointer"
-                              title="Clic para abrir Ficha de Lectura Rápida"
+                              key={item.id}
+                              draggable={true}
+                              onDragStart={(e) => {
+                                setDraggedTareaId(item.id);
+                                e.dataTransfer?.setData('text/plain', String(item.id));
+                              }}
+                              onDragEnd={() => {
+                                setDraggedTareaId(null);
+                                setDragOverQuadrant(null);
+                              }}
+                              className={`bg-white rounded-xl p-3 border border-slate-200/80 shadow-2xs flex items-start justify-between gap-2 transition ${
+                                isDragging ? 'opacity-50 scale-[0.98]' : 'hover:border-slate-300'
+                              }`}
                             >
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-xs font-black text-slate-900 hover:text-emerald-800">{item.titulo}</span>
-                                <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
-                                  {meta.tipo_registro}
-                                </span>
-                                {meta.plazo_compra && (
-                                  <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
-                                    ⏱ {meta.plazo_compra}
+                              <div
+                                className="pt-0.5 text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                                title="Arrastrar para mover de cuadrante"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </div>
+
+                              <div
+                                onClick={() => setQuickViewTarea(item)}
+                                className="min-w-0 flex-1 space-y-1 cursor-pointer"
+                                title="Clic para abrir Ficha de Lectura Rápida"
+                              >
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-black text-slate-900 hover:text-emerald-800">{item.titulo}</span>
+                                  <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
+                                    {meta.tipo_registro}
                                   </span>
+                                  {meta.plazo_compra && (
+                                    <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                      ⏱ {meta.plazo_compra}
+                                    </span>
+                                  )}
+                                </div>
+                                {meta.observacionesLimpias && (
+                                  <p className="text-[11px] text-slate-500 line-clamp-2">
+                                    {meta.observacionesLimpias}
+                                  </p>
                                 )}
+                                <div className="flex items-center gap-2 text-[10.5px] text-slate-500 flex-wrap">
+                                  {item.fecha_limite && <span>📅 {formatFechaAR(item.fecha_limite)}</span>}
+                                  {item.responsable && <span>👤 {item.responsable}</span>}
+                                </div>
                               </div>
-                              {meta.observacionesLimpias && (
-                                <p className="text-[11px] text-slate-500 line-clamp-2">
-                                  {meta.observacionesLimpias}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-[10.5px] text-slate-500 flex-wrap">
-                                {item.fecha_limite && <span>📅 {formatFechaAR(item.fecha_limite)}</span>}
-                                {item.responsable && <span>👤 {item.responsable}</span>}
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <select
+                                  value={q.id}
+                                  onChange={(e) => handleMoveTareaCuadrante(item, e.target.value)}
+                                  title="Mover de cuadrante"
+                                  className="px-1.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold cursor-pointer focus:outline-none"
+                                >
+                                  <option value="hacer_ya">Mover: Hacer Ya</option>
+                                  <option value="planificar">Mover: Planificar</option>
+                                  <option value="cuadrilla">Mover: Cuadrilla</option>
+                                  <option value="radar">Mover: Radar</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => handleChangeEstado(item, 'completada')}
+                                  title="Tachar / Completar"
+                                  className="p-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <a
-                                href={buildGoogleCalendarUrl({
-                                  title: `San José: ${item.titulo}`,
-                                  fecha: item.fecha_limite || fechaOperacion || new Date().toISOString().slice(0, 10),
-                                  details: [meta.tipo_registro, meta.plazo_compra, meta.observacionesLimpias]
-                                    .filter(Boolean)
-                                    .join(' · '),
-                                })}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="Agendar en Google Calendar"
-                                className="p-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold"
-                              >
-                                📅
-                              </a>
-                              <button
-                                type="button"
-                                onClick={() => handleChangeEstado(item, 'completada')}
-                                title="Tachar / Completar"
-                                className="p-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 cursor-pointer"
-                              >
-                                <Check className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : (
           /* Listado de Tareas */
