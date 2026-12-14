@@ -1013,25 +1013,6 @@ export default function CaravanasPadronView({
                   </h3>
                 </div>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => generarReportePdfAuditoriaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-xs transition active:scale-95 cursor-pointer"
-                >
-                  <FileText className="w-4 h-4 text-emerald-300" />
-                  <span>Descargar PDF Ejecutivo</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => generarExcelMultiHojaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black flex items-center gap-2 shadow-xs transition active:scale-95 cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                  <span>Descargar Excel Completo (.xlsx)</span>
-                </button>
-              </div>
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed tabular-nums">
@@ -1041,122 +1022,73 @@ export default function CaravanasPadronView({
               </strong>.
             </p>
 
+            {/* Fila Única Consolidada de 4 KPIs (interactivos como filtro rápido) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 tabular-nums">
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+              <button
+                type="button"
+                onClick={() => setFilterEstado('TODOS')}
+                className={`text-left bg-slate-50 border rounded-xl p-3 transition cursor-pointer ${
+                  filterEstado === 'TODOS' ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/80 hover:border-slate-300'
+                }`}
+              >
                 <div className="text-[10px] font-bold uppercase text-slate-600">Total Padrón</div>
                 <div className="text-lg font-black text-slate-950 mt-0.5">
                   {totalCaravanas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
                 </div>
                 <div className="text-[10px] font-bold text-slate-500 mt-0.5">100% SIGSA</div>
-              </div>
-              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-3">
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFilterEstado((prev) => (prev === 'COLOCADA' ? 'TODOS' : 'COLOCADA'))}
+                className={`text-left bg-emerald-50/70 border rounded-xl p-3 transition cursor-pointer ${
+                  filterEstado === 'COLOCADA' ? 'border-emerald-500 ring-2 ring-emerald-200' : 'border-emerald-200/80 hover:border-emerald-400'
+                }`}
+              >
                 <div className="text-[10px] font-bold uppercase text-emerald-800">Activas en Campo</div>
                 <div className="text-lg font-black text-emerald-950 mt-0.5">
                   {kpis.colocadas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
                 </div>
-                <div className="text-[10px] font-bold text-emerald-700 mt-0.5">{pctColocadas}% en rodeos</div>
-              </div>
-              <div className="bg-sky-50/70 border border-sky-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-emerald-700 mt-0.5 truncate">
+                  {pctColocadas}% · En {kpis.rodeosConCaravanas} {kpis.rodeosConCaravanas === 1 ? 'rodeo' : 'rodeos'} activos
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFilterEstado((prev) => (prev === 'DISPONIBLE' ? 'TODOS' : 'DISPONIBLE'))}
+                className={`text-left bg-sky-50/70 border rounded-xl p-3 transition cursor-pointer ${
+                  filterEstado === 'DISPONIBLE' ? 'border-sky-500 ring-2 ring-sky-200' : 'border-sky-200/80 hover:border-sky-400'
+                }`}
+              >
                 <div className="text-[10px] font-bold uppercase text-sky-800">En Stock Físico</div>
                 <div className="text-lg font-black text-sky-950 mt-0.5">
                   {kpis.disponibles.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
                 </div>
-                <div className="text-[10px] font-bold text-sky-700 mt-0.5">{pctStock}% sin colocar</div>
-              </div>
-              <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold text-sky-700 mt-0.5 truncate">
+                  {pctStock}% · {kpis.cajasConStock} {kpis.cajasConStock === 1 ? 'caja' : 'cajas'} con stock
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFilterEstado((prev) => (prev === 'BAJA' ? 'TODOS' : 'BAJA'))}
+                className={`text-left bg-amber-50/70 border rounded-xl p-3 transition cursor-pointer ${
+                  filterEstado === 'BAJA' ? 'border-amber-500 ring-2 ring-amber-200' : 'border-amber-200/80 hover:border-amber-400'
+                }`}
+              >
                 <div className="text-[10px] font-bold uppercase text-amber-800">Salidas / Bajas</div>
                 <div className="text-lg font-black text-amber-950 mt-0.5">
                   {kpis.bajas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
                 </div>
-                <div className="text-[10px] font-bold text-amber-700 mt-0.5">{pctBajas}% con DT-e / baja</div>
-              </div>
+                <div className="text-[10px] font-bold text-amber-700 mt-0.5 truncate">
+                  {pctBajas}% · Ventas / DT-e, muertes y traslados
+                </div>
+              </button>
             </div>
           </div>
         );
       })()}
-
-      {/* ================================================================= */}
-      {/* 1. KPIs SUPERIORES CLAROS                                         */}
-      {/* ================================================================= */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <button
-          type="button"
-          onClick={() => setFilterEstado((prev) => (prev === 'DISPONIBLE' ? 'TODOS' : 'DISPONIBLE'))}
-          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
-            filterEstado === 'DISPONIBLE'
-              ? 'border-emerald-500 ring-2 ring-emerald-200'
-              : 'border-emerald-100 hover:border-emerald-300'
-          }`}
-        >
-          <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-            <Package className="w-5 h-5 text-emerald-700" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              Disponibles en Caja
-            </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
-              {kpis.disponibles.toLocaleString('es-AR')}
-            </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              {kpis.cajasConStock} {kpis.cajasConStock === 1 ? 'caja' : 'cajas'} con stock ({cajasEnriquecidas.length} totales)
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFilterEstado((prev) => (prev === 'COLOCADA' ? 'TODOS' : 'COLOCADA'))}
-          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
-            filterEstado === 'COLOCADA'
-              ? 'border-blue-500 ring-2 ring-blue-200'
-              : 'border-blue-100 hover:border-blue-300'
-          }`}
-        >
-          <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
-            <Tag className="w-5 h-5 text-blue-700" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-black uppercase tracking-wider text-blue-800 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-blue-500" />
-              Colocadas en Campo
-            </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
-              {kpis.colocadas.toLocaleString('es-AR')}
-            </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              En {kpis.rodeosConCaravanas} {kpis.rodeosConCaravanas === 1 ? 'rodeo' : 'rodeos'} activos
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setFilterEstado((prev) => (prev === 'BAJA' ? 'TODOS' : 'BAJA'))}
-          className={`text-left bg-white rounded-2xl p-4 border shadow-xs flex items-center gap-3.5 transition cursor-pointer ${
-            filterEstado === 'BAJA'
-              ? 'border-amber-500 ring-2 ring-amber-200'
-              : 'border-amber-100 hover:border-amber-300'
-          }`}
-        >
-          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-            <ArrowRightLeft className="w-5 h-5 text-amber-700" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-black uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              Bajas / Remitidas
-            </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5 tabular-nums">
-              {kpis.bajas.toLocaleString('es-AR')}
-            </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              Ventas / DT-e, muertes y traslados
-            </div>
-          </div>
-        </button>
-      </div>
 
       {/* ================================================================= */}
       {/* 2. BARRA DE ACCIONES PRINCIPALES                                  */}
