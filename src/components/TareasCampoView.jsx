@@ -472,7 +472,32 @@ export default function TareasCampoView({
     };
   }, [tareas, filterTipoRegistro, cuadranteOverrides]);
 
-  // Exportar Matriz Eisenhower (2×2) en PDF A4 Apaisado (landscape) con casillas [ ]
+  function getEisenhowerCountdown(fechaLimite, refDateIso = null) {
+    if (!fechaLimite) return null;
+    const targetIso = String(fechaLimite).slice(0, 10);
+    const baseIso = refDateIso || new Date().toISOString().slice(0, 10);
+    const tMs = Date.parse(`${targetIso}T00:00:00Z`);
+    const bMs = Date.parse(`${baseIso}T00:00:00Z`);
+    if (Number.isNaN(tMs) || Number.isNaN(bMs)) return null;
+    const diff = Math.round((tMs - bMs) / 86400000);
+    if (diff === 0) {
+      return { diff, short: 'HOY', paren: '(HOY)', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
+    }
+    if (diff === 1) {
+      return { diff, short: 'en 1 día', paren: '(en 1 día)', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+    }
+    if (diff > 1) {
+      return { diff, short: `en ${diff} días`, paren: `(en ${diff} días)`, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+    }
+    return {
+      diff,
+      short: `vencida hace ${Math.abs(diff)} d`,
+      paren: `(vencida hace ${Math.abs(diff)} d)`,
+      cls: 'bg-rose-100 text-rose-900 border-rose-300',
+    };
+  }
+
+  // Exportar Matriz Eisenhower (2×2) en PDF A4 Apaisado (landscape) minimalista con checkboxes vectoriales
   function handleExportarEisenhowerPDF() {
     try {
       const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -480,83 +505,167 @@ export default function TareasCampoView({
       const pageH = doc.internal.pageSize.getHeight();
       const margin = 12;
 
+      const hoyIso = new Date().toISOString().slice(0, 10);
+      const fechaHoy = formatFechaAR(hoyIso);
+
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(15, 23, 42);
-      doc.text('ESTANCIA SAN JOSÉ — MATRIZ EISENHOWER (2×2)', margin, 14);
+      doc.text('ESTANCIA SAN JOSÉ — MATRIZ EISENHOWER (2×2)', margin, 13.5);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(100, 116, 139);
-      const fechaHoy = formatFechaAR(fechaOperacion || new Date().toISOString().slice(0, 10));
-      doc.text(`Impreso el ${fechaHoy} · ${eisenhowerQuadrants.total} pendientes activos`, pageW - margin, 14, { align: 'right' });
+      doc.text(`Impreso el ${fechaHoy} · ${eisenhowerQuadrants.total} pendientes activos`, pageW - margin, 13.5, { align: 'right' });
 
       doc.setDrawColor(21, 128, 61);
-      doc.setLineWidth(0.6);
-      doc.line(margin, 17, pageW - margin, 17);
+      doc.setLineWidth(0.5);
+      doc.line(margin, 16.5, pageW - margin, 16.5);
 
-      const gap = 6;
+      const gap = 5.5;
+      const footerReserve = 12;
+      const topY = 20;
       const boxW = (pageW - margin * 2 - gap) / 2;
-      const boxH = (pageH - 22 - margin - gap) / 2;
+      const boxH = (pageH - topY - margin - footerReserve - gap) / 2;
 
       const quads = [
-        { title: '1. HACER YA (Urgente e Importante)', items: eisenhowerQuadrants.q1, col: 0, row: 0, accent: [190, 18, 60] },
-        { title: '2. PLANIFICAR (Importante, No Urgente)', items: eisenhowerQuadrants.q2, col: 1, row: 0, accent: [180, 83, 9] },
-        { title: '3. CUADRILLA / DELEGAR (Operativo Campo)', items: eisenhowerQuadrants.q3, col: 0, row: 1, accent: [3, 105, 161] },
-        { title: '4. EN RADAR (Seguimiento / Baja)', items: eisenhowerQuadrants.q4, col: 1, row: 1, accent: [71, 85, 105] },
+        {
+          title: '1. HACER YA',
+          horizon: 'Plazo objetivo: Hoy – 72 hs',
+          items: eisenhowerQuadrants.q1,
+          col: 0,
+          row: 0,
+          accent: [190, 18, 60],
+        },
+        {
+          title: '2. PLANIFICAR',
+          horizon: 'Plazo objetivo: Próximos 7 a 30 días',
+          items: eisenhowerQuadrants.q2,
+          col: 1,
+          row: 0,
+          accent: [180, 83, 9],
+        },
+        {
+          title: '3. CUADRILLA / DELEGAR',
+          horizon: 'Plazo objetivo: Esta semana (2 – 7 días)',
+          items: eisenhowerQuadrants.q3,
+          col: 0,
+          row: 1,
+          accent: [3, 105, 161],
+        },
+        {
+          title: '4. EN RADAR',
+          horizon: 'Plazo objetivo: Seguimiento / Sin urgencia',
+          items: eisenhowerQuadrants.q4,
+          col: 1,
+          row: 1,
+          accent: [71, 85, 105],
+        },
       ];
 
       quads.forEach((q) => {
         const x = margin + q.col * (boxW + gap);
-        const y = 21 + q.row * (boxH + gap);
+        const y = topY + q.row * (boxH + gap);
 
         doc.setFillColor(255, 255, 255);
         doc.setDrawColor(203, 213, 225);
         doc.setLineWidth(0.3);
         doc.roundedRect(x, y, boxW, boxH, 2, 2, 'FD');
 
+        // Cabecera minimalista con horizonte de resolución
         doc.setFillColor(248, 250, 252);
-        doc.roundedRect(x, y, boxW, 8, 2, 2, 'F');
+        doc.roundedRect(x, y, boxW, 10.5, 2, 2, 'F');
         doc.setDrawColor(q.accent[0], q.accent[1], q.accent[2]);
-        doc.setLineWidth(0.8);
-        doc.line(x, y + 8, x + boxW, y + 8);
+        doc.setLineWidth(0.75);
+        doc.line(x, y + 10.5, x + boxW, y + 10.5);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.5);
         doc.setTextColor(q.accent[0], q.accent[1], q.accent[2]);
-        doc.text(`${q.title} (${q.items.length})`, x + 3, y + 5.5);
+        doc.text(`${q.title} (${q.items.length})`, x + 3.5, y + 4.8);
 
-        let curY = y + 13;
-        const maxY = y + boxH - 4;
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
-        doc.setTextColor(30, 41, 59);
+        doc.setFontSize(7.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(q.horizon, x + 3.5, y + 8.6);
+
+        let curY = y + 15.2;
+        const maxY = y + boxH - 3.5;
 
         if (q.items.length === 0) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(8);
           doc.setTextColor(148, 163, 184);
-          doc.text('Sin pendientes en este cuadrante.', x + 3, curY);
+          doc.text('Sin pendientes en este cuadrante.', x + 3.5, curY);
         } else {
-          q.items.forEach((it) => {
+          q.items.forEach((it, idx) => {
             if (curY > maxY) return;
-            const metaLine = [
-              it.responsable ? `[${it.responsable}]` : '',
-              it.fecha_limite ? formatFechaAR(it.fecha_limite) : '',
-            ]
-              .filter(Boolean)
-              .join(' · ');
-            const fullText = `[ ] ${it.titulo}${metaLine ? ` — ${metaLine}` : ''}`;
-            const wrapped = doc.splitTextToSize(fullText, boxW - 6);
-            wrapped.forEach((ln) => {
+
+            // Checkbox vectorial cuadrado real (3.2 x 3.2 mm)
+            doc.setDrawColor(71, 85, 105);
+            doc.setLineWidth(0.35);
+            doc.rect(x + 3.5, curY - 2.6, 3.2, 3.2);
+
+            const textStartX = x + 8.5;
+            const availW = boxW - 11.5;
+
+            const cd = getEisenhowerCountdown(it.fecha_limite, hoyIso);
+            const datePart = it.fecha_limite
+              ? `${formatFechaAR(it.fecha_limite)}${cd ? ` · ${cd.short}` : ''}`
+              : '';
+            const respPart = it.responsable ? `[${it.responsable}]` : '';
+            const metaText = [respPart, datePart].filter(Boolean).join('  ');
+
+            // Título en negrita oscura (#0F172A)
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.setTextColor(15, 23, 42);
+            const titleLines = doc.splitTextToSize(String(it.titulo || ''), availW);
+            titleLines.forEach((ln) => {
               if (curY <= maxY) {
-                doc.text(ln, x + 3, curY);
-                curY += 4.2;
+                doc.text(ln, textStartX, curY);
+                curY += 3.8;
               }
             });
-            curY += 1.2;
+
+            // Meta línea sutil (responsable + fecha · días restantes)
+            if (metaText && curY <= maxY) {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(7.2);
+              doc.setTextColor(cd && cd.diff <= 0 ? 190 : 100, cd && cd.diff <= 0 ? 18 : 116, cd && cd.diff <= 0 ? 60 : 139);
+              doc.text(metaText, textStartX, curY - 0.3);
+              curY += 3.4;
+            }
+
+            // Línea divisoria tenue entre filas (#E2E8F0)
+            if (idx < q.items.length - 1 && curY <= maxY - 1) {
+              doc.setDrawColor(226, 232, 240);
+              doc.setLineWidth(0.2);
+              doc.line(x + 3.5, curY - 1.2, x + boxW - 3.5, curY - 1.2);
+              curY += 2.2;
+            } else {
+              curY += 1.5;
+            }
           });
         }
       });
 
-      doc.save(`San_Jose_Matriz_Eisenhower_${new Date().toISOString().slice(0, 10)}.pdf`);
+      // Pie de página minimalista con fecha de emisión y línea para notas de campo
+      const footY = pageH - 7.5;
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      doc.line(margin, footY - 4.5, pageW - margin, footY - 4.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Fecha de emisión: ${fechaHoy}`, margin, footY);
+      doc.text(
+        'Notas de campo: ________________________________________________________________________________________',
+        margin + 48,
+        footY
+      );
+
+      doc.save(`San_Jose_Matriz_Eisenhower_${hoyIso}.pdf`);
       notify?.('Matriz Eisenhower exportada a PDF A4 apaisado.', 'success');
     } catch (err) {
       notify?.(`Error generando PDF: ${err.message}`, 'error');
@@ -2458,8 +2567,8 @@ export default function TareasCampoView({
               {[
                 {
                   id: 'hacer_ya',
-                  title: '🔥 Hacer Ya (Urgente e Importante)',
-                  subtitle: 'Prioridad Urgente, vencidas o vencimiento ≤ 3 días',
+                  title: '🔥 1. HACER YA (Urgente e Importante)',
+                  horizon: 'Plazo objetivo: Hoy – 72 hs',
                   items: eisenhowerQuadrants.q1,
                   boxCls: 'bg-rose-50/60 border-rose-200',
                   headCls: 'text-rose-900',
@@ -2467,8 +2576,8 @@ export default function TareasCampoView({
                 },
                 {
                   id: 'planificar',
-                  title: '📅 Planificar (Importante, No Urgente)',
-                  subtitle: 'Gestión & Decisiones, Prioridad Alta o fecha > 7 días',
+                  title: '📅 2. PLANIFICAR (Importante, No Urgente)',
+                  horizon: 'Plazo objetivo: Próximos 7 a 30 días',
                   items: eisenhowerQuadrants.q2,
                   boxCls: 'bg-amber-50/60 border-amber-200',
                   headCls: 'text-amber-900',
@@ -2476,8 +2585,8 @@ export default function TareasCampoView({
                 },
                 {
                   id: 'cuadrilla',
-                  title: '🤝 Delegar / Cuadrilla (Operativo Campo)',
-                  subtitle: 'Personal operativo (Luis, Alex, Cabrera) y mantenimiento',
+                  title: '🤝 3. CUADRILLA / DELEGAR (Operativo Campo)',
+                  horizon: 'Plazo objetivo: Esta semana (2 – 7 días)',
                   items: eisenhowerQuadrants.q3,
                   boxCls: 'bg-sky-50/60 border-sky-200',
                   headCls: 'text-sky-900',
@@ -2485,8 +2594,8 @@ export default function TareasCampoView({
                 },
                 {
                   id: 'radar',
-                  title: '🧭 En Radar (Seguimiento / Baja)',
-                  subtitle: 'Compras sin urgencia, consultas y prioridad Baja',
+                  title: '🧭 4. EN RADAR (Seguimiento / Baja)',
+                  horizon: 'Plazo objetivo: Seguimiento / Sin urgencia',
                   items: eisenhowerQuadrants.q4,
                   boxCls: 'bg-slate-50 border-slate-200',
                   headCls: 'text-slate-800',
@@ -2526,7 +2635,7 @@ export default function TareasCampoView({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className={`text-sm font-black ${q.headCls}`}>{q.title}</h3>
-                        <p className="text-[11px] text-slate-500">{q.subtitle}</p>
+                        <p className="text-[11px] font-semibold text-slate-600">{q.horizon}</p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
@@ -2595,8 +2704,20 @@ export default function TareasCampoView({
                                     {meta.observacionesLimpias}
                                   </p>
                                 )}
-                                <div className="flex items-center gap-2 text-[10.5px] text-slate-500 flex-wrap">
-                                  {item.fecha_limite && <span>📅 {formatFechaAR(item.fecha_limite)}</span>}
+                                <div className="flex items-center gap-2 text-[10.5px] text-slate-600 flex-wrap">
+                                  {item.fecha_limite && (() => {
+                                    const cd = getEisenhowerCountdown(item.fecha_limite);
+                                    return (
+                                      <span className="inline-flex items-center gap-1 font-semibold">
+                                        <span>📅 {formatFechaAR(item.fecha_limite)}</span>
+                                        {cd && (
+                                          <span className={`px-1.5 py-0.2 rounded border text-[9.5px] font-bold ${cd.cls}`}>
+                                            {cd.paren}
+                                          </span>
+                                        )}
+                                      </span>
+                                    );
+                                  })()}
                                   {item.responsable && <span>👤 {item.responsable}</span>}
                                 </div>
                               </div>
