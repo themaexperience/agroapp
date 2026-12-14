@@ -415,6 +415,24 @@ export default function SiembrasView({
     } catch {}
   }, [drawerOpen, form]);
 
+  // Cierre rápido con tecla Escape (cierra primero el modal superior activo)
+  useEffect(() => {
+    if (!showPasteGeminiModal && !drawerOpen && fichaSiembraId == null) return;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (showPasteGeminiModal) {
+        setShowPasteGeminiModal(false);
+      } else if (drawerOpen) {
+        handleRequestCloseModal();
+      } else if (fichaSiembraId != null) {
+        setFichaSiembraId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showPasteGeminiModal, drawerOpen, fichaSiembraId, form, initialFormSnapshot, saving]);
+
   // Campañas disponibles dinámicas
   const campanasDisponibles = useMemo(() => {
     const set = new Set(['2026/2027']);
@@ -1999,88 +2017,93 @@ export default function SiembrasView({
         {fichaData && (
           <div className="fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
             <div className="bg-white w-full max-w-4xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
-              {/* Encabezado de Ficha */}
-              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-                    <Sprout className="w-5 h-5" />
+              {/* Encabezado de Ficha (× anclado arriba a la derecha) */}
+              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/70 flex items-start justify-between gap-4 shrink-0">
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <Sprout className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-black text-slate-900 truncate">
+                          Orden de Siembra — {fichaData.siembra.cultivo_variedad}
+                        </h2>
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${getEstadoBadgeClass(
+                            fichaData.estadoNorm
+                          )}`}
+                        >
+                          {fichaData.estadoNorm}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
+                          {fichaData.tipoRecurso}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-700 font-semibold mt-1">
+                        {(fichaData.lotesAsignados || []).length > 0
+                          ? (fichaData.lotesAsignados || [])
+                              .map(
+                                (l) =>
+                                  `Potrero ${l.potrero_numero} (${Number(l.hectareas_sembradas || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha)`
+                              )
+                              .join(' · ')
+                          : `Potrero ${fichaData.siembra.potrero_numero} (${fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha)`}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-medium mt-0.5 flex flex-wrap items-center gap-2">
+                        <span>
+                          <strong className="text-slate-800">{fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales</strong>
+                        </span>
+                        {fichaData.siembra.variedad_hibrido && (
+                          <span>· Var: {fichaData.siembra.variedad_hibrido}</span>
+                        )}
+                        <span>· Fecha: {formatFechaAR(fichaData.siembra.fecha)}</span>
+                        <span>· Campaña {fichaData.siembra.campana || '2026/2027'}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-black text-slate-900 truncate">
-                        Orden de Siembra — {fichaData.siembra.cultivo_variedad}
-                      </h2>
-                      <span
-                        className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${getEstadoBadgeClass(
-                          fichaData.estadoNorm
-                        )}`}
-                      >
-                        {fichaData.estadoNorm}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
-                        {fichaData.tipoRecurso}
-                      </span>
-                    </div>
-                    <div className="text-xs text-slate-700 font-semibold mt-1">
-                      {(fichaData.lotesAsignados || []).length > 0
-                        ? (fichaData.lotesAsignados || [])
-                            .map(
-                              (l) =>
-                                `Potrero ${l.potrero_numero} (${Number(l.hectareas_sembradas || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha)`
-                            )
-                            .join(' · ')
-                        : `Potrero ${fichaData.siembra.potrero_numero} (${fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha)`}
-                    </div>
-                    <div className="text-[11px] text-slate-500 font-medium mt-0.5 flex flex-wrap items-center gap-2">
-                      <span>
-                        <strong className="text-slate-800">{fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales</strong>
-                      </span>
-                      {fichaData.siembra.variedad_hibrido && (
-                        <span>· Var: {fichaData.siembra.variedad_hibrido}</span>
-                      )}
-                      <span>· Fecha: {formatFechaAR(fichaData.siembra.fecha)}</span>
-                      <span>· Campaña {fichaData.siembra.campana || '2026/2027'}</span>
-                    </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyFichaWhatsApp}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Copiar Orden para WhatsApp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintFicha}
+                      className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-600" />
+                      <span>Descargar PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = fichaData.siembra;
+                        setFichaSiembraId(null);
+                        openEditDrawer(target);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Editar</span>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleCopyFichaWhatsApp}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Copiar Orden para WhatsApp</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintFicha}
-                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-slate-600" />
-                    <span>Descargar PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = fichaData.siembra;
-                      setFichaSiembraId(null);
-                      openEditDrawer(target);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Editar</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFichaSiembraId(null)}
-                    className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setFichaSiembraId(null)}
+                  aria-label="Cerrar"
+                  title="Cerrar (Esc)"
+                  className="w-9 h-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer shrink-0 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Selector de Pestañas (Presupuesto Invertido solo en Modo Gestión) */}
@@ -2479,16 +2502,17 @@ export default function SiembrasView({
                     <Copy className="w-3.5 h-3.5 text-slate-600" />
                     <span>✨ Copiar Molde para Gemini</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleRequestCloseModal}
-                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    title="Cerrar formulario"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleRequestCloseModal}
+                  aria-label="Cerrar"
+                  title="Cerrar formulario (Esc)"
+                  className="w-9 h-9 flex items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer shrink-0 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Formulario 4 Bloques Lógicos con Scroll */}
