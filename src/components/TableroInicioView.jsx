@@ -1454,12 +1454,12 @@ export default function TableroInicioView({
               <Tags className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>
+          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap overflow-hidden text-ellipsis">
+            <span className="truncate">
               <strong>{rodeos.length} rodeos</strong> (978 vacas · 784 tern.)
             </span>
-            <span className="text-slate-400">·</span>
-            <span className="font-semibold text-slate-800">
+            <span className="text-slate-400 shrink-0">·</span>
+            <span className="font-semibold text-slate-800 shrink-0">
               {animalesActivos.length} caravanas
             </span>
           </div>

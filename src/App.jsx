@@ -56,6 +56,8 @@ import TareasCampoView from './components/TareasCampoView';
 import BitacoraMovimientosView from './components/BitacoraMovimientosView';
 import InsumosReservasView from './components/InsumosReservasView';
 import CopilotoSanJoseDrawer from './components/CopilotoSanJoseDrawer';
+
+const ENABLE_GLOBAL_COPILOT = false;
 import CuadrillaPlannerModal from './components/CuadrillaPlannerModal';
 import SystemSnapshotsModal from './components/SystemSnapshotsModal';
 import ConfirmDialog from './components/ConfirmDialog';
@@ -1155,7 +1157,7 @@ export default function App() {
   // Atajos de teclado globales: Ctrl+K / Cmd+K (Copiloto IA) y Ctrl+J / Cmd+J (Carga Rápida)
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (ENABLE_GLOBAL_COPILOT && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowCopilotoModal((prev) => !prev);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
@@ -2389,18 +2391,20 @@ export default function App() {
             </div>
 
             {/* 5. BOTÓN COPILOTO IA */}
-            <button
-              type="button"
-              onClick={() => openModal('copiloto')}
-              className="h-8 px-3 rounded-xl bg-purple-950 hover:bg-purple-900 text-purple-200 border border-purple-700 text-xs font-bold shadow-xs transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
-              title="Abrir Copiloto IA San José (Atajo: Ctrl + K / Cmd + K)"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>Copiloto IA</span>
-              <kbd className="hidden xl:inline text-[9px] bg-purple-900/80 text-purple-300 px-1 py-0.5 rounded border border-purple-700/60 font-mono">
-                Ctrl K
-              </kbd>
-            </button>
+            {ENABLE_GLOBAL_COPILOT && (
+              <button
+                type="button"
+                onClick={() => openModal('copiloto')}
+                className="h-8 px-3 rounded-xl bg-purple-950 hover:bg-purple-900 text-purple-200 border border-purple-700 text-xs font-bold shadow-xs transition whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer active:scale-95"
+                title="Abrir Copiloto IA San José (Atajo: Ctrl + K / Cmd + K)"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>Copiloto IA</span>
+                <kbd className="hidden xl:inline text-[9px] bg-purple-900/80 text-purple-300 px-1 py-0.5 rounded border border-purple-700/60 font-mono">
+                  Ctrl K
+                </kbd>
+              </button>
+            )}
           </div>
         </header>
 
@@ -2887,7 +2891,7 @@ export default function App() {
       )}
 
       {/* MODAL / SLIDE-OVER: COPILOTO OPERATIVO SAN JOSÉ (GEMINI IA) */}
-      {showCopilotoModal && (
+      {ENABLE_GLOBAL_COPILOT && showCopilotoModal && (
         <CopilotoSanJoseDrawer
           isOpen={true}
           initialTab={copilotoInitialTab}
@@ -2960,7 +2964,7 @@ export default function App() {
       )}
 
       {/* GLOBO FLOTANTE MINI (FAB) COPILOTO IA EN CELULAR (< 768px) */}
-      {!showCopilotoModal && (
+      {ENABLE_GLOBAL_COPILOT && !showCopilotoModal && (
         <button
           type="button"
           onClick={() => openModal('copiloto')}
