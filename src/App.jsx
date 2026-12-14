@@ -2642,6 +2642,7 @@ export default function App() {
           {activeTab === 'tareas' && (
             <TareasCampoView
               tareas={tareas}
+              eventosSanitarios={eventosSanitarios}
               potreros={potreros}
               rodeos={rodeos}
               infraestructura={infraestructura}

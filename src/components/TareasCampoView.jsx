@@ -100,6 +100,7 @@ export const LABORES_VETERINARIAS = [
 
 export default function TareasCampoView({
   tareas = [],
+  eventosSanitarios = [],
   potreros = [],
   rodeos = [],
   infraestructura = [],
@@ -315,8 +316,53 @@ export default function TareasCampoView({
   }, [tareas, filterTipoRegistro]);
 
   // Filtrado de Tareas
+  // Unificar tareas_campo + eventos operativos legacy en eventos_sanitarios (sin duplicar)
+  const tareasUnificadas = useMemo(() => {
+    const existingKeys = new Set(
+      (tareas || []).map(
+        (t) => `${String(t.titulo || '').trim().toLowerCase()}|${String(t.fecha_limite || '').slice(0, 10)}`
+      )
+    );
+    const legacyOps = (eventosSanitarios || [])
+      .filter((ev) => {
+        const tipoStr = String(ev.tipo || '').toLowerCase();
+        return (
+          tipoStr.includes('tarea') ||
+          tipoStr.includes('mantenimiento') ||
+          tipoStr.includes('proveedor') ||
+          tipoStr.includes('gesti') ||
+          tipoStr.includes('vencimiento') ||
+          tipoStr.includes('pago') ||
+          tipoStr.includes('admin')
+        );
+      })
+      .map((ev) => {
+        const titulo = ev.nombre_protocolo || ev.titulo || ev.tipo || 'Evento Operativo';
+        const fechaLim = String(ev.fecha_programada || ev.fecha || '').slice(0, 10) || null;
+        const key = `${titulo.trim().toLowerCase()}|${fechaLim || ''}`;
+        if (existingKeys.has(key)) return null;
+        const isGestion = /gesti|vencimiento|pago|admin/i.test(String(ev.tipo || ''));
+        return {
+          id: `san-legacy-${ev.id}`,
+          _source: 'sanidad_legacy',
+          _legacyId: ev.id,
+          titulo,
+          categoria: isGestion ? 'Gestión & Decisiones' : 'Campo & Mantenimiento',
+          fecha_limite: fechaLim,
+          responsable: ev.rodeo_aplicado || 'Admin',
+          prioridad: 'Media',
+          completada: Boolean(ev.realizado),
+          estado: ev.realizado ? 'completada' : 'pendiente',
+          observaciones: `[Tipo: ${isGestion ? 'Gestión & Decisiones' : 'Campo & Mantenimiento'}]${ev.observaciones ? ` ${ev.observaciones}` : ''}`,
+        };
+      })
+      .filter(Boolean);
+
+    return [...(tareas || []), ...legacyOps];
+  }, [tareas, eventosSanitarios]);
+
   const tareasFiltradas = useMemo(() => {
-    return tareas.filter((t) => {
+    return tareasUnificadas.filter((t) => {
       const est = getTareaEstado(t);
       if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
       if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
@@ -857,16 +903,24 @@ export default function TareasCampoView({
         ? fechaOperacion || new Date().toISOString().slice(0, 10)
         : null;
 
-      const { error } = await supabase
-        .from('tareas_campo')
-        .update({
-          estado: nuevoEstado,
-          completada: isCompletada,
-          fecha_completada: fechaComp,
-        })
-        .eq('id', t.id);
+      if (t._source === 'sanidad_legacy' && t._legacyId != null) {
+        const { error: errLeg } = await supabase
+          .from('eventos_sanitarios')
+          .update({ realizado: isCompletada })
+          .eq('id', t._legacyId);
+        if (errLeg) throw errLeg;
+      } else {
+        const { error } = await supabase
+          .from('tareas_campo')
+          .update({
+            estado: nuevoEstado,
+            completada: isCompletada,
+            fecha_completada: fechaComp,
+          })
+          .eq('id', t.id);
 
-      if (error) throw error;
+        if (error) throw error;
+      }
 
       const msgs = {
         en_curso: `Tarea "${t.titulo}" marcada como 🚧 En Curso.`,
@@ -952,8 +1006,16 @@ export default function TareasCampoView({
     });
     if (!ok) return;
     try {
-      const { error } = await supabase.from('tareas_campo').delete().eq('id', t.id);
-      if (error) throw error;
+      if (t._source === 'sanidad_legacy' && t._legacyId != null) {
+        const { error: errLeg } = await supabase
+          .from('eventos_sanitarios')
+          .delete()
+          .eq('id', t._legacyId);
+        if (errLeg) throw errLeg;
+      } else {
+        const { error } = await supabase.from('tareas_campo').delete().eq('id', t.id);
+        if (error) throw error;
+      }
       notify?.('Tarea eliminada correctamente.');
       await onRefresh?.();
     } catch (err) {
