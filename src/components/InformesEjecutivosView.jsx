@@ -52,6 +52,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import SimuladorEscenariosPanel from './SimuladorEscenariosPanel.jsx';
+import CopilotoEjecutivoChat from './CopilotoEjecutivoChat.jsx';
 import {
   formatFechaAR,
   getCampanaProductiva,
@@ -130,6 +131,7 @@ export default function InformesEjecutivosView({
   movimientosInsumos = [],
   maquinaria = [],
   tareas = [],
+  eventosSanitarios = [],
   fechaOperacion,
   dolarRef = DEFAULT_DOLAR_VENTA,
   preciosHacienda = null,
@@ -3086,164 +3088,20 @@ Datos en vivo de San José:
       )}
 
       {/* ==================================================================== */}
-      {/* SOLAPA 3: MESA DE DECISIONES IA (CONSULTA ESTRATÉGICA CUADRUPLE)      */}
+      {/* SOLAPA 3: COPILOTO ESTRATÉGICO IA (CHAT ÚNICO CON DATOS REALES)      */}
       {/* ==================================================================== */}
       {activeSubTab === 'mesa_ia' && (
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-purple-50 text-purple-700 border border-purple-200">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-extrabold text-slate-950 flex items-center gap-2">
-                Mesa de Decisiones IA — Copiloto Bajo Demanda
-                <span className="text-[10px] font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
-                  4 Perspectivas · Sin auto-consumo
-                </span>
-              </h3>
-              <p className="text-xs text-slate-600">
-                Veterinario · Ingeniero Agrónomo · Encargado de Campo · Empresario Agropecuario
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* 3 Botones de Diagnóstico Rápido en 1 clic */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {[
-            {
-              id: 'auditoria_rodeos',
-              label: 'Auditoría de Rodeos y Carga',
-              desc: 'Preñez, parición, relación toro/vientre y carga EV/ha',
-              query:
-                'Hacé una auditoría concisa de los rodeos actuales: evaluá preñez, parición, relación toro/vientre y carga EV/ha por potrero. Señalá los 3 desvíos o acciones prioritarias.',
-            },
-            {
-              id: 'radiografia_economica',
-              label: 'Radiografía Económica y Equilibrio',
-              desc: 'Estructura, punto de equilibrio en cabezas y margen ARS/USD',
-              query:
-                'Analizá la radiografía económica actual del establecimiento: estructura de gastos, punto de equilibrio en cabezas y margen neto actual en ARS y USD. Qué ajustar primero.',
-            },
-            {
-              id: 'prioridades_30d',
-              label: 'Prioridades Operativas Próximos 30 Días',
-              desc: 'Cruce de vencimientos sanitarios, lluvias y siembras',
-              query:
-                'Cruzá los vencimientos sanitarios, las lluvias acumuladas y el estado de siembras/potreros para armar las 3 prioridades operativas concretas de los próximos 30 días.',
-            },
-          ].map((btn) => (
-            <button
-              key={btn.id}
-              type="button"
-              disabled={consultandoIA}
-              onClick={() => {
-                setIaQuery(btn.query);
-                handleConsultarMesaIA(btn.query);
-              }}
-              className="p-3.5 rounded-xl bg-slate-50 hover:bg-purple-50/70 border border-slate-200 hover:border-purple-300 text-left transition cursor-pointer disabled:opacity-50 space-y-1"
-            >
-              <div className="text-xs font-extrabold text-slate-950 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-purple-700 shrink-0" />
-                <span>{btn.label}</span>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-snug">{btn.desc}</p>
-            </button>
-          ))}
-        </div>
-
-        {/* Pregunta puntual al Copiloto */}
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            value={iaQuery}
-            onChange={(e) => setIaQuery(e.target.value)}
-            placeholder="Planteá una pregunta puntual sobre el establecimiento (rodeos, ventas, pasturas, sanidad)..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleConsultarMesaIA();
-            }}
-          />
-          <button
-            type="button"
-            disabled={consultandoIA || !iaQuery.trim()}
-            onClick={() => handleConsultarMesaIA()}
-            className="px-4 py-2.5 rounded-xl bg-purple-900 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-40"
-          >
-            <Send className="w-4 h-4" />
-            <span>{consultandoIA ? 'Evaluando...' : 'Consultar Mesa'}</span>
-          </button>
-        </div>
-
-        {/* Dictamen Generado */}
-        {iaDossier && (
-          <div className="mt-4 p-4 rounded-xl bg-slate-800/90 border border-emerald-500/60 space-y-3 animate-in fade-in">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-700">
-              <span className="text-xs font-black text-emerald-300 uppercase tracking-wider">
-                Dictamen Consensuado del Comité
-              </span>
-              <button
-                type="button"
-                onClick={() => setIaDossier(null)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="text-xs text-slate-200 font-medium italic">
-              "{iaDossier.resumen_ejecutivo}"
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-900/80 border border-sky-800/60">
-                <div className="font-extrabold text-sky-300 flex items-center gap-1.5 mb-1">
-                  🩺 Dr. Veterinario Sanitario:
-                </div>
-                <div className="text-slate-300 text-[11px] leading-relaxed">
-                  {iaDossier.veterinario}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-slate-900/80 border border-emerald-800/60">
-                <div className="font-extrabold text-emerald-300 flex items-center gap-1.5 mb-1">
-                  🌾 Ing. Agrónomo Forrajero:
-                </div>
-                <div className="text-slate-300 text-[11px] leading-relaxed">
-                  {iaDossier.agronomo}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-slate-900/80 border border-amber-800/60">
-                <div className="font-extrabold text-amber-300 flex items-center gap-1.5 mb-1">
-                  🤠 Encargado de Campo:
-                </div>
-                <div className="text-slate-300 text-[11px] leading-relaxed">
-                  {iaDossier.encargado}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-slate-900/80 border border-purple-800/60">
-                <div className="font-extrabold text-purple-300 flex items-center gap-1.5 mb-1">
-                  💼 Empresario Agropecuario:
-                </div>
-                <div className="text-slate-300 text-[11px] leading-relaxed">
-                  {iaDossier.empresario}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3 rounded-lg bg-emerald-950 border border-emerald-600/80 text-xs">
-              <span className="font-black text-emerald-200 uppercase tracking-wider block mb-1">
-                ✓ Plan de Acción Recomendado:
-              </span>
-              <div className="text-white text-[11px] leading-relaxed whitespace-pre-wrap">
-                {iaDossier.consenso_final}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+        <CopilotoEjecutivoChat
+          gastos={gastos}
+          ventas={ventas}
+          laboresSiembras={laboresSiembras}
+          rodeos={rodeos}
+          potreros={potreros}
+          eventosSanitarios={eventosSanitarios}
+          registrosLluvias={registrosLluvias}
+          dolarRef={dolarRef}
+          notify={notify}
+        />
       )}
 
       {/* ==================================================================== */}
