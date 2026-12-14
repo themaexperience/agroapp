@@ -5,6 +5,29 @@
 
 export const DEFAULT_DOLAR_VENTA = 1600;
 
+/**
+ * Parsea cualquier valor (incluyendo strings con coma decimal o vacíos) de forma segura.
+ * Nunca devuelve NaN ni Infinity.
+ */
+export function safeNum(val, fallback = 0) {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+  const cleaned = String(val).trim().replace(/\s+/g, '').replace(',', '.');
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/**
+ * División segura anti-NaN y anti-Infinity (protege contra división por cero).
+ */
+export function safeDiv(numerator, denominator, fallback = 0) {
+  const num = safeNum(numerator, 0);
+  const den = safeNum(denominator, 0);
+  if (den === 0) return fallback;
+  const res = num / den;
+  return Number.isFinite(res) ? res : fallback;
+}
+
 export const DEFAULT_MAG_ARS = {
   ternero_kg_ars: 6300,
   novillito_kg_ars: 4400,
@@ -28,10 +51,10 @@ export const PESOS_PROMEDIO_CATEGORIA_KG = {
  * Resuelve un tipo de cambio Dólar Venta válido (> 100 ARS/USD para evitar errores de carga).
  */
 export function resolveDolarVenta(cotizacionFecha, dolarBarra = DEFAULT_DOLAR_VENTA) {
-  const tcFecha = Number(cotizacionFecha);
-  if (Number.isFinite(tcFecha) && tcFecha > 100) return tcFecha;
-  const tcBarra = Number(dolarBarra);
-  if (Number.isFinite(tcBarra) && tcBarra > 100) return tcBarra;
+  const tcFecha = safeNum(cotizacionFecha, 0);
+  if (tcFecha > 100) return tcFecha;
+  const tcBarra = safeNum(dolarBarra, 0);
+  if (tcBarra > 100) return tcBarra;
   return DEFAULT_DOLAR_VENTA;
 }
 
@@ -448,6 +471,8 @@ export default {
   DEFAULT_DOLAR_VENTA,
   DEFAULT_MAG_ARS,
   PESOS_PROMEDIO_CATEGORIA_KG,
+  safeNum,
+  safeDiv,
   resolveDolarVenta,
   toUSD,
   getMagPricesUSD,

@@ -834,11 +834,11 @@ export default function VentasView({
         }
       }
 
-      // 2. Trazabilidad de Caravanas vendidas (si se ingresaron)
+      // 2. Trazabilidad de Caravanas vendidas (solo si el usuario confirmó explícitamente descontar stock/caravanas)
       const caravanasList = parsePastedCaravanas(manualForm.caravanas_vendidas);
       let descuentoPorCaravanasAplicado = false;
 
-      if (caravanasList.length > 0) {
+      if (manualForm.descontar_stock && caravanasList.length > 0) {
         const animalesByCode = new Map(
           (animales || []).map((a) => [String(a.caravana || '').trim().toUpperCase(), a])
         );

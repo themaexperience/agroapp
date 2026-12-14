@@ -37,6 +37,8 @@ import { supabase } from '../lib/supabase';
 import { formatFechaAR, confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
 import { obtenerDolarBlueEnVivo, formatDolarDateTime } from '../lib/dolarService.js';
 import {
+  safeNum,
+  safeDiv,
   resolveDolarVenta,
   getGastoUsd,
   getSiembraCostoUsd,
@@ -657,8 +659,8 @@ export default function CostosFinanzasView({
 
   // Cálculos automáticos en vivo del formulario de Gasto
   const gastoPreview = useMemo(() => {
-    const orig = parseFloat(gastoForm.monto_original) || 0;
-    const tc = parseFloat(gastoForm.tipo_cambio) || tcDefault;
+    const orig = safeNum(gastoForm.monto_original, 0);
+    const tc = resolveDolarVenta(gastoForm.tipo_cambio, tcDefault);
     if (gastoForm.moneda_carga === 'USD') {
       return {
         ars: orig * tc,
@@ -667,23 +669,23 @@ export default function CostosFinanzasView({
     }
     return {
       ars: orig,
-      usd: tc > 0 ? orig / tc : 0,
+      usd: safeDiv(orig, tc, 0),
     };
   }, [gastoForm.monto_original, gastoForm.moneda_carga, gastoForm.tipo_cambio, tcDefault]);
 
   // Cálculos automáticos en vivo del formulario de Venta
   const ventaPreview = useMemo(() => {
-    const cab = parseInt(ventaForm.cantidad_cabezas, 10) || 0;
-    const kgTot = parseFloat(ventaForm.kilos_totales) || 0;
-    const precioKg = parseFloat(ventaForm.precio_kg) || 0;
-    const tc = parseFloat(ventaForm.tipo_cambio) || tcDefault;
-    const gastosCom = parseFloat(ventaForm.gastos_comercializacion_ars) || 0;
+    const cab = Math.trunc(safeNum(ventaForm.cantidad_cabezas, 0));
+    const kgTot = safeNum(ventaForm.kilos_totales, 0);
+    const precioKg = safeNum(ventaForm.precio_kg, 0);
+    const tc = resolveDolarVenta(ventaForm.tipo_cambio, tcDefault);
+    const gastosCom = safeNum(ventaForm.gastos_comercializacion_ars, 0);
 
     const brutoOrig = kgTot * precioKg;
     const brutoArs = ventaForm.moneda_carga === 'USD' ? brutoOrig * tc : brutoOrig;
     const netoArs = Math.max(0, brutoArs - gastosCom);
-    const netoUsd = tc > 0 ? netoArs / tc : 0;
-    const kgPorCab = cab > 0 ? kgTot / cab : 0;
+    const netoUsd = safeDiv(netoArs, tc, 0);
+    const kgPorCab = safeDiv(kgTot, cab, 0);
 
     return {
       brutoArs,
@@ -837,17 +839,14 @@ export default function CostosFinanzasView({
   ]);
 
   const simuladorEquilibrio = useMemo(() => {
-    const peso = Number(simPesoMixKg) || 0;
-    const precioKg = Number(simPrecioNetoKgArs) || 0;
+    const peso = safeNum(simPesoMixKg, 0);
+    const precioKg = safeNum(simPrecioNetoKgArs, 0);
     const valorPorAnimalArs = peso * precioKg;
     const cabezasNecesarias =
       valorPorAnimalArs > 0 && resumenFinanciero.gastoTotalArs > 0
-        ? Math.ceil(resumenFinanciero.gastoTotalArs / valorPorAnimalArs)
+        ? Math.ceil(safeDiv(resumenFinanciero.gastoTotalArs, valorPorAnimalArs, 0))
         : 0;
-    const pctRodeoActivo =
-      totalCabezasActivas > 0
-        ? Math.round((cabezasNecesarias / totalCabezasActivas) * 1000) / 10
-        : 0;
+    const pctRodeoActivo = Math.round(safeDiv(cabezasNecesarias, totalCabezasActivas, 0) * 1000) / 10;
     return {
       valorPorAnimalArs: Math.round(valorPorAnimalArs),
       cabezasNecesarias,
