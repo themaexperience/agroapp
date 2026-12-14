@@ -15,6 +15,7 @@ import {
   Scale,
   ArrowRight,
   Filter,
+  Search,
   Sparkles,
   Building,
   FileText,
