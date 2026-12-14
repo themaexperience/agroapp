@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   LayoutDashboard,
   Map,
@@ -44,17 +44,17 @@ import { resolveDolarVenta } from './utils/valuationEngine.js';
 import { consultarPreciosHaciendaWebIA } from './lib/geminiService.js';
 import LoginView from './components/LoginView';
 import TableroInicioView from './components/TableroInicioView';
-const MapaPotrerosView = lazy(() => import('./components/MapaPotrerosView'));
+import MapaPotrerosView from './components/MapaPotrerosView';
 import RodeosCaravanasView, { calcResumenRodeosOficial } from './components/RodeosCaravanasView';
-const InformesEjecutivosView = lazy(() => import('./components/InformesEjecutivosView'));
-const CalendarioSanitarioView = lazy(() => import('./components/CalendarioSanitarioView'));
-const SiembrasView = lazy(() => import('./components/SiembrasView'));
-const CostosFinanzasView = lazy(() => import('./components/CostosFinanzasView'));
-const VentasView = lazy(() => import('./components/VentasView'));
-const MaquinariaTallerView = lazy(() => import('./components/MaquinariaTallerView'));
-const TareasCampoView = lazy(() => import('./components/TareasCampoView'));
-const BitacoraMovimientosView = lazy(() => import('./components/BitacoraMovimientosView'));
-const InsumosReservasView = lazy(() => import('./components/InsumosReservasView'));
+import InformesEjecutivosView from './components/InformesEjecutivosView';
+import CalendarioSanitarioView from './components/CalendarioSanitarioView';
+import SiembrasView from './components/SiembrasView';
+import CostosFinanzasView from './components/CostosFinanzasView';
+import VentasView from './components/VentasView';
+import MaquinariaTallerView from './components/MaquinariaTallerView';
+import TareasCampoView from './components/TareasCampoView';
+import BitacoraMovimientosView from './components/BitacoraMovimientosView';
+import InsumosReservasView from './components/InsumosReservasView';
 import CopilotoSanJoseDrawer from './components/CopilotoSanJoseDrawer';
 
 const ENABLE_GLOBAL_COPILOT = false;
@@ -2385,7 +2385,6 @@ export default function App() {
         )}
 
         <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-8 pt-4 pb-24 sm:pt-6 sm:pb-24 space-y-6">
-          <Suspense fallback={<div className="p-8 text-sm text-slate-500">Cargando módulo...</div>}>
           {syncError && (
             <div className="bg-red-50 border border-red-300 text-red-900 rounded-xl p-4 text-xs flex items-center justify-between">
               <div>
@@ -2720,7 +2719,6 @@ export default function App() {
               isAdmin={appMode === 'admin'}
             />
           )}
-          </Suspense>
         </main>
       </div>
 
