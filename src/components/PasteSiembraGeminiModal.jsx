@@ -9,7 +9,7 @@ A partir de los audios, fotos, PDFs, presupuestos o notas que te paso a continua
 CULTIVO: [Nombre del cultivo o pastura, ej: Raigrás Anual]
 VARIEDAD: [Variedad o híbrido, o vacío]
 TIPO: [Verdeo Anual | Verdeo Estival | Pastura Perenne | Grano/Silaje]
-MODALIDAD: [Siembra | Promoción]
+MODALIDAD: [Siembra | Promoción | Manejo / Refertilización]
 CAMPANA: [Ej: 2026/2027]
 FECHA: [YYYY-MM-DD]
 ESTADO: [Planificada | Sembrada | Emergida | En Pastoreo]
@@ -264,7 +264,11 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
     cultivo: fields.CULTIVO || '',
     variedad: fields.VARIEDAD || '',
     tipo_recurso: fields.TIPO || 'Verdeo Anual',
-    modalidad_agronomica: /promoci[oó]n/i.test(fields.MODALIDAD || fields.CULTIVO || '') ? 'Promoción' : 'Siembra',
+    modalidad_agronomica: /refertiliz|manejo/i.test(fields.MODALIDAD || fields.CULTIVO || '')
+      ? 'Manejo / Refertilización'
+      : /promoci[oó]n/i.test(fields.MODALIDAD || fields.CULTIVO || '')
+        ? 'Promoción'
+        : 'Siembra',
     campana: fields.CAMPANA || '2026/2027',
     fecha: fields.FECHA || '',
     estado: fields.ESTADO || 'Planificada',

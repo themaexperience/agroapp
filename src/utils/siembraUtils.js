@@ -124,10 +124,16 @@ export function parseSiembraData(siembra, potrerosList = []) {
   const modRaw =
     multiObj?.modalidad_agronomica ||
     siembra?.modalidad_agronomica ||
-    (/promoci[oó]n|regeneraci[oó]n/i.test(`${siembra?.cultivo_variedad || ''} ${obsRaw}`)
+    (/refertiliz|manejo|maleza|limpieza/i.test(`${siembra?.cultivo_variedad || ''} ${obsRaw}`)
+      ? 'Manejo / Refertilización'
+      : /promoci[oó]n|regeneraci[oó]n/i.test(`${siembra?.cultivo_variedad || ''} ${obsRaw}`)
+        ? 'Promoción'
+        : 'Siembra');
+  const modalidadAgronomica = /refertiliz|manejo/i.test(String(modRaw))
+    ? 'Manejo / Refertilización'
+    : /promoci[oó]n/i.test(String(modRaw))
       ? 'Promoción'
-      : 'Siembra');
-  const modalidadAgronomica = /promoci[oó]n/i.test(String(modRaw)) ? 'Promoción' : 'Siembra';
+      : 'Siembra';
 
   return {
     lotesAsignados,
@@ -142,6 +148,18 @@ export function parseSiembraData(siembra, potrerosList = []) {
     equipo,
     notasLimpias,
   };
+}
+
+export function getRecordatorioManejoCultivo(cultivo = '', modalidad = 'Siembra', tipoRecurso = '') {
+  const txt = `${cultivo} ${modalidad} ${tipoRecurso}`.toLowerCase();
+  if (/sorgo/.test(txt)) return 'Entrada ≥ 70 cm · Pastoreo rotativo';
+  if (/promoci[oó]n/.test(txt) && /raigr[aá]s/.test(txt)) {
+    return 'Clausura hasta Abril · Bloques de Magnesio al entrar';
+  }
+  if (/pastura|perenne|agropiro|festuca|lotus|alfalfa/.test(txt)) {
+    return 'Pastoreo liviano de macollaje · No talar';
+  }
+  return '';
 }
 
 export default parseSiembraData;

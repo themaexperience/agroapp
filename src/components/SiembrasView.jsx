@@ -37,7 +37,7 @@ import {
   encodeSiembraVentanaObs,
 } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, getSiembraCostoUsd } from '../utils/valuationEngine';
-import { parseSiembraData } from '../utils/siembraUtils.js';
+import { parseSiembraData, getRecordatorioManejoCultivo } from '../utils/siembraUtils.js';
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
@@ -545,24 +545,27 @@ export default function SiembrasView({
       const resumen = calcResumenEconomicoSiembra(s, ha);
       const est = normalizarEstadoSiembra(s.estado);
 
-      totalHa += ha;
-      if (
-        meta.tipo_recurso === 'Pastura Perenne' ||
-        clasificarRecursoForrajero(s.cultivo_variedad, s.variedad_hibrido) === 'perenne'
-      ) {
-        haPasturas += ha;
-      } else {
-        haVerdeos += ha;
+      const esManejoRefert = meta.modalidad_agronomica === 'Manejo / Refertilización';
+      if (!esManejoRefert) {
+        totalHa += ha;
+        if (
+          meta.tipo_recurso === 'Pastura Perenne' ||
+          clasificarRecursoForrajero(s.cultivo_variedad, s.variedad_hibrido) === 'perenne'
+        ) {
+          haPasturas += ha;
+        } else {
+          haVerdeos += ha;
+        }
+
+        const esEstival =
+          meta.tipo_recurso === 'Verdeo Estival' ||
+          /sorgo|ma[ií]z|moha|soja|girasol/i.test(`${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''}`);
+        if (esEstival) haEstivales += ha;
+        else haInviernoPerennes += ha;
+
+        if (meta.modalidad_agronomica === 'Promoción') haPromocionesMod += ha;
+        else haSiembrasMod += ha;
       }
-
-      const esEstival =
-        meta.tipo_recurso === 'Verdeo Estival' ||
-        /sorgo|ma[ií]z|moha|soja|girasol/i.test(`${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''}`);
-      if (esEstival) haEstivales += ha;
-      else haInviernoPerennes += ha;
-
-      if (meta.modalidad_agronomica === 'Promoción') haPromocionesMod += ha;
-      else haSiembrasMod += ha;
 
       if (porEstado[est] !== undefined) porEstado[est] += 1;
 
@@ -2260,13 +2263,32 @@ export default function SiembrasView({
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${
-                            multiMeta.modalidad_agronomica === 'Promoción'
-                              ? 'bg-lime-50 border-lime-300 text-lime-900'
-                              : 'bg-emerald-900/10 border-emerald-700/20 text-emerald-950'
+                            multiMeta.modalidad_agronomica === 'Manejo / Refertilización'
+                              ? 'bg-sky-50 border-sky-300 text-sky-900'
+                              : multiMeta.modalidad_agronomica === 'Promoción'
+                                ? 'bg-lime-50 border-lime-300 text-lime-900'
+                                : 'bg-emerald-900/10 border-emerald-700/20 text-emerald-950'
                           }`}
                         >
-                          {multiMeta.modalidad_agronomica === 'Promoción' ? '🌿 Promoción' : '🌱 Siembra'}
+                          {multiMeta.modalidad_agronomica === 'Manejo / Refertilización'
+                            ? '🧪 Manejo / Refert.'
+                            : multiMeta.modalidad_agronomica === 'Promoción'
+                              ? '🌿 Promoción'
+                              : '🌱 Siembra'}
                         </span>
+                        {(() => {
+                          const recTxt = getRecordatorioManejoCultivo(
+                            s.cultivo_variedad,
+                            multiMeta.modalidad_agronomica,
+                            multiMeta.tipo_recurso
+                          );
+                          if (!recTxt) return null;
+                          return (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900">
+                              💡 {recTxt}
+                            </span>
+                          );
+                        })()}
                         <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">
                           {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales
                         </span>
