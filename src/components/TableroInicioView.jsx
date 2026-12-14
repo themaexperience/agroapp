@@ -1005,7 +1005,7 @@ export default function TableroInicioView({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowAvisosPopover(false)}
                 />
-                <div className="fixed inset-x-3 top-16 md:absolute md:inset-x-auto md:right-0 md:top-auto md:mt-2 w-auto md:w-96 max-w-full max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-[360px] sm:w-[400px] max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
                       🔔 Avisos & Decisiones Activas
@@ -1031,11 +1031,11 @@ export default function TableroInicioView({
                             setShowAvisosPopover(false);
                             setQuickViewTarea(dec);
                           }}
-                          className="p-2.5 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 cursor-pointer transition"
+                          className="p-3 rounded-xl bg-rose-50/70 hover:bg-rose-50 border border-rose-200 flex items-start justify-between gap-3 cursor-pointer transition"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-black text-slate-900 truncate">{dec.titulo}</div>
-                            <span className="text-[10px] font-bold text-rose-700">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="text-xs font-bold text-slate-900 leading-snug">{dec.titulo}</div>
+                            <span className="text-[11px] font-semibold text-rose-700 block">
                               {dec._aging?.label} · {dec.fecha_limite ? formatFechaAR(dec.fecha_limite) : ''}
                             </span>
                           </div>
@@ -1045,7 +1045,8 @@ export default function TableroInicioView({
                               e.stopPropagation();
                               handleToggleQuickTarea(dec);
                             }}
-                            className="px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black shrink-0 cursor-pointer"
+                            className="w-7 h-7 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black flex items-center justify-center shrink-0 cursor-pointer"
+                            title="Marcar resuelta"
                           >
                             ✓
                           </button>

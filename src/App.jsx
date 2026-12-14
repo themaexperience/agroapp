@@ -1498,7 +1498,7 @@ export default function App() {
       )}
 
       {/* CABECERA MÓVIL STICKY REAL CON SOMBRA Y BACKDROP BLUR */}
-      <header className="md:hidden sticky top-0 z-40 w-full h-12 bg-slate-950/95 backdrop-blur-md text-white flex items-center justify-between px-3 shadow-md border-b border-slate-800 shrink-0">
+      <header className="lg:hidden sticky top-0 z-40 w-full h-12 bg-slate-950/95 backdrop-blur-md text-white flex items-center justify-between px-3 shadow-md border-b border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => openModal('menu')}
@@ -1528,7 +1528,7 @@ export default function App() {
       {/* DRAWER DESLIZANTE MÓVIL (z-[60] con backdrop semitransparente oscuro) */}
       {mobileMenuOpen && (
         <div
-          className="md:hidden fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex"
+          className="lg:hidden fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
@@ -1857,7 +1857,7 @@ export default function App() {
       )}
 
       {/* MENÚ LATERAL ESCRITORIO / TABLET (Compacto y escaneable) */}
-      <aside className="hidden md:flex md:w-56 xl:w-64 bg-white border-r border-slate-200/90 shrink-0 flex-col justify-between md:sticky md:top-0 md:h-screen z-40">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-white border-r border-slate-200/90 shrink-0 justify-between lg:sticky lg:top-0 lg:h-screen z-40">
         <div className="overflow-y-auto flex-1">
           <div className="p-3.5 border-b border-slate-100 flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
