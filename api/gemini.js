@@ -403,12 +403,18 @@ export default async function handler(req, res) {
       if (listRes.ok) {
         const listData = await listRes.json();
         const discovered = (listData.models || [])
-          .filter(
-            (m) =>
+          .filter((m) => {
+            const name = String(m.name || '').toLowerCase();
+            return (
               Array.isArray(m.supportedGenerationMethods) &&
               m.supportedGenerationMethods.includes('generateContent') &&
-              String(m.name || '').toLowerCase().includes('flash')
-          )
+              name.includes('flash') &&
+              !name.includes('tts') &&
+              !name.includes('audio') &&
+              !name.includes('image') &&
+              !name.includes('embedding')
+            );
+          })
           .map((m) => String(m.name).replace(/^models\//, ''))
           .filter((name) => !models.includes(name));
 

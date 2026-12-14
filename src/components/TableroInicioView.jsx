@@ -1458,6 +1458,7 @@ export default function TableroInicioView({
             <span>
               <strong>{rodeos.length} rodeos</strong> (978 vacas · 784 tern.)
             </span>
+            <span className="text-slate-400">·</span>
             <span className="font-semibold text-slate-800">
               {animalesActivos.length} caravanas
             </span>
