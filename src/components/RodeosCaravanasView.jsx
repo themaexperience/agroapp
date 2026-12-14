@@ -4243,7 +4243,7 @@ export default function RodeosCaravanasView({
       {/* MODAL CENTRADO FLOTANTE: MOVER RODEO DE POTRERO                      */}
       {/* ==================================================================== */}
       {moveRodeoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-emerald-700 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-emerald-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -4435,7 +4435,7 @@ export default function RodeosCaravanasView({
       {/* MODAL CENTRADO FLOTANTE: REGISTRAR SALIDA / MORTANDAD                */}
       {/* ==================================================================== */}
       {salidaRodeoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-red-600 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-red-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -4608,7 +4608,7 @@ export default function RodeosCaravanasView({
       {/* MODAL: FUSIÓN DE RODEOS (REINTEGRAR TROPAS APARTADAS)               */}
       {/* ==================================================================== */}
       {fusionModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-amber-600 shadow-2xl max-w-lg w-full overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-4 sm:p-5 bg-gradient-to-r from-amber-950 via-slate-900 to-amber-950 text-white flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
@@ -4796,7 +4796,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 1: REGISTRAR VENTA DE HACIENDA (DOBLE IMPACTO STOCK + FINANZAS)*/}
       {/* ==================================================================== */}
       {ventaModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-emerald-600 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-emerald-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -5030,7 +5030,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 2: REGISTRAR COMPRA / INGRESO DE HACIENDA                      */}
       {/* ==================================================================== */}
       {compraModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-sky-600 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-sky-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -5437,7 +5437,7 @@ export default function RodeosCaravanasView({
       })()}
 
       {nacimientoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-amber-600 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-amber-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -5596,7 +5596,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 4: REGISTRAR BAJA / MORTANDAD                                  */}
       {/* ==================================================================== */}
       {bajaModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border-2 border-red-600 shadow-2xl max-w-lg w-full overflow-hidden">
             <div className="p-4 sm:p-5 bg-red-950 text-white flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -8846,7 +8846,7 @@ export default function RodeosCaravanasView({
       {/* MODAL: VER DETALLE DE SNAPSHOT / CORTE HISTÓRICO                     */}
       {/* ==================================================================== */}
       {selectedSnapshotModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-purple-400 shadow-2xl max-w-4xl w-full overflow-hidden max-h-[90vh] flex flex-col">
             <div className="p-4 sm:p-5 bg-purple-950 text-white flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3">
@@ -8963,7 +8963,7 @@ export default function RodeosCaravanasView({
         // VISTA A: PANEL DEL POOL DE TOROS (JS307)
         if (isRodeoTorosPool) {
           return (
-            <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
               <div className="bg-white rounded-2xl border-2 border-indigo-700 shadow-2xl max-w-2xl w-full overflow-hidden max-h-[92vh] flex flex-col">
                 <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-950 via-indigo-950 to-slate-950 text-white flex items-center justify-between gap-3 shrink-0">
                   <div className="flex items-center gap-2.5">
@@ -9154,7 +9154,7 @@ export default function RodeosCaravanasView({
         }
 
         return (
-          <div className="fixed inset-0 z-[1000] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl border-2 border-purple-700 shadow-2xl max-w-xl w-full overflow-hidden max-h-[92vh] flex flex-col">
               <div className="p-4 sm:p-5 bg-gradient-to-r from-purple-950 via-slate-900 to-purple-950 text-white flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -9617,7 +9617,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 1: EDITAR RODEO (NOMBRE, ROL PROTOCOLO, POTRERO)               */}
       {/* ==================================================================== */}
       {editRodeoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -9752,7 +9752,7 @@ export default function RodeosCaravanasView({
       {/* MODAL: LECTURA Y EDICIÓN RÁPIDA DE NOTAS DEL RODEO                  */}
       {/* ==================================================================== */}
       {notasRodeoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-amber-300 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -9832,7 +9832,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 2: PASE PARCIAL / APARTE DE ANIMALES ENTRE RODEOS              */}
       {/* ==================================================================== */}
       {paseParcialModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-indigo-300 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-4 bg-indigo-950 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -10050,7 +10050,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 3: EDITAR REGISTRO DE MOVIMIENTO DE LA LÍNEA DE TIEMPO          */}
       {/* ==================================================================== */}
       {editMovimientoModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -10167,7 +10167,7 @@ export default function RodeosCaravanasView({
       {/* MODAL 4: EDITAR SNAPSHOT / CORTE HISTÓRICO DE LA LÍNEA DE TIEMPO     */}
       {/* ==================================================================== */}
       {editSnapshotModal && (
-        <div className="fixed inset-0 z-[1000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-purple-300 shadow-2xl max-w-md w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="p-4 bg-purple-950 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -10323,7 +10323,7 @@ export default function RodeosCaravanasView({
           : 0;
 
         return (
-          <div className="fixed inset-0 z-[1050] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[90] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
               {/* Encabezado */}
               <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
@@ -10556,7 +10556,7 @@ export default function RodeosCaravanasView({
         };
 
         return (
-          <div className="fixed inset-0 z-[1200] overflow-hidden flex justify-end">
+          <div className="fixed inset-0 z-50 overflow-hidden flex justify-end">
             {/* Backdrop */}
             <div
               className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity"
