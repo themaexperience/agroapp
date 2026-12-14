@@ -258,8 +258,8 @@ Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 cara
   const sugerenciaActual = sugerenciaIaCustom || contextoCampo.fallback;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-2">
-      {/* TARJETA 1: ✨ SUGERENCIA DIARIA DE LA IA (CONSULTOR AGRONÓMICO-GANADERO) */}
+    <div className="pt-2">
+      {/* NIVEL 4: ✨ SUGERENCIA DIARIA AGRONÓMICA-GANADERA (ANCHO COMPLETO, SIN DUPLICADOS) */}
       <div className="bg-gradient-to-b from-emerald-50/40 to-white rounded-2xl border border-slate-200/95 border-t-[3px] border-t-emerald-600 p-5 flex flex-col justify-between space-y-4 shadow-xs">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-emerald-100">
@@ -315,7 +315,9 @@ Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 cara
         </div>
       </div>
 
-      {/* TARJETA 2: PRÓXIMAS TAREAS IMPORTANTES & EJECUCIÓN */}
+      {/* Tarjetas 2 y 3 duplicadas removidas para evitar repetición con Nivel 1 y Nivel 3 */}
+      {false && (
+      <>
       <div className="bg-white rounded-2xl border border-slate-200/95 border-t-[3px] border-t-sky-600 p-5 flex flex-col justify-between space-y-4 shadow-xs">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
@@ -456,6 +458,8 @@ Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 cara
           )}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
