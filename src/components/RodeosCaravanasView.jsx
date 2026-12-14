@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import {
+  Calculator,
   Search,
   ArrowUp,
   ArrowDown,
@@ -558,6 +559,12 @@ export default function RodeosCaravanasView({
   // Edición en vivo de las filas de la Planilla de Rodeos
   const [editedRodeos, setEditedRodeos] = useState({});
   const [showNewRodeoForm, setShowNewRodeoForm] = useState(false);
+  const [showProyeccionDestete, setShowProyeccionDestete] = useState(false);
+  const [proyeccionDestete, setProyeccionDestete] = useState({
+    pctDestete: 80,
+    pesoDesteteKg: 190,
+    ternerosRetenidos: 180,
+  });
   const [newRodeo, setNewRodeo] = useState({
     nombre: '',
     rol_protocolo: 'Plantel Cría',
@@ -5920,6 +5927,21 @@ export default function RodeosCaravanasView({
                   </button>
                 </div>
 
+                {/* Botón Simulador: Proyección de Destete */}
+                <button
+                  type="button"
+                  onClick={() => setShowProyeccionDestete((prev) => !prev)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer shrink-0 ${
+                    showProyeccionDestete
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-400 shadow-2xs'
+                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 shadow-2xs'
+                  }`}
+                  title="Simular terneros vendibles, kilos a destetar y reposición propia"
+                >
+                  <Calculator className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Proyección de Destete</span>
+                </button>
+
                 {/* Única Acción Primaria Visible: + Nuevo Rodeo */}
                 <button
                   type="button"
@@ -6084,6 +6106,150 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
             </div>
+
+            {showProyeccionDestete && (() => {
+              const vientresBase = Number(totalesRodeos.vacas || 0);
+              const pct = Math.max(0, Math.min(100, Number(proyeccionDestete.pctDestete) || 0));
+              const peso = Math.max(0, Number(proyeccionDestete.pesoDesteteKg) || 0);
+              const retenidos = Math.max(0, Number(proyeccionDestete.ternerosRetenidos) || 0);
+              const ternerosLogrados = Math.round((vientresBase * pct) / 100);
+              const reposicionReal = Math.min(retenidos, ternerosLogrados);
+              const ternerosVendibles = Math.max(0, ternerosLogrados - reposicionReal);
+              const kgTotalesDestete = ternerosLogrados * peso;
+              const kgVendibles = ternerosVendibles * peso;
+
+              return (
+                <div className="mb-4 p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/95 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-black text-slate-950">
+                          Simulador de Proyección de Destete
+                        </h4>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold tabular-nums">
+                          Base: {vientresBase.toLocaleString('es-AR')} vacas actuales
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-0.5">
+                        Simulación en vivo — no modifica el stock real ni la planilla de rodeos.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowProyeccionDestete(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
+                    >
+                      Cerrar
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                        % Destete Esperado
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          value={proyeccionDestete.pctDestete}
+                          onChange={(e) =>
+                            setProyeccionDestete((p) => ({ ...p, pctDestete: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-950 tabular-nums"
+                        />
+                        <span className="text-xs font-bold text-slate-500">%</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                        Peso Promedio al Destete (kg)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="80"
+                          max="320"
+                          step="5"
+                          value={proyeccionDestete.pesoDesteteKg}
+                          onChange={(e) =>
+                            setProyeccionDestete((p) => ({ ...p, pesoDesteteKg: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-950 tabular-nums"
+                        />
+                        <span className="text-xs font-bold text-slate-500">kg</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-600 mb-1">
+                        Terneros Retenidos (Reposición)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          max={vientresBase}
+                          step="10"
+                          value={proyeccionDestete.ternerosRetenidos}
+                          onChange={(e) =>
+                            setProyeccionDestete((p) => ({ ...p, ternerosRetenidos: e.target.value }))
+                          }
+                          className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-sm font-black text-slate-950 tabular-nums"
+                        />
+                        <span className="text-xs font-bold text-slate-500">cab.</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 tabular-nums">
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 border-t-[3px] border-t-emerald-600">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Terneros Vendibles
+                      </span>
+                      <div className="text-2xl font-black text-emerald-800 mt-1">
+                        {ternerosVendibles.toLocaleString('es-AR')}{' '}
+                        <span className="text-xs font-bold text-slate-500">cab.</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        De {ternerosLogrados.toLocaleString('es-AR')} logrados totales
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 border-t-[3px] border-t-sky-600">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Kilos Totales a Destetar
+                      </span>
+                      <div className="text-2xl font-black text-slate-950 mt-1">
+                        {kgTotalesDestete.toLocaleString('es-AR')}{' '}
+                        <span className="text-xs font-bold text-slate-500">kg</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        Kg vendibles: <strong className="text-slate-900">{kgVendibles.toLocaleString('es-AR')} kg</strong>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-200 border-t-[3px] border-t-amber-500">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Reposición Propia
+                      </span>
+                      <div className="text-2xl font-black text-amber-800 mt-1">
+                        {reposicionReal.toLocaleString('es-AR')}{' '}
+                        <span className="text-xs font-bold text-slate-500">cab.</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">
+                        {vientresBase > 0
+                          ? `${((reposicionReal / vientresBase) * 100).toFixed(1)}% de reposición sobre vientres`
+                          : '—'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {showNewRodeoForm && (
               <form

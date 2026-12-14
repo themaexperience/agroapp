@@ -123,6 +123,55 @@ export default function TableroInicioView({
   const [showEditCampana, setShowEditCampana] = useState(false);
   const [savingCampana, setSavingCampana] = useState(false);
   const [showRecetaModal, setShowRecetaModal] = useState(false);
+  const [focoFilter, setFocoFilter] = useState('todas'); // 'todas' | 'campo' | 'gestion'
+  const [showInlineQuickTarea, setShowInlineQuickTarea] = useState(false);
+  const [quickTareaTitulo, setQuickTareaTitulo] = useState('');
+  const [quickTareaDestino, setQuickTareaDestino] = useState('campo');
+  const [savingQuickTarea, setSavingQuickTarea] = useState(false);
+
+  const siembrasActivasResumen = useMemo(() => {
+    const potByNum = new Map((potreros || []).map((p) => [Number(p.numero), p]));
+    const activas = (laboresSiembras || []).filter(
+      (s) => !(s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true)
+    );
+    const totalHa = activas.reduce((acc, s) => {
+      const pObj = potByNum.get(Number(s.potrero_numero));
+      return acc + (Number(s.ha_sembradas || s.hectareas || s.superficie_ha || pObj?.hectareas) || 0);
+    }, 0);
+    return { count: activas.length, totalHa };
+  }, [laboresSiembras, potreros]);
+
+  async function handleSaveQuickTarea(e) {
+    e.preventDefault();
+    const titulo = quickTareaTitulo.trim();
+    if (!titulo) return;
+    setSavingQuickTarea(true);
+    try {
+      const today = fechaOperacion || new Date().toISOString().slice(0, 10);
+      const isGestion = quickTareaDestino === 'gestion';
+      const payload = {
+        titulo,
+        estado: 'Pendiente',
+        completada: false,
+        prioridad: 'Alta',
+        fecha_limite: today,
+        responsable: isGestion ? 'Juan' : 'Personal de Campo',
+        notas: isGestion
+          ? '[Tipo: Gestión & Decisiones] [Ámbito: Administración / Propia]'
+          : '[Tipo: Campo & Mantenimiento] [Ámbito: Empleados / Campo]',
+      };
+      const { error } = await supabase.from('tareas_campo').insert([payload]);
+      if (error) throw error;
+      setQuickTareaTitulo('');
+      setShowInlineQuickTarea(false);
+      notify?.('Tarea rápida guardada en el Cuaderno', 'success');
+      onRefresh?.();
+    } catch (err) {
+      notify?.(`No se pudo guardar la tarea: ${err?.message || 'Error'}`, 'error');
+    } finally {
+      setSavingQuickTarea(false);
+    }
+  }
   const [showNuevaLluviaModal, setShowNuevaLluviaModal] = useState(false);
   const [savingLluvia, setSavingLluvia] = useState(false);
   const [nuevaLluvia, setNuevaLluvia] = useState({
@@ -1316,30 +1365,135 @@ export default function TableroInicioView({
         {/* CARD 2: TAREAS URGENTES Y VENCIDAS (CON CHECKBOX ACCIONABLE) */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-5 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-700 flex items-center justify-center shrink-0">
                   <Clock className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-black text-slate-900">Foco Operativo & Decisiones</h3>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-slate-900 truncate">Foco Operativo & Tareas del Día</h3>
                   <p className="text-[11px] text-slate-500">Acción prioritaria y ventanas críticas (≤ 5d)</p>
                 </div>
               </div>
-              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                tareasYDecisionesUnificadas.length > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
-              }`}>
-                {tareasYDecisionesUnificadas.length}
-              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowInlineQuickTarea((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Tarea Rápida</span>
+                </button>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                  tareasYDecisionesUnificadas.length > 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600'
+                }`}>
+                  {tareasYDecisionesUnificadas.length}
+                </span>
+              </div>
             </div>
 
-            <div className="mt-3 space-y-2">
-              {tareasYDecisionesUnificadas.length === 0 ? (
-                <div className="p-4 text-center text-xs text-slate-600 font-medium italic bg-slate-50 rounded-xl">
-                  Sin tareas urgentes ni decisiones críticas pendientes
+            {/* Filtro rápido en 1 clic */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'todas', label: 'Todas' },
+                { id: 'campo', label: 'Campo (Luis/Alex/Cabrera)' },
+                { id: 'gestion', label: 'Gestión (Juan)' },
+              ].map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setFocoFilter(pill.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                    focoFilter === pill.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Formulario inline de + Tarea Rápida */}
+            {showInlineQuickTarea && (
+              <form
+                onSubmit={handleSaveQuickTarea}
+                className="mt-2.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+              >
+                <input
+                  type="text"
+                  value={quickTareaTitulo}
+                  onChange={(e) => setQuickTareaTitulo(e.target.value)}
+                  placeholder="Ej: Revisar molino P14 o llamar a veterinario..."
+                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+                  autoFocus
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setQuickTareaDestino('campo')}
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                        quickTareaDestino === 'campo'
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-white text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      Campo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickTareaDestino('gestion')}
+                      className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                        quickTareaDestino === 'gestion'
+                          ? 'bg-indigo-700 text-white'
+                          : 'bg-white text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      Gestión (Juan)
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowInlineQuickTarea(false)}
+                      className="px-2 py-1 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingQuickTarea || !quickTareaTitulo.trim()}
+                      className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {savingQuickTarea ? 'Guardando...' : 'Guardar'}
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                tareasYDecisionesUnificadas.map((t) => {
+              </form>
+            )}
+
+            <div className="mt-3 space-y-2">
+              {(() => {
+                const listaFiltrada = tareasYDecisionesUnificadas.filter((t) => {
+                  if (focoFilter === 'todas') return true;
+                  const meta = t._meta || parseTareaMeta(t);
+                  const tipoReg = meta.tipo_registro;
+                  const esGestion =
+                    tipoReg === 'Gestión & Decisiones' ||
+                    tipoReg === 'Lista de Compras' ||
+                    meta.ambito === 'Administración / Propia' ||
+                    /juan|admin/i.test(t.responsable || '');
+                  return focoFilter === 'gestion' ? esGestion : !esGestion;
+                });
+                if (listaFiltrada.length === 0) {
+                  return (
+                    <div className="p-4 text-center text-xs text-slate-600 font-medium italic bg-slate-50 rounded-xl">
+                      Sin tareas pendientes en este filtro
+                    </div>
+                  );
+                }
+                return listaFiltrada.map((t) => {
                   const today = fechaOperacion || new Date().toISOString().slice(0, 10);
                   const isOverdue = t.fecha_limite && t.fecha_limite < today;
                   const rel = formatRelativeDate(t.fecha_limite, today);
@@ -1412,8 +1566,8 @@ export default function TableroInicioView({
                       </div>
                     </div>
                   );
-                })
-              )}
+                });
+              })()}
             </div>
           </div>
 
@@ -1430,636 +1584,132 @@ export default function TableroInicioView({
 
       </div>
 
-      {/* 4 Tarjetas KPI Principales del Negocio */}
+      {/* PULSO RÁPIDO DEL CAMPO: 4 INDICADORES OPERATIVOS LIMPIOS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Total Hectáreas */}
-        <div className="bg-gradient-to-br from-white to-emerald-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-xs flex flex-col justify-between">
-          <div className="flex items-start justify-between">
+        {/* 1. Hacienda Activa */}
+        <div
+          onClick={() => onNavigate('rodeos')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                Hectáreas Totales GIS
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Hacienda Activa
               </span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                {totalHectareas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {totalCabezasActivas.toLocaleString('es-AR')}{' '}
+                <span className="text-sm font-bold text-slate-500">cab.</span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-emerald-900/10 text-emerald-900">
-              <Layers className="w-5 h-5" />
+            <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
+              <Tags className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-            <span>
-              <strong>{potreros.length}</strong> potreros medidos
-            </span>
-            <span className="text-emerald-800 font-semibold">25% Loma · 75% Bajo</span>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-medium tabular-nums truncate">
+            <strong className="text-slate-900">{resumenRodeos.vacas}</strong> vacas ·{' '}
+            <strong className="text-slate-900">{resumenRodeos.terneros}</strong> terneros ·{' '}
+            <strong className="text-emerald-700">{macroCampana.pctPrenez}%</strong> preñez
           </div>
         </div>
 
-        {/* KPI 2: Cabezas Activas en Campo (2.024 cab.) */}
-        <div className="bg-gradient-to-br from-white to-sky-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-sky-600 shadow-xs flex flex-col justify-between">
-          <div className="flex items-start justify-between">
+        {/* 2. Pastoreo & Descanso */}
+        <div
+          onClick={() => onNavigate('mapa')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-sky-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                Cabezas Activas
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Pastoreo & Descanso
               </span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                {totalCabezasActivas.toLocaleString('es-AR')} cab.
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {potrerosConHacienda.size}{' '}
+                <span className="text-sm font-bold text-slate-500">
+                  ocup. / {Math.max(0, potreros.length - potrerosConHacienda.size)} desc.
+                </span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-emerald-900/10 text-emerald-900">
-              <Tags className="w-5 h-5" />
+            <div className="p-2.5 rounded-xl bg-sky-50 text-sky-700 shrink-0">
+              <Layers className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap overflow-hidden text-ellipsis">
-            <span className="truncate">
-              <strong>{rodeos.length} rodeos</strong> (978 vacas · 784 tern.)
-            </span>
-            <span className="text-slate-400 shrink-0">·</span>
-            <span className="font-semibold text-slate-800 shrink-0">
-              {animalesActivos.length} caravanas
-            </span>
-          </div>
-        </div>
-
-        {/* KPI 3: Carga Global (cab/ha) */}
-        <div className="bg-gradient-to-br from-white to-amber-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-amber-500 shadow-xs flex flex-col justify-between">
-          <div className="flex items-start justify-between">
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                Carga Global Actual
-              </span>
-              <div className="text-2xl sm:text-3xl font-extrabold text-emerald-900 mt-1 tabular-nums">
-                {cargaGlobal} <span className="text-base font-bold text-slate-600">cab/ha</span>
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-emerald-900/10 text-emerald-900">
-              <Activity className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
             <span>
-              Potreros con rodeo: <strong>{potrerosConHacienda.size}</strong>
+              Carga global: <strong className="text-slate-900">{cargaGlobal} cab/ha</strong>
             </span>
-            <span>
-              {haOcupadas > 0
-                ? `${haOcupadas.toLocaleString('es-AR', { maximumFractionDigits: 0 })} ha en pastoreo`
-                : 'Sin asignar lote'}
+            <span className="text-sky-700 font-bold">
+              {Math.round(haOcupadas).toLocaleString('es-AR')} ha uso
             </span>
           </div>
         </div>
 
-        {/* KPI 4: Costo / Resultado Operativo (en Admin) o Infraestructura Operativa (en Producción) */}
-        {appMode !== 'produccion' ? (
-          <div
-            onClick={() => onNavigate('costos')}
-            className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Costo / Resultado Operativo
-                </span>
-                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                  US$ {kpiEconomicos.gastoTotalUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-amber-500/10 text-amber-800">
-                <DollarSign className="w-5 h-5" />
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600 tabular-nums">
-              <div className="flex items-center justify-between">
-                <span title="Costo Operativo USD / Cabezas Activas">
-                  <strong>
-                    US$ {kpiEconomicos.costoPorCabezaUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                  </strong>
-                  /cab activa
-                </span>
-                <span className="text-emerald-800 font-bold" title="Costo Operativo USD / 1.653 ha útiles">
-                  US$ {kpiEconomicos.costoPorHaUtilUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/ha útil
-                </span>
-              </div>
-              {kpiEconomicos.puntoEquilibrio?.cabezasPuntoEquilibrio > 0 && (
-                <div className="text-[11px] font-semibold text-slate-600 truncate">
-                  Equilibrio:{' '}
-                  <strong className="text-slate-900">
-                    ~{kpiEconomicos.puntoEquilibrio.cabezasPuntoEquilibrio.toLocaleString('es-AR')} cab.
-                  </strong>{' '}
-                  (prom.{' '}
-                  {kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs >= 1_000_000
-                    ? `$${(kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs / 1_000_000).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}M`
-                    : `$${Math.round(kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs / 1000).toLocaleString('es-AR')}k`}
-                  /cab)
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div
-            onClick={() => onNavigate('rodeos')}
-            className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition"
-          >
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Estado Reproductivo & Cría
-                </span>
-                <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                  {macroCampana.pctPrenez}%{' '}
-                  <span className="text-sm font-bold text-emerald-800">Preñez Tacto</span>
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-800">
-                <Activity className="w-5 h-5" />
-              </div>
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 tabular-nums">
-              <span>
-                Terneros al pie:{' '}
-                <strong className="text-slate-900">
-                  {(resumenRodeos.terneros || 0).toLocaleString('es-AR')} cab.
-                </strong>
-              </span>
-              <span className="text-emerald-800 font-bold">
-                {((resumenRodeos.terneros / (resumenRodeos.vacas || 1)) * 100).toFixed(1)}% al pie
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ==================================================================== */}
-      {/* WIDGET OPERATIVO: REGISTRO DE LLUVIAS (PLUVIOMETRÍA REAL Y EDITABLE) */}
-      {/* ==================================================================== */}
-      <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-5 border border-slate-700 shadow-md">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-3 rounded-xl bg-blue-500/20 text-blue-300 border border-blue-400/30">
-              <CloudRain className="w-6 h-6" />
-            </div>
+        {/* 3. Siembras & Verdeos */}
+        <div
+          onClick={() => onNavigate('siembras')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-xs flex flex-col justify-between cursor-pointer hover:border-amber-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-blue-300 bg-blue-900/60 px-2.5 py-0.5 rounded-full border border-blue-700/50">
-                  Pluviometría San José
-                </span>
-                <span className="text-[11px] text-slate-300">Campaña 2026/2027</span>
-              </div>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-3xl font-black text-white">{totalLluviaCampana} mm</span>
-                <span className="text-xs text-slate-300">acumulados</span>
-                {ultimaLluvia ? (
-                  <span className="text-xs text-blue-200 ml-2">
-                    · Última lluvia: <strong>{ultimaLluvia.milimetros} mm</strong> ({new Date(ultimaLluvia.fecha + 'T12:00:00').toLocaleDateString('es-AR')})
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-400 ml-2">
-                    · Sin lluvias registradas
-                  </span>
-                )}
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Siembras & Verdeos
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {siembrasActivasResumen.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+                <span className="text-sm font-bold text-slate-500">ha</span>
               </div>
             </div>
+            <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700 shrink-0">
+              <Sprout className="w-4 h-4" />
+            </div>
           </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
+            <span>
+              <strong className="text-slate-900">{siembrasActivasResumen.count}</strong> lotes en seguimiento
+            </span>
+            <span className="text-amber-700 font-bold">Ver Lotes →</span>
+          </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Botón Ver / Editar Historial */}
-            <button
-              type="button"
+        {/* 4. Pluviometría Campaña */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-blue-600 shadow-xs flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-2">
+            <div
               onClick={() => setShowHistorialLluviasModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-blue-200 hover:text-white text-xs font-extrabold flex items-center gap-1.5 border border-slate-600 shadow-sm transition"
+              className="cursor-pointer"
+              title="Ver historial de lluvias"
             >
-              <ClipboardList className="w-4 h-4 text-blue-400" />
-              Ver / Editar Historial
-            </button>
-
-            {/* Botón Anotar Lluvia */}
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Pluviometría Campaña
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {totalLluviaCampana.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+                <span className="text-sm font-bold text-slate-500">mm</span>
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setShowNuevaLluviaModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition"
+              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
             >
-              <Plus className="w-4 h-4" />
-              + Anotar Lluvia
+              <Plus className="w-3 h-3" />
+              <span>Anotar Lluvia</span>
             </button>
           </div>
-        </div>
-      </div>
-
-      {/* ==================================================================== */}
-      {/* BLOQUE 1: INDICADORES MACRO DE CAMPAÑA (1° AGOSTO 2026 → 31 JULIO 2027) */}
-      {/* ==================================================================== */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-950 text-emerald-300 shadow-sm">
-              <Activity className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200 text-[10px] font-extrabold uppercase tracking-wider">
-                  Ejercicio Productivo {campanaGlobal === 'TODAS' ? 'Histórico' : `${campanaGlobal} (01/09 – 31/08)`}
-                </span>
-              </div>
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 mt-0.5">
-                Indicadores Macro de Campaña ({campanaGlobal === 'TODAS' ? 'Todas' : `Sep – Ago ${campanaGlobal}`})
-              </h3>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {onOpenMesaIA && (
-              <button
-                type="button"
-                onClick={onOpenMesaIA}
-                className="px-3.5 py-2 rounded-xl bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-                title="Abrir Comité Técnico Multidisciplinario (4 Especialistas IA)"
-              >
-                <span>🧠</span>
-                <span>Mesa de Decisiones IA</span>
-              </button>
-            )}
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
+            <span>
+              Última:{' '}
+              <strong className="text-slate-900">
+                {ultimaLluvia ? `${ultimaLluvia.milimetros} mm` : 'Sin registros'}
+              </strong>
+            </span>
             <button
               type="button"
-              onClick={() => setShowSimulador(!showSimulador)}
-              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-extrabold flex items-center gap-1.5 transition"
+              onClick={() => setShowHistorialLluviasModal(true)}
+              className="text-blue-700 font-bold hover:underline cursor-pointer"
             >
-              <Settings className="w-3.5 h-3.5 text-emerald-800" />
-              {showSimulador ? 'Ocultar Simulador' : '🔮 Simulador de Proyección'}
+              Historial →
             </button>
-            {appMode !== 'produccion' && (
-              <button
-                type="button"
-                onClick={() => onNavigate('costos')}
-                className="px-3.5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition"
-              >
-                Abrir Costos & Finanzas
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
-        </div>
-
-        {/* Panel desplegable: SIMULADOR WHAT-IF DE PROYECCIÓN GANADERA */}
-        {showSimulador && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-purple-50 via-indigo-50/50 to-emerald-50/60 border-2 border-purple-300 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-purple-200">
-              <div className="flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-purple-600 text-white">
-                  <Sparkles className="w-4 h-4" />
-                </span>
-                <div>
-                  <span className="text-xs font-black text-purple-950 uppercase tracking-wide">
-                    🔮 SIMULADOR WHAT-IF — Proyección de Campaña
-                  </span>
-                  <p className="text-[11px] font-bold text-purple-700">
-                    Etiqueta visible: <span className="bg-purple-200/80 px-1.5 py-0.2 rounded text-[10px] text-purple-950 font-black">SIMULACIÓN — No modifica los datos reales del campo</span>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setSimuladorParams({
-                    pctPrenez: 90,
-                    pctDestete: 80,
-                    pesoDestete: 190,
-                    precioKgUsd: 2.20,
-                  })
-                }
-                className="px-2.5 py-1 rounded-lg bg-white border border-purple-200 hover:bg-purple-100 text-purple-900 text-xs font-bold transition cursor-pointer"
-              >
-                Restablecer Valores Base
-              </button>
-            </div>
-
-            {/* Controles de Parámetros de Simulación */}
-            <div className={`grid gap-3 ${appMode === 'produccion' ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
-              <div>
-                <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-1">
-                  % Preñez Esperado
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min="50"
-                    max="100"
-                    step="0.5"
-                    value={simuladorParams.pctPrenez}
-                    onChange={(e) =>
-                      setSimuladorParams({ ...simuladorParams, pctPrenez: e.target.value })
-                    }
-                    className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-black text-slate-900"
-                  />
-                  <span className="text-xs font-bold text-slate-500">%</span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-1">
-                  % Destete / Marcación
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min="40"
-                    max="100"
-                    step="0.5"
-                    value={simuladorParams.pctDestete}
-                    onChange={(e) =>
-                      setSimuladorParams({ ...simuladorParams, pctDestete: e.target.value })
-                    }
-                    className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-black text-slate-900"
-                  />
-                  <span className="text-xs font-bold text-slate-500">%</span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-1">
-                  Peso Prom. Destete (kg)
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    min="120"
-                    max="280"
-                    step="1"
-                    value={simuladorParams.pesoDestete}
-                    onChange={(e) =>
-                      setSimuladorParams({ ...simuladorParams, pesoDestete: e.target.value })
-                    }
-                    className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-black text-slate-900"
-                  />
-                  <span className="text-xs font-bold text-slate-500">kg</span>
-                </div>
-              </div>
-
-              {appMode !== 'produccion' && (
-                <div>
-                  <label className="block text-[10px] font-extrabold uppercase text-slate-700 mb-1">
-                    Precio Ternero Venta (USD/kg)
-                  </label>
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="number"
-                      min="1.0"
-                      max="5.0"
-                      step="0.05"
-                      value={simuladorParams.precioKgUsd}
-                      onChange={(e) =>
-                        setSimuladorParams({ ...simuladorParams, precioKgUsd: e.target.value })
-                      }
-                      className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white text-xs font-black text-slate-900"
-                    />
-                    <span className="text-xs font-bold text-slate-500">USD</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Resultados de la Simulación en Tiempo Real */}
-            <div className={`grid gap-3 pt-2 ${appMode === 'produccion' ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`}>
-              <div className="p-3 rounded-xl bg-white/90 border border-purple-200/80 shadow-2xs">
-                <span className="text-[10px] font-extrabold uppercase text-purple-900 block">
-                  Terneros Logrados
-                </span>
-                <span className="text-xl font-black text-slate-900 tabular-nums">
-                  {proyeccionSimulador.ternerosDestetadosSim.toLocaleString('es-AR')}{' '}
-                  <span className="text-xs font-bold text-purple-700">cab.</span>
-                </span>
-                <span className="block text-[10px] text-slate-500 mt-0.5">
-                  Sobre {proyeccionSimulador.vientresBase} vientres reales
-                </span>
-              </div>
-
-              <div className="p-3 rounded-xl bg-white/90 border border-purple-200/80 shadow-2xs">
-                <span className="text-[10px] font-extrabold uppercase text-purple-900 block">
-                  Kg Totales Destete
-                </span>
-                <span className="text-xl font-black text-emerald-900 tabular-nums">
-                  {proyeccionSimulador.kgDesteteSim.toLocaleString('es-AR')}{' '}
-                  <span className="text-xs font-bold text-emerald-700">kg</span>
-                </span>
-                <span className="block text-[10px] text-slate-500 mt-0.5">
-                  A {simuladorParams.pesoDestete} kg promedio
-                </span>
-              </div>
-
-              {appMode !== 'produccion' && (
-                <div className="p-3 rounded-xl bg-white/90 border border-purple-200/80 shadow-2xs">
-                  <span className="text-[10px] font-extrabold uppercase text-purple-900 block">
-                    Ingreso Bruto Terneros
-                  </span>
-                  <span className="text-xl font-black text-slate-900 tabular-nums">
-                    US$ {proyeccionSimulador.facturacionUsdSim.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                  </span>
-                  <span className="block text-[10px] text-slate-500 mt-0.5">
-                    A US$ {simuladorParams.precioKgUsd}/kg en pie
-                  </span>
-                </div>
-              )}
-
-              <div className="p-3 rounded-xl bg-white/90 border border-purple-200/80 shadow-2xs">
-                <span className="text-[10px] font-extrabold uppercase text-purple-900 block">
-                  Prod. Estimada Total
-                </span>
-                <span className="text-xl font-black text-emerald-900 tabular-nums">
-                  {proyeccionSimulador.kgHaSim}{' '}
-                  <span className="text-xs font-bold text-emerald-700">kg/ha</span>
-                </span>
-                <span className="block text-[10px] text-slate-500 mt-0.5">
-                  Ventas reales + destete est.
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 4 Tarjetas Ejecutivas de Indicadores Macro de Campaña */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* 1. % Preñez (Tacto) y % Destete / Natalidad */}
-          <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between">
-            <div>
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                Eficiencia Reproductiva (Cría)
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-3">
-                <div>
-                  <span className="text-xl font-black text-emerald-900">
-                    {macroCampana.pctPrenez}%
-                  </span>
-                  <span className="block text-[10px] font-bold text-slate-500">
-                    % Preñez (Tacto)
-                  </span>
-                </div>
-                <div className="h-7 w-px bg-slate-200" />
-                <div>
-                  <span className="text-xl font-black text-sky-900">
-                    {macroCampana.pctDestete}%
-                  </span>
-                  <span className="block text-[10px] font-bold text-slate-500">
-                    % Destete / Natalidad
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 pt-2 border-t border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between">
-              <span>
-                Vientres: <strong>{macroCampana.vientresEntorados}</strong> ({macroCampana.vientresPrenados} preñ.)
-              </span>
-              <span className="font-bold text-emerald-800">
-                {macroCampana.ternerosDestetados} tern.
-              </span>
-            </div>
-          </div>
-
-          {/* 2. % Mortandad Acumulada */}
-          <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between">
-            <div>
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                % Mortandad Acumulada
-              </div>
-              <div className="text-2xl font-black text-slate-900 mt-1.5">
-                {macroCampana.pctMortandad}%{' '}
-                <span className="text-xs font-bold text-slate-500">
-                  ({macroCampana.bajasMortandadCab} bajas)
-                </span>
-              </div>
-            </div>
-            <div className="mt-3 pt-2 border-t border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between">
-              <span>
-                Base stock: <strong>{macroCampana.stockInicial.toLocaleString('es-AR')} cab.</strong>
-              </span>
-              <span
-                className={`font-bold ${
-                  Number(macroCampana.pctMortandad) <= 2
-                    ? 'text-emerald-800'
-                    : 'text-red-700'
-                }`}
-              >
-                {Number(macroCampana.pctMortandad) <= 2 ? 'Bajo control (<2%)' : 'Atención sanitaria'}
-              </span>
-            </div>
-          </div>
-
-          {/* 3. Kg Vendidos y Producción Estimada (kg/ha) */}
-          <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between">
-            <div>
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                Kg Vendidos & Producción (kg/ha)
-              </div>
-              <div className="mt-1.5 flex items-baseline gap-3">
-                <div>
-                  <span className="text-xl font-black text-emerald-900">
-                    {macroCampana.produccionKgHa} kg/ha
-                  </span>
-                  <span className="block text-[10px] font-bold text-slate-500">
-                    Prod. Estimada Total
-                  </span>
-                </div>
-                <div className="h-7 w-px bg-slate-200" />
-                <div>
-                  <span className="text-base font-black text-slate-800">
-                    {kpiEconomicos.kgVendidos.toLocaleString('es-AR', {
-                      maximumFractionDigits: 0,
-                    })}{' '}
-                    kg
-                  </span>
-                  <span className="block text-[10px] font-bold text-slate-500">
-                    Kg Vendidos ({macroCampana.vendidosKgHa} kg/ha)
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 pt-2 border-t border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between">
-              <span>
-                Destete est.:{' '}
-                <strong>
-                  {macroCampana.kgDesteteEstimados.toLocaleString('es-AR')} kg
-                </strong>
-              </span>
-              <span className="font-bold text-slate-700">
-                Prom. {macroCampana.pesoDesteteProm} kg/tern.
-              </span>
-            </div>
-          </div>
-
-          {/* 4. Resultado / Margen Neto Operativo + Precio Promedio Real de Venta (Modo Admin) */}
-          {appMode !== 'produccion' ? (
-            <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-col justify-between">
-              <div>
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-900">
-                  Resultado Neto · Precio Real Venta
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <div>
-                    <span
-                      className={`text-lg font-black tabular-nums ${
-                        kpiEconomicos.margenUsd >= 0 ? 'text-emerald-900' : 'text-rose-800'
-                      }`}
-                    >
-                      {kpiEconomicos.margenUsd >= 0 ? '+' : '-'}US${' '}
-                      {Math.abs(kpiEconomicos.margenUsd).toLocaleString('es-AR', {
-                        maximumFractionDigits: 0,
-                      })}
-                    </span>
-                    <span className="block text-[10px] font-bold text-slate-500">
-                      Margen Neto Operativo
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-base font-black text-slate-900 tabular-nums">
-                      {kpiEconomicos.precioPromedioVentaUsdKg > 0
-                        ? `US$ ${kpiEconomicos.precioPromedioVentaUsdKg.toFixed(2)}/kg`
-                        : '—'}
-                    </span>
-                    <span className="block text-[10px] font-bold text-emerald-800">
-                      Precio Prom. Real Venta
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 pt-2 border-t border-emerald-200/80 text-[11px] flex items-center justify-between text-slate-600 tabular-nums">
-                <span>Ingresos Netos Ventas:</span>
-                <strong className="text-slate-900">
-                  US$ {kpiEconomicos.ventasNetasUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                </strong>
-              </div>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/90 flex flex-col justify-between">
-              <div>
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Carga Animal & Eficiencia Técnica
-                </div>
-                <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                  <div>
-                    <span className="text-xl font-black text-slate-900">
-                      {(totalCabezasActivas / (totalHectareas || 1)).toFixed(2)} cab/ha
-                    </span>
-                    <span className="block text-[10px] font-bold text-slate-500">
-                      Carga Animal Global
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xl font-black text-emerald-900">
-                      {((resumenRodeos.terneros / (resumenRodeos.vacas || 1)) * 100).toFixed(1)}%
-                    </span>
-                    <span className="block text-[10px] font-bold text-emerald-800">
-                      Relación Ternero / Vaca
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="mt-3 pt-2 border-t border-slate-200/80 text-[11px] text-slate-600 flex items-center justify-between">
-                <span>
-                  Stock activo: <strong>{totalCabezasActivas.toLocaleString('es-AR')} cab.</strong>
-                </span>
-                <span className="font-bold text-slate-700">
-                  {totalHectareas.toLocaleString('es-AR', { maximumFractionDigits: 0 })} ha totales
-                </span>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
