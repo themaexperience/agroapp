@@ -2662,51 +2662,104 @@ export default function CalendarioSanitarioView({
             </div>
           </div>
 
-          {/* Listado de Tarjetas Compactas y Uniformes */}
+          {/* Listado de Tarjetas Compactas y Uniformes (Pendientes/Vencidos primero, Realizados abajo sin tachar) */}
           {eventosFiltradosList.length === 0 ? (
             <div className="p-12 text-center text-slate-600 italic">
               No hay protocolos ni eventos registrados para los filtros seleccionados.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {eventosFiltradosList.map((item) => {
-                const subInfo = [
-                  item.rodeo || item.categoria || null,
-                  item.producto ? `${item.producto}${item.dosis ? ` (${item.dosis})` : ''}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || item.badge || item.tipo;
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => setModalEventDetail(item)}
-                    className={`h-full p-3.5 rounded-xl border transition flex flex-col justify-between gap-1.5 cursor-pointer ${
-                      item.realizado
-                        ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                        : 'bg-white border-slate-300/80 hover:border-emerald-600'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <h3 className={`text-sm font-bold leading-snug line-clamp-1 ${item.realizado ? 'text-slate-600 line-through' : 'text-slate-900'}`}>
-                        {item.title}
-                      </h3>
-                      <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0">
-                        {formatFechaAR(item.date)}
-                      </span>
+              {[...eventosFiltradosList]
+                .sort((a, b) => {
+                  const aDone = a.realizado ? 1 : 0;
+                  const bDone = b.realizado ? 1 : 0;
+                  if (aDone !== bDone) return aDone - bDone;
+                  return String(a.date || '').localeCompare(String(b.date || ''));
+                })
+                .map((item) => {
+                  const todayStr = fechaOperacion || new Date().toISOString().slice(0, 10);
+                  const isOverdue = !item.realizado && item.date && item.date < todayStr;
+                  const isSiembra =
+                    item.source === 'siembra' ||
+                    item.originTable === 'labores_siembras' ||
+                    String(item.tipo || '').toLowerCase().includes('siembra');
+
+                  const leftBorderCls = item.realizado
+                    ? 'border-l-slate-300'
+                    : isOverdue
+                    ? 'border-l-rose-500'
+                    : isSiembra
+                    ? 'border-l-emerald-600'
+                    : 'border-l-amber-500';
+
+                  const siembraRaw = item.raw || {};
+                  const displayTitle = isSiembra
+                    ? item.title ||
+                      [siembraRaw.labor || 'Siembra', siembraRaw.cultivo, siembraRaw.potrero_numero ? `Lote P${siembraRaw.potrero_numero}` : null]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : item.title || item.raw?.nombre_protocolo || item.raw?.titulo || 'Evento';
+
+                  const subInfo = isSiembra
+                    ? [
+                        siembraRaw.potrero_numero ? `Lote P${siembraRaw.potrero_numero}` : item.rodeo || null,
+                        siembraRaw.cultivo || null,
+                        siembraRaw.superficie_ha ? `${siembraRaw.superficie_ha} ha` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || item.badge || 'Siembra / Labor'
+                    : [
+                        item.rodeo || item.categoria || null,
+                        item.producto ? `${item.producto}${item.dosis ? ` · ${item.dosis}` : ''}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || item.badge || item.tipo;
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => setModalEventDetail(item)}
+                      className={`h-full p-3.5 rounded-xl border border-l-4 transition flex flex-col justify-between gap-1.5 cursor-pointer ${leftBorderCls} ${
+                        item.realizado
+                          ? 'bg-slate-50/80 border-slate-200 opacity-75 hover:opacity-100'
+                          : 'bg-white border-slate-200/95 hover:border-emerald-600'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <h3 className="text-sm font-bold leading-snug line-clamp-1 text-slate-950">
+                          {displayTitle}
+                        </h3>
+                        {isSiembra ? (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0 tabular-nums">
+                            {formatFechaAR(item.date)}
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-xs font-mono font-bold whitespace-nowrap shrink-0 tabular-nums ${
+                              isOverdue ? 'text-rose-700' : 'text-slate-700'
+                            }`}
+                          >
+                            {formatFechaAR(item.date)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs text-slate-700 truncate font-medium">
+                          {subInfo}
+                        </p>
+                        {item.realizado ? (
+                          <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                            ✓ Realizado
+                          </span>
+                        ) : isOverdue ? (
+                          <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 shrink-0">
+                            Vencido
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs text-slate-600 truncate">
-                        {subInfo}
-                      </p>
-                      {item.realizado && (
-                        <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
-                          ✓ Realizado
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           )}
         </div>
@@ -2937,22 +2990,35 @@ export default function CalendarioSanitarioView({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {CRONOGRAMA_SAN_JOSE_2026.map((ev, idx) => {
+              const titulo = ev.nombre_protocolo || ev.titulo || ev.nombre || 'Protocolo Sanitario';
+              const producto = ev.producto_sugerido || ev.producto || '';
+              const dosis = ev.dosis_via || ev.dosis || '';
+              const rodeoDestino = ev.rodeo_aplicado || ev.categoria_destino || 'Todos los rodeos';
+
               const matchEnAgenda = (eventosSanitarios || []).find(
                 (s) =>
-                  String(s.titulo || '').toLowerCase() === String(ev.titulo || '').toLowerCase() &&
+                  String(s.nombre_protocolo || s.titulo || '').toLowerCase() === String(titulo).toLowerCase() &&
                   String(s.fecha_programada || '').slice(0, 10) === String(ev.fecha_programada || '').slice(0, 10)
               );
-              const realizado = Boolean(matchEnAgenda?.realizado || matchEnAgenda?.estado === 'Realizado');
-              const subInfo = [
-                ev.rodeo_aplicado || ev.categoria_destino || 'Todos los rodeos',
-                ev.producto ? `${ev.producto}${ev.dosis ? ` (${ev.dosis})` : ''}` : null,
-              ]
-                .filter(Boolean)
-                .join(' · ');
+              const realizado = Boolean(matchEnAgenda?.realizado || matchEnAgenda?.estado === 'Realizado' || ev.realizado);
+
+              const MESES_CORTO = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+              const mesIdx = ev.fecha_programada ? parseInt(String(ev.fecha_programada).slice(5, 7), 10) - 1 : -1;
+              const mesBadge = MESES_CORTO[mesIdx] || 'ANUAL';
+
+              const tipoLower = String(ev.tipo || '').toLowerCase();
+              const isReprod =
+                tipoLower.includes('reprod') ||
+                tipoLower.includes('tacto') ||
+                tipoLower.includes('servicio') ||
+                tipoLower.includes('destete') ||
+                tipoLower.includes('manejo');
+
+              const prodDosis = producto ? `${producto}${dosis ? ` · ${dosis}` : ''}` : dosis;
 
               return (
                 <div
-                  key={`${ev.titulo}-${idx}`}
+                  key={`${titulo}-${idx}`}
                   onClick={() => {
                     if (matchEnAgenda) {
                       setModalEventDetail({
@@ -2960,11 +3026,11 @@ export default function CalendarioSanitarioView({
                         source: 'sanidad',
                         originTable: 'eventos_sanitarios',
                         raw: matchEnAgenda,
-                        title: matchEnAgenda.titulo,
+                        title: matchEnAgenda.nombre_protocolo || matchEnAgenda.titulo || titulo,
                         date: matchEnAgenda.fecha_programada,
                         tipo: matchEnAgenda.tipo,
-                        producto: matchEnAgenda.producto,
-                        dosis: matchEnAgenda.dosis,
+                        producto: matchEnAgenda.producto_sugerido || matchEnAgenda.producto,
+                        dosis: matchEnAgenda.dosis_via || matchEnAgenda.dosis,
                         rodeo: matchEnAgenda.rodeo_aplicado,
                         categoria: matchEnAgenda.categoria_destino,
                         observaciones: matchEnAgenda.observaciones,
@@ -2974,25 +3040,58 @@ export default function CalendarioSanitarioView({
                       handleOpenNewEventOnDate(ev.fecha_programada);
                     }
                   }}
-                  className={`p-3.5 rounded-xl border transition cursor-pointer flex flex-col justify-between gap-1.5 ${
+                  className={`p-3.5 rounded-xl border border-l-4 transition cursor-pointer flex items-start gap-3 ${
+                    isReprod ? 'border-l-sky-600' : 'border-l-amber-500'
+                  } ${
                     realizado
-                      ? 'bg-slate-50 border-slate-200'
-                      : 'bg-white border-slate-300/80 hover:border-emerald-600'
+                      ? 'bg-slate-50/80 border-slate-200 hover:border-slate-300'
+                      : 'bg-white border-slate-200/95 hover:border-emerald-600'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="text-sm font-bold text-slate-900 leading-snug">
-                      {ev.titulo}
-                    </h3>
-                    <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0">
-                      {formatFechaAR(ev.fecha_programada)}
-                    </span>
+                  <div
+                    className={`w-11 h-11 rounded-xl flex flex-col items-center justify-center shrink-0 border font-black text-[11px] tracking-wider ${
+                      isReprod
+                        ? 'bg-sky-50 text-sky-800 border-sky-200'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    <span>{mesBadge}</span>
                   </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs text-slate-600 truncate">{subInfo}</p>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
-                      {ev.tipo || 'Sanidad'}
-                    </span>
+
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-slate-950 font-bold text-base leading-snug">
+                        {titulo}
+                      </h3>
+                      <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0 tabular-nums">
+                        {formatFechaAR(ev.fecha_programada)}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 text-sm leading-snug">
+                      <span className="font-semibold text-slate-900">{rodeoDestino}</span>
+                      {prodDosis ? ` · ${prodDosis}` : ''}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        {ev.mes_epoca || ev.tipo || 'Sanidad'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {realizado && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            ✓ Realizado
+                          </span>
+                        )}
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                            isReprod
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {ev.tipo || 'Sanidad'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               );

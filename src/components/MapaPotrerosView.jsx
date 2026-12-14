@@ -7052,40 +7052,30 @@ async function handleSaveSidePanel(e) {
           </div>
         </div>
 
-        {/* Barra Superior del Mapa (Escritorio >= 768px) */}
-        <div className="hidden md:flex p-4 sm:p-5 border-b border-slate-200 flex-wrap items-center justify-between gap-4 bg-emerald-950 text-white">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300">
-              <MapPin className="w-6 h-6" />
+        {/* Barra 1: Header Limpio del Mapa (Escritorio >= 768px) */}
+        <div className="hidden md:flex px-4 py-3 border-b border-slate-200 flex-wrap items-center justify-between gap-3 bg-white text-slate-950">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+              <MapPin className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-bold tracking-tight flex items-center gap-2">
-                Mapa Operativo, Rodeos & Infraestructura
-                <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                  {potreros.length} Lotes · {totalHaCargadas.toLocaleString('es-AR')} ha
-                </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-950">
+                Mapa Operativo · {potreros.length} Lotes ({totalHaCargadas.toLocaleString('es-AR')} ha)
               </h2>
-              <p className="text-xs text-slate-300 mt-0.5">
-                Zoom HD activo (Google Satellite Hybrid). Alterná entre{' '}
-                <strong className="text-emerald-300">
-                  Modo Rodeos, Carga Semáforo, Infraestructura Limpia y Pasturas
-                </strong>
-                .
-              </p>
             </div>
           </div>
 
           {/* Botones de Herramientas Interactivas sobre el Mapa */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Botón 🎯 Vista General ajustado a los 34 potreros */}
             <button
               type="button"
               onClick={() => handleFitFieldBounds()}
-              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition cursor-pointer active:scale-95 shadow-sm"
+              className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 flex items-center gap-1.5 transition cursor-pointer"
               title="Ajustar zoom al total de los 34 potreros del campo (Vista General)"
             >
-              <Target className="w-4 h-4 text-emerald-400" />
-              <span>🎯 Vista General</span>
+              <Target className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Vista General</span>
             </button>
 
             {/* Modo Arrastre libre (Drag & Drop) de pines */}
@@ -7101,15 +7091,15 @@ async function handleSaveSidePanel(e) {
                   'info'
                 );
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
                 dragMarkersEnabled
-                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md animate-pulse'
-                  : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
               }`}
               title="Permite arrastrar y soltar marcadores en el mapa para corregir su GPS"
             >
-              <Move className="w-4 h-4 text-amber-400" />
-              {dragMarkersEnabled ? 'Arrastre Activo (Mover)' : 'Editar ubicaciones en mapa'}
+              <Move className="w-3.5 h-3.5" />
+              {dragMarkersEnabled ? 'Arrastre Activo' : 'Editar Ubicaciones'}
             </button>
 
             <button
@@ -7118,14 +7108,14 @@ async function handleSaveSidePanel(e) {
                 setMapToolMode(mapToolMode === 'add_alerta' ? 'explore' : 'add_alerta');
                 setClickedCoords(null);
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
                 mapToolMode === 'add_alerta'
-                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg'
-                  : 'bg-slate-900 hover:bg-slate-800 text-amber-300 border-slate-700'
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
               }`}
             >
-              <StickyNote className="w-4 h-4" />
-              + Post-it / Alerta
+              <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+              + Post-it
             </button>
 
             {/* Botón Discreto + Marcar Punto (Tranquera, Tranquerón, Bebida, Monte) */}
@@ -7136,15 +7126,15 @@ async function handleSaveSidePanel(e) {
                   setShowQuickMarkMenu(!showQuickMarkMenu);
                   if (mapToolMode !== 'explore') setMapToolMode('explore');
                 }}
-                className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 border transition cursor-pointer active:scale-95 ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
                   quickMarkType
-                    ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-md ring-2 ring-emerald-400/40'
-                    : 'bg-slate-900 hover:bg-slate-800 text-emerald-300 border-slate-700'
+                    ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
                 }`}
                 title="Colocar manualmente en el satélite: Tranquera, Tranquerón, Bebida o Monte"
               >
-                <Plus className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{quickMarkType ? `Marcando: ${quickMarkType === 'Monte / Sombra' ? 'Monte' : quickMarkType}` : '+ Marcar Punto'}</span>
+                <Plus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>{quickMarkType ? `Marcando: ${quickMarkType === 'Monte / Sombra' ? 'Monte' : quickMarkType}` : '+ Marcar'}</span>
                 <span className="text-[10px] text-slate-400">▾</span>
               </button>
 
@@ -7312,54 +7302,35 @@ async function handleSaveSidePanel(e) {
           </div>
         </div>
 
-        {/* Barra Superior Limpia de Pintura de Fondo y Selector de Potreros (Escritorio >= 768px) */}
-        <div className="hidden md:flex px-4 py-3 bg-slate-100 border-b border-slate-200 flex-wrap items-center justify-between gap-3 text-xs">
-          {/* Bloque 1: Pintura de Fondo de Potreros (selección única) */}
+        {/* Barra 2: Capas + Selector de Potreros + Leyenda unificada en 1 sola línea (Escritorio >= 768px) */}
+        <div className="hidden md:flex px-4 py-2 bg-slate-50 border-b border-slate-200 flex-wrap items-center justify-between gap-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-extrabold text-slate-700 mr-1 flex items-center gap-1">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-800" />
-              Pintura de Fondo:
+            <span className="font-bold text-slate-600 mr-0.5 flex items-center gap-1 text-[11px] uppercase tracking-wider">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-700" />
+              Capa:
             </span>
 
             {[
-              {
-                id: 'contornos',
-                label: '🔲 Solo Contornos (Transparente)',
-                desc: 'Bordes nítidos sin relleno para resaltar foto satelital e infraestructura',
-              },
-              {
-                id: 'semaforo',
-                label: '🚦 Semáforo de Carga (cab/ha)',
-                desc: 'Colorea en alto contraste según estado y carga instantánea',
-              },
-              {
-                id: 'pasturas',
-                label: '🌱 Pasturas / Siembras',
-                desc: 'Colorea según recurso forrajero implantado o campo natural',
-              },
-              {
-                id: 'ambientes',
-                label: '🏞️ Ambientes',
-                desc: 'Colorea según Loma, Bajo Dulce, Bajo Salino o Bajo Anegable',
-              },
+              { id: 'semaforo', label: 'Semáforo Carga', desc: 'Colorea según estado y carga instantánea' },
+              { id: 'pasturas', label: 'Pasturas / Siembras', desc: 'Colorea según recurso forrajero implantado' },
+              { id: 'ambientes', label: 'Ambientes', desc: 'Colorea según Loma, Bajo Dulce, Salino o Anegable' },
+              { id: 'contornos', label: 'Solo Contornos', desc: 'Bordes nítidos sin relleno para inspección satelital' },
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 title={m.desc}
                 onClick={() => setMapViewMode(m.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
                   mapViewMode === m.id
-                    ? 'bg-emerald-900 text-white border-emerald-950 shadow-sm'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-emerald-50'
+                    ? 'bg-emerald-950 text-white border-emerald-950'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 {m.label}
               </button>
             ))}
-          </div>
 
-          <div className="flex items-center gap-2">
             <select
               value={selectedPotreroNum || ''}
               onChange={(e) => {
@@ -7371,9 +7342,9 @@ async function handleSaveSidePanel(e) {
                   setSelectedPotreroNum(Number(e.target.value));
                 }
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800"
+              className="ml-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-800"
             >
-              <option value="">Ir a potrero... (Vista General)</option>
+              <option value="">Ir a potrero...</option>
               {potreros.map((p) => {
                 const cab = cabezasPorPotrero[p.numero] || 0;
                 return (
@@ -7384,103 +7355,52 @@ async function handleSaveSidePanel(e) {
               })}
             </select>
           </div>
-        </div>
 
-        {/* Barra de Mini-Leyenda de Colores según Modo de Pintura Activo (Escritorio >= 768px) */}
-        <div className="hidden md:flex px-4 py-2 bg-slate-900 text-white border-b border-slate-800 flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-[10.5px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-              <span>🎨 Leyenda:</span>
-            </span>
-
-            {mapViewMode === 'contornos' && (
-              <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded border-2 border-cyan-400 bg-cyan-400/10 inline-block" />
-                  <strong className="text-cyan-300">Solo Contornos:</strong>
-                  <span className="text-slate-300">Relleno transparente al 5% con borde cian para inspección satelital nítida</span>
-                </span>
-              </div>
-            )}
-
+          {/* Leyenda inline compacta */}
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
             {mapViewMode === 'semaforo' && (
-              <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 text-[11px]">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-sm" />
-                  <span className="text-emerald-300 font-bold">Óptima (≤ Receptividad EV/ha)</span>
+              <>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  Óptima
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shadow-sm" />
-                  <span className="text-amber-300 font-bold">Media / Alta (Recep a +25%)</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-amber-500" />
+                  Media
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm" />
-                  <span className="text-red-300 font-bold">Sobrecarga (&gt; +25%)</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-red-500" />
+                  Sobrecarga
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-500 border border-slate-400" />
-                  <span className="text-slate-300 font-medium">Descanso (0 cab.)</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-slate-400" />
+                  Descanso
                 </span>
-              </div>
+              </>
             )}
-
             {mapViewMode === 'pasturas' && (
-              <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 text-[11px]">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#84cc16] shadow-sm" />
-                  <span className="text-lime-300 font-bold">Campo Natural (Verde Suave)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#f59e0b] shadow-sm" />
-                  <span className="text-amber-300 font-bold">Maíz / Sorgo (Ámbar Dorado)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#059669] shadow-sm" />
-                  <span className="text-emerald-300 font-bold">Festuca / Consociada (Esmeralda)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#06b6d4] shadow-sm" />
-                  <span className="text-cyan-300 font-bold">Verdeo / Avena (Turquesa)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#8b5cf6] shadow-sm" />
-                  <span className="text-purple-300 font-bold">Alfalfa (Violeta)</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#ea580c] shadow-sm" />
-                  <span className="text-orange-300 font-bold">Agropiro (Naranja)</span>
-                </span>
-              </div>
+              <>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#84cc16]" />Natural</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#f59e0b]" />Maíz/Sorgo</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#059669]" />Festuca</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#06b6d4]" />Verdeo</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#8b5cf6]" />Alfalfa</span>
+              </>
             )}
-
             {mapViewMode === 'ambientes' && (
-              <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 text-[11px]">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#06b6d4] shadow-sm" />
-                  <span className="text-cyan-300 font-bold">Bajo Dulce / Natural</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#f59e0b] shadow-sm" />
-                  <span className="text-amber-300 font-bold">Mixto Loma / Bajo</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#22c55e] shadow-sm" />
-                  <span className="text-emerald-300 font-bold">Loma</span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded bg-[#f43f5e] shadow-sm" />
-                  <span className="text-rose-300 font-bold">Bajo Salino / Anegable</span>
-                </span>
-              </div>
+              <>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#22c55e]" />Loma</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#f59e0b]" />Mixto</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#06b6d4]" />Bajo Dulce</span>
+                <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-[#f43f5e]" />Salino/Aneg.</span>
+              </>
             )}
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 text-[10px] text-slate-400">
-            <span>🏷️ Números (P#)</span>
-            <span>•</span>
-            <span>🐄 Rodeos activos</span>
-            <span>•</span>
-            <span>📌 Post-its ({alertasActivasCount})</span>
+            {mapViewMode === 'contornos' && (
+              <span className="inline-flex items-center gap-1.5 text-slate-600">
+                <span className="w-2.5 h-2.5 rounded border-2 border-cyan-500 bg-cyan-500/10 inline-block" />
+                Contornos limpios (satélite HD)
+              </span>
+            )}
           </div>
         </div>
 
