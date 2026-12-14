@@ -92,6 +92,7 @@ export default function CostosMargenesPanel({
         totalEjecutadoUsd > 0 ? totalEjecutadoUsd : resumenEficiencia?.costoTotalActual || 0,
       totalProyectado12mUsd,
       mesesCerradosCount: mesesTranscurridos.length,
+      mesesConMovimientos: Math.max(1, mesesConDato),
       maxMesUsd,
     };
   }, [campanaEficiencia, gastos, laboresSiembras, tcRef, fechaOperacion, resumenEficiencia]);
@@ -104,7 +105,8 @@ export default function CostosMargenesPanel({
     const proy12mArs = Math.round(proy12mUsd * tcRef);
     const margenNetoUsd = metV.ingresosNetosUsd - gastoAcumUsd;
     const margenNetoArs = Math.round(margenNetoUsd * tcRef);
-    const pe = calcularPuntoEquilibrioGanadero({
+
+    const peEjecutado = calcularPuntoEquilibrioGanadero({
       gastoTotalArs: gastoAcumArs,
       gastoTotalUsd: gastoAcumUsd,
       ingresosNetosVentasArs: metV.ingresosNetosArs,
@@ -113,6 +115,44 @@ export default function CostosMargenesPanel({
       kilosVendidos: metV.kilosTotales,
       dolarVenta: tcRef,
     });
+
+    const peProy12m = calcularPuntoEquilibrioGanadero({
+      gastoTotalArs: proy12mArs,
+      gastoTotalUsd: proy12mUsd,
+      ingresosNetosVentasArs: metV.ingresosNetosArs,
+      ingresosNetosVentasUsd: metV.ingresosNetosUsd,
+      cabezasVendidas: metV.cabezasTotales,
+      kilosVendidos: metV.kilosTotales,
+      dolarVenta: tcRef,
+    });
+
+    const stockCabezas =
+      Number(resumenEficiencia?.stockCabezas || resumenEficiencia?.totalCabezas || 0) ||
+      (resumenEficiencia?.costoPorCabAno > 0
+        ? Math.round((resumenEficiencia?.costoTotalActual || gastoAcumUsd) / resumenEficiencia.costoPorCabAno)
+        : 0);
+
+    const costoCabAcumUsd =
+      stockCabezas > 0 ? gastoAcumUsd / stockCabezas : (resumenEficiencia?.costoPorCabAno || 0);
+    const costoCabAcumArs = Math.round(costoCabAcumUsd * tcRef);
+
+    const costoCabProy12mUsd =
+      stockCabezas > 0 ? proy12mUsd / stockCabezas : costoCabAcumUsd * (12 / flujo12Meses.mesesConMovimientos);
+    const costoCabProy12mArs = Math.round(costoCabProy12mUsd * tcRef);
+
+    const precioPromedioVentaKgArs =
+      metV.kilosTotales > 0 ? metV.ingresosNetosArs / metV.kilosTotales : 0;
+    const equivTerneroKg =
+      precioPromedioVentaKgArs > 0
+        ? Math.round(costoCabAcumArs / precioPromedioVentaKgArs)
+        : Math.round(resumenEficiencia?.equivTerneroKg || 0);
+
+    const hasKilosVendidos = metV.kilosTotales > 0;
+    const gastoPorKgVendidoUsd = hasKilosVendidos
+      ? gastoAcumUsd / metV.kilosTotales
+      : (resumenEficiencia?.costoPorKg || 0);
+    const gastoPorKgVendidoArs = Math.round(gastoPorKgVendidoUsd * tcRef);
+
     return {
       gastoAcumUsd,
       gastoAcumArs,
@@ -121,14 +161,23 @@ export default function CostosMargenesPanel({
       ingresosUsd: metV.ingresosNetosUsd,
       margenNetoUsd,
       margenNetoArs,
-      equilibrioCab: pe.cabezasPuntoEquilibrio || 0,
+      equilibrioEjecutadoCab: peEjecutado.cabezasPuntoEquilibrio || 0,
+      equilibrioProy12mCab: peProy12m.cabezasPuntoEquilibrio || 0,
+      costoCabAcumUsd,
+      costoCabAcumArs,
+      costoCabProy12mUsd,
+      costoCabProy12mArs,
+      equivTerneroKg,
+      hasKilosVendidos,
+      gastoPorKgVendidoUsd,
+      gastoPorKgVendidoArs,
     };
-  }, [ventas, tcRef, flujo12Meses]);
+  }, [ventas, tcRef, flujo12Meses, resumenEficiencia]);
 
-  const costoCabUsd = resumenEficiencia?.costoPorCabAno || 0;
-  const costoCabArs = Math.round(costoCabUsd * tcRef);
-  const costoKgUsd = resumenEficiencia?.costoPorKg || 0;
-  const costoKgArs = Math.round(costoKgUsd * tcRef);
+  const mesesLabel =
+    flujo12Meses.mesesConMovimientos === 1
+      ? '1 mes'
+      : `${flujo12Meses.mesesConMovimientos} meses`;
 
   const rubrosActivos = (resumenEficiencia?.rubrosComparativa || []).filter(
     (r) => (Number(r.actual) || 0) > 0
@@ -150,7 +199,7 @@ export default function CostosMargenesPanel({
             <span className="text-xs font-bold text-slate-500">ARS</span>
           </div>
           <div className="text-xs font-bold text-slate-700">
-            Ejecutado: USD {Math.round(metricasFinancieras.gastoAcumUsd).toLocaleString('es-AR')}
+            Ejecutado ({mesesLabel}): USD {Math.round(metricasFinancieras.gastoAcumUsd).toLocaleString('es-AR')}
           </div>
           <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-amber-800">
             Proy. 12 meses: USD {Math.round(metricasFinancieras.proy12mUsd).toLocaleString('es-AR')} ($
@@ -158,24 +207,29 @@ export default function CostosMargenesPanel({
           </div>
         </div>
 
-        {/* 2. Costo Operativo por Cabeza/Año y Costo por Kilo Producido */}
+        {/* 2. Costo Operativo por Cabeza (Acum. vs Proy. 12M) y Gasto por Kilo */}
         <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Costo Operativo / Cabeza &amp; Kilo
           </div>
           <div className="text-2xl font-black text-slate-950 tracking-tight">
-            ${costoCabArs.toLocaleString('es-AR')}{' '}
-            <span className="text-xs font-bold text-slate-500">/cab/año</span>
+            ${metricasFinancieras.costoCabAcumArs.toLocaleString('es-AR')}{' '}
+            <span className="text-xs font-bold text-slate-500">/cab (acum. {mesesLabel})</span>
           </div>
           <div className="text-xs font-bold text-sky-800">
-            USD {costoCabUsd.toFixed(1)}/cab/año · {Math.round(resumenEficiencia?.equivTerneroKg || 0)} kg ternero equiv.
+            USD {metricasFinancieras.costoCabAcumUsd.toFixed(1)}/cab · {metricasFinancieras.equivTerneroKg.toLocaleString('es-AR')} kg ternero equiv.
           </div>
-          <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-slate-700">
-            Costo por kg producido: ${costoKgArs.toLocaleString('es-AR')}/kg (USD {costoKgUsd.toFixed(2)}/kg)
+          <div className="pt-1.5 border-t border-slate-100 space-y-0.5 text-[11px]">
+            <div className="font-bold text-amber-800">
+              Proy. 12M: ${metricasFinancieras.costoCabProy12mArs.toLocaleString('es-AR')} /cab/año (USD {metricasFinancieras.costoCabProy12mUsd.toFixed(1)}/cab/año)
+            </div>
+            <div className="font-semibold text-slate-600">
+              {metricasFinancieras.hasKilosVendidos ? 'Gasto acum. / kg vendido' : 'Gasto acum. / kg'}: ${metricasFinancieras.gastoPorKgVendidoArs.toLocaleString('es-AR')}/kg (USD {metricasFinancieras.gastoPorKgVendidoUsd.toFixed(2)}/kg)
+            </div>
           </div>
         </div>
 
-        {/* 3. Margen Neto Operativo y Equilibrio en Cabezas */}
+        {/* 3. Margen Neto Operativo y Equilibrio en Cabezas (Ejecutado vs Proy. 12M) */}
         <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Margen Neto Operativo &amp; Equilibrio
@@ -193,8 +247,13 @@ export default function CostosMargenesPanel({
             {metricasFinancieras.margenNetoUsd >= 0 ? '+' : '-'}USD{' '}
             {Math.abs(Math.round(metricasFinancieras.margenNetoUsd)).toLocaleString('es-AR')} (Ventas − Gastos)
           </div>
-          <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-emerald-800">
-            Punto de Equilibrio: ~{metricasFinancieras.equilibrioCab.toLocaleString('es-AR')} cabezas/año
+          <div className="pt-1.5 border-t border-slate-100 space-y-0.5 text-[11px]">
+            <div className="font-bold text-emerald-800">
+              Equilibrio gasto ejecutado (hoy): ~{metricasFinancieras.equilibrioEjecutadoCab.toLocaleString('es-AR')} cabezas
+            </div>
+            <div className="font-bold text-amber-800">
+              Equilibrio anual proyectado (12M): ~{metricasFinancieras.equilibrioProy12mCab.toLocaleString('es-AR')} cabezas/año
+            </div>
           </div>
         </div>
       </div>
