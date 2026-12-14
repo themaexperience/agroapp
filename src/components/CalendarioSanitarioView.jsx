@@ -184,16 +184,20 @@ export default function CalendarioSanitarioView({
   const [agendaBatchItems, setAgendaBatchItems] = useState([]);
 
   useEffect(() => {
-    if (!modalNewOpen) return;
+    if (!modalNewOpen && !modalEventDetail) return;
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        setModalNewOpen(false);
-        setAgendaBatchItems([]);
+        if (modalNewOpen) {
+          setModalNewOpen(false);
+          setAgendaBatchItems([]);
+        } else if (modalEventDetail) {
+          setModalEventDetail(null);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modalNewOpen]);
+  }, [modalNewOpen, modalEventDetail]);
 
   function getDateShortcutIso(kind) {
     const d = new Date();
@@ -3985,15 +3989,20 @@ export default function CalendarioSanitarioView({
                     <button
                       type="button"
                       onClick={() => handleDeleteEvento(modalEventDetail)}
-                      className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer transition shadow-2xs"
-                      title="Eliminar protocolo"
+                      className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                      title="Eliminar definitivamente"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar</span>
                     </button>
 
-                    {(modalEventDetail.categoryGroup === 'manejo' ||
-                      modalEventDetail.tipo?.toLowerCase().includes('reproductivo') ||
-                      modalEventDetail.raw?.rodeo_aplicado) && (
+                    {modalEventDetail.source === 'sanidad' &&
+                      !/tarea|mantenimiento|proveedor|vencimiento|pago|gasoil/i.test(
+                        `${modalEventDetail.tipo || ''} ${modalEventDetail.title || ''}`
+                      ) &&
+                      (modalEventDetail.categoryGroup === 'manejo' ||
+                        modalEventDetail.tipo?.toLowerCase().includes('reproductivo') ||
+                        modalEventDetail.raw?.rodeo_aplicado) && (
                       <button
                         type="button"
                         onClick={() => {
