@@ -6,6 +6,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import * as XLSX from 'xlsx';
+import { jsPDF } from 'jspdf';
 import {
   Sprout,
   Plus,
@@ -1354,19 +1355,386 @@ export default function SiembrasView({
   }
 
   // Imprimir Ficha limpia (@media print)
+  // Generar PDF vectorial limpio A4 Portrait (1 hoja) con jsPDF (Operativo + Presupuesto USD/ARS)
   function handlePrintFicha() {
-    if (typeof window === 'undefined') return;
-    document.body.classList.add('printing-siembra-ficha');
-    const cleanup = () => {
-      document.body.classList.remove('printing-siembra-ficha');
-      window.removeEventListener('afterprint', cleanup);
-    };
-    window.addEventListener('afterprint', cleanup);
-    setTimeout(() => {
-      window.print();
-      // Fallback por si el navegador no dispara afterprint
-      setTimeout(cleanup, 1500);
-    }, 60);
+    if (!fichaData) return;
+    try {
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageW = doc.internal.pageSize.getWidth(); // 210
+      const pageH = doc.internal.pageSize.getHeight(); // 297
+      const m = 14;
+      const contentW = pageW - m * 2; // 182
+      let y = 14;
+
+      const checkPage = (needed = 14) => {
+        if (y + needed > pageH - 16) {
+          doc.addPage();
+          y = 16;
+        }
+      };
+
+      // Banda superior verde bosque (#14532D)
+      doc.setFillColor(20, 83, 45);
+      doc.rect(m, y, contentW, 1.6, 'F');
+      y += 5.5;
+
+      // Cabecera Institucional Compacta
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(21, 128, 61);
+      doc.text('ESTABLECIMIENTO SAN JOSÉ · AGROGANADERA RINCÓN DEL SUR S.A.', m, y);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        `Superficie Total: ${fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha`,
+        pageW - m,
+        y,
+        { align: 'right' }
+      );
+      y += 5;
+
+      const esPromocion = fichaData.modalidadAgronomica === 'Promoción';
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        esPromocion
+          ? 'ORDEN DE PROMOCIÓN & PRESUPUESTO AGRONÓMICO'
+          : 'ORDEN DE SIEMBRA & PRESUPUESTO AGRONÓMICO',
+        m,
+        y
+      );
+
+      if (showMoney) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(`TC Ref: $${tcDolar.toLocaleString('es-AR')} ARS/USD`, pageW - m, y, { align: 'right' });
+      }
+      y += 5;
+
+      const cultivoTitle = `${fichaData.siembra.cultivo_variedad || 'Cultivo'}${
+        fichaData.siembra.variedad_hibrido ? ` (${fichaData.siembra.variedad_hibrido})` : ''
+      } · ${fichaData.tipoRecurso} · Estado: ${fichaData.estadoNorm}`;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(30, 41, 59);
+      doc.text(cultivoTitle, m, y);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Fecha: ${formatFechaAR(fichaData.siembra.fecha)} · Campaña ${fichaData.siembra.campana || '2026/2027'}`,
+        pageW - m,
+        y,
+        { align: 'right' }
+      );
+      y += 4.5;
+
+      if (fichaData.contratistaEquipo) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(`Equipo / Contratista: ${fichaData.contratistaEquipo}`, m, y);
+        y += 4.5;
+      }
+
+      // Fila de Potreros Asignados
+      const lotesTxt =
+        (fichaData.lotesAsignados || []).length > 0
+          ? (fichaData.lotesAsignados || [])
+              .map(
+                (l) =>
+                  `P#${l.potrero_numero} · ${Number(l.hectareas_sembradas || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha`
+              )
+              .join('   |   ')
+          : `P#${fichaData.siembra.potrero_numero} · ${fichaData.ha} ha`;
+
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      const potLines = doc.splitTextToSize(`Potreros incluidos: ${lotesTxt}`, contentW - 6);
+      const potBoxH = Math.max(7.5, potLines.length * 4 + 3.5);
+      doc.roundedRect(m, y, contentW, potBoxH, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(potLines, m + 3, y + 4.8);
+      y += potBoxH + 5;
+
+      // =====================================================================
+      // BLOQUE 1 — FICHA OPERATIVA (INSUMOS Y LABORES)
+      // =====================================================================
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(20, 83, 45);
+      doc.text('BLOQUE 1 — FICHA OPERATIVA (GALPÓN Y CAMPO)', m, y);
+      doc.setDrawColor(187, 247, 208);
+      doc.setLineWidth(0.4);
+      doc.line(m, y + 1.5, pageW - m, y + 1.5);
+      y += 5.5;
+
+      // Tabla compacta de Insumos Operativos
+      doc.setFillColor(241, 245, 249);
+      doc.rect(m, y, contentW, 6.2, 'F');
+      doc.setDrawColor(203, 213, 225);
+      doc.line(m, y + 6.2, pageW - m, y + 6.2);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text('PRODUCTO', m + 2, y + 4.2);
+      doc.text('TIPO', m + 88, y + 4.2);
+      doc.text('DOSIS / HA', m + 144, y + 4.2, { align: 'right' });
+      doc.text(`TOTAL LOTE (${fichaData.ha} ha)`, pageW - m - 2, y + 4.2, { align: 'right' });
+      y += 6.2;
+
+      if (fichaData.insumos.length === 0) {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text('Sin insumos registrados.', m + 2, y + 4.5);
+        y += 7;
+      } else {
+        fichaData.insumos.forEach((ins, idx) => {
+          checkPage(7);
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(m, y, contentW, 5.8, 'F');
+          }
+          doc.setDrawColor(226, 232, 240);
+          doc.line(m, y + 5.8, pageW - m, y + 5.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.6);
+          doc.setTextColor(15, 23, 42);
+          doc.text(String(ins.producto || '').slice(0, 44), m + 2, y + 4);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(71, 85, 105);
+          doc.text(String(ins.tipo || '').slice(0, 22), m + 88, y + 4);
+          doc.setTextColor(15, 23, 42);
+          doc.text(`${ins.dosis_ha} ${ins.unidad}`, m + 144, y + 4, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.text(formatTotalLoteInsumo(ins.total_lote, ins.unidad), pageW - m - 2, y + 4, { align: 'right' });
+          y += 5.8;
+        });
+      }
+      y += 3.5;
+
+      // Recuadro Caldo y Orden de Mezcla
+      if (fichaData.caldo) {
+        checkPage(14);
+        const caldoLines = doc.splitTextToSize(fichaData.caldo, contentW - 6);
+        const caldoH = Math.max(9, caldoLines.length * 3.8 + 5.5);
+        doc.setFillColor(240, 249, 255);
+        doc.setDrawColor(56, 189, 248);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(m, y, contentW, caldoH, 1.5, 1.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(12, 74, 110);
+        doc.text('INDICACIONES DE CALDO Y ORDEN DE MEZCLA:', m + 3, y + 4);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(caldoLines, m + 3, y + 8);
+        y += caldoH + 3.5;
+      }
+
+      // Tabla compacta de Labores Operativas con checkbox vectorial
+      checkPage(16);
+      doc.setFillColor(241, 245, 249);
+      doc.rect(m, y, contentW, 6.2, 'F');
+      doc.setDrawColor(203, 213, 225);
+      doc.line(m, y + 6.2, pageW - m, y + 6.2);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text('LABOR / PASADA', m + 2, y + 4.2);
+      doc.text('MODALIDAD', m + 88, y + 4.2);
+      doc.text('FECHA', m + 128, y + 4.2);
+      doc.text('CONTROL', m + 152, y + 4.2);
+      y += 6.2;
+
+      if (fichaData.laboreos.length === 0) {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(7.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text('Sin labores registradas.', m + 2, y + 4.5);
+        y += 7;
+      } else {
+        fichaData.laboreos.forEach((lb, idx) => {
+          checkPage(7);
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(m, y, contentW, 5.8, 'F');
+          }
+          doc.setDrawColor(226, 232, 240);
+          doc.line(m, y + 5.8, pageW - m, y + 5.8);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.6);
+          doc.setTextColor(15, 23, 42);
+          doc.text(String(lb.labor || '').slice(0, 44), m + 2, y + 4);
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(71, 85, 105);
+          doc.text(String(lb.modalidad || ''), m + 88, y + 4);
+          doc.text(lb.fecha ? formatFechaAR(lb.fecha) : '-', m + 128, y + 4);
+          // Checkbox vectorial
+          doc.setDrawColor(71, 85, 105);
+          doc.setLineWidth(0.3);
+          doc.rect(m + 152, y + 1.4, 3, 3);
+          doc.setDrawColor(203, 213, 225);
+          doc.line(m + 157, y + 4.2, pageW - m - 2, y + 4.2);
+          y += 5.8;
+        });
+      }
+      y += 6;
+
+      // =====================================================================
+      // BLOQUE 2 — PRESUPUESTO ECONÓMICO (USD Y ARS)
+      // =====================================================================
+      if (showMoney) {
+        checkPage(32);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(15, 23, 42);
+        doc.text('BLOQUE 2 — PRESUPUESTO ECONÓMICO (USD Y ARS)', m, y);
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.4);
+        doc.line(m, y + 1.5, pageW - m, y + 1.5);
+        y += 5.5;
+
+        // Tabla unificada de costos (Insumos + Labores)
+        doc.setFillColor(241, 245, 249);
+        doc.rect(m, y, contentW, 6.2, 'F');
+        doc.setDrawColor(203, 213, 225);
+        doc.line(m, y + 6.2, pageW - m, y + 6.2);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.setTextColor(15, 23, 42);
+        doc.text('CONCEPTO (INSUMO / LABOR)', m + 2, y + 4.2);
+        doc.text('PRECIO UNIT.', m + 98, y + 4.2, { align: 'right' });
+        doc.text('COSTO/HA USD', m + 126, y + 4.2, { align: 'right' });
+        doc.text('SUBTOTAL USD', m + 154, y + 4.2, { align: 'right' });
+        doc.text('SUBTOTAL ARS', pageW - m - 2, y + 4.2, { align: 'right' });
+        y += 6.2;
+
+        const econRows = [
+          ...fichaData.insumos.map((ins) => ({
+            label: `${ins.producto} (${ins.dosis_ha} ${ins.unidad})`,
+            unit: `USD ${Number(ins.precio_unitario || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`,
+            haUsd: Number(ins.costo_ha || 0),
+            subUsd: Number(ins.subtotal || 0),
+          })),
+          ...fichaData.laboreos.map((lb) => ({
+            label: `Labor: ${lb.labor} (${lb.modalidad})`,
+            unit: `USD ${Number(lb.costo_ha || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}/ha`,
+            haUsd: Number(lb.costo_ha || 0),
+            subUsd: Number(lb.subtotal || 0),
+          })),
+        ];
+
+        econRows.forEach((row, idx) => {
+          checkPage(6.5);
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(m, y, contentW, 5.5, 'F');
+          }
+          doc.setDrawColor(226, 232, 240);
+          doc.line(m, y + 5.5, pageW - m, y + 5.5);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.4);
+          doc.setTextColor(15, 23, 42);
+          doc.text(String(row.label).slice(0, 46), m + 2, y + 3.8);
+          doc.setTextColor(71, 85, 105);
+          doc.text(row.unit, m + 98, y + 3.8, { align: 'right' });
+          doc.text(`USD ${row.haUsd.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`, m + 126, y + 3.8, { align: 'right' });
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(15, 23, 42);
+          doc.text(`USD ${Math.round(row.subUsd).toLocaleString('es-AR')}`, m + 154, y + 3.8, { align: 'right' });
+          doc.setFont('helvetica', 'normal');
+          doc.text(`$${Math.round(row.subUsd * tcDolar).toLocaleString('es-AR')}`, pageW - m - 2, y + 3.8, { align: 'right' });
+          y += 5.5;
+        });
+
+        y += 4;
+
+        // Caja Resumen Final Destacada
+        checkPage(22);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.5);
+        doc.roundedRect(m, y, contentW, 20, 1.8, 1.8, 'FD');
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(51, 65, 85);
+        doc.text(
+          `Subtotal Insumos: USD ${Number(fichaData.insumosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha  ·  USD ${Math.round(fichaData.totalInsumos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInsumos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          m + 4,
+          y + 5.5
+        );
+        doc.text(
+          `Subtotal Labores: USD ${Number(fichaData.laboreosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha  ·  USD ${Math.round(fichaData.totalLaboreos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalLaboreos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          m + 4,
+          y + 10.5
+        );
+
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.25);
+        doc.line(m + 4, y + 12.6, pageW - m - 4, y + 12.6);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.setTextColor(20, 83, 45);
+        doc.text(
+          `INVERSIÓN TOTAL ORDEN: USD ${Number(fichaData.totalHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha ($${Math.round((fichaData.totalHa || 0) * tcDolar).toLocaleString('es-AR')} ARS/ha)  →  Total Lote: USD ${Math.round(fichaData.totalInvertido).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInvertido * tcDolar).toLocaleString('es-AR')} ARS)`,
+          m + 4,
+          y + 17.4
+        );
+        y += 24;
+      }
+
+      // Pie de Página: Notas de Campo limpias + Firma y Fecha de Emisión
+      if (fichaData.notas) {
+        checkPage(16);
+        const notaLines = doc.splitTextToSize(`Notas de Campo: ${fichaData.notas}`, contentW - 4);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(notaLines, m, y);
+        y += notaLines.length * 3.8 + 4;
+      }
+
+      const footY = Math.max(y + 8, pageH - 18);
+      if (footY < pageH - 6) {
+        doc.setDrawColor(203, 213, 225);
+        doc.setLineWidth(0.3);
+        doc.line(m, footY, m + 65, footY);
+        doc.line(pageW - m - 65, footY, pageW - m, footY);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text('Responsable de Campo / Contratista', m + 32.5, footY + 4, { align: 'center' });
+        doc.text('V°B° Administración San José', pageW - m - 32.5, footY + 4, { align: 'center' });
+        doc.text(
+          `Emitido el ${formatFechaAR(new Date().toISOString().slice(0, 10))}`,
+          pageW / 2,
+          footY + 4,
+          { align: 'center' }
+        );
+      }
+
+      const safeCultivo = String(fichaData.siembra.cultivo_variedad || 'Orden')
+        .replace(/[^a-zA-Z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+      const safeFecha = String(fichaData.siembra.fecha || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      doc.save(`Orden_Siembra_${safeCultivo}_${safeFecha}.pdf`);
+      notify?.('PDF de Orden de Siembra generado con éxito.', 'success');
+    } catch (err) {
+      notify?.(`Error al generar PDF: ${err.message}`, 'error');
+    }
   }
 
   // Exportar listado a Excel
