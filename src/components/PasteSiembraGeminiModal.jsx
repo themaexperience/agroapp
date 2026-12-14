@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { X, Copy, Sparkles, Check, ClipboardPaste, Loader2, Upload, FileText } from 'lucide-react';
 import { resolveDolarVenta } from '../utils/valuationEngine.js';
+import { callGeminiJSON, isPlainTextFile, MAX_GEMINI_BATCH_FILES } from '../services/geminiService.js';
 
 export const PROMPT_MAESTRO_SIEMBRA_IA = `Actuá como ingeniero agrónomo de Estancia San José (Cuenca del Salado, Las Flores).
 A partir de los audios, fotos, PDFs, presupuestos o notas que te paso a continuación, armá la Orden de Siembra respetando ESTRICTAMENTE este molde con estas etiquetas exactas (sin agregar texto extra antes ni después, sin markdown ni tablas):
@@ -325,7 +326,7 @@ export default function PasteSiembraGeminiModal({
       }
     }
 
-    // 2. Respaldo Gemini 2.5 Flash blindado (texto libre y/o múltiples PDFs/imágenes unificados)
+    // 2. Respaldo Gemini 2.5 Flash blindado vía src/services/geminiService.js
     setParsing(true);
     try {
       const potList = (potreros || [])
@@ -351,40 +352,11 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
   "notas_campo": "string"
 }`;
 
-      const parts = [{ text: prompt }];
-      for (const f of binaryFiles) {
-        const b64 = await fileToBase64(f);
-        parts.push({
-          inlineData: {
-            mimeType: f.type || 'application/pdf',
-            data: b64,
-          },
-        });
-      }
-
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'gemini-2.5-flash',
-          contents: [{ role: 'user', parts }],
-        }),
+      const parsed = await callGeminiJSON({
+        prompt,
+        files: binaryFiles,
+        model: 'gemini-2.5-flash',
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const rawBody = await res.text();
-      if (!rawBody || !rawBody.trim()) {
-        throw new Error('Respuesta vacía del servidor IA');
-      }
-      let data = null;
-      try {
-        data = JSON.parse(rawBody);
-      } catch {
-        throw new Error('Respuesta no válida del servidor IA');
-      }
-      const outText =
-        data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-      const parsed = safeParseJSON(outText);
-      if (!parsed) throw new Error('No se pudo estructurar la respuesta en JSON.');
 
       const lotes = parsePotrerosText(parsed.potreros_texto || '', potreros);
       const totalHa =

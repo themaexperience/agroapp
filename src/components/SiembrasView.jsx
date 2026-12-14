@@ -2355,7 +2355,7 @@ export default function SiembrasView({
                     className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>✨ Pegar / Subir Orden Completa</span>
+                    <span>✨ Pegar / Subir Orden Completa (hasta 10 archivos)</span>
                   </button>
                   <button
                     type="button"

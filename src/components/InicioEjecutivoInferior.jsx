@@ -13,6 +13,7 @@ import {
 import { supabase } from '../lib/supabase';
 import { formatFechaAR } from '../utils/dateHelper.js';
 import { safeDiv } from '../utils/valuationEngine.js';
+import { callGeminiJSON } from '../services/geminiService.js';
 
 function calcRodeoHeads(r) {
   if (!r) return 0;
@@ -149,29 +150,14 @@ Datos reales:
 - Última lluvia: ${contextoCampo.ultimaLluvia ? `${contextoCampo.ultimaLluvia.milimetros} mm el ${contextoCampo.ultimaLluvia.fecha}` : 'Sin registros recientes'}
 Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 caracteres","detalle":"2 oraciones concretas y accionables para hoy","accion":"1 paso práctico concreto"}. Sin markdown ni texto extra.`;
 
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'gemini-2.5-flash',
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const rawText =
-        data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        if (parsed?.titulo && parsed?.detalle) {
-          setSugerenciaIaCustom({
-            titulo: String(parsed.titulo),
-            detalle: String(parsed.detalle),
-            accion: String(parsed.accion || ''),
-          });
-          return;
-        }
+      const parsed = await callGeminiJSON({ prompt, model: 'gemini-2.5-flash' });
+      if (parsed?.titulo && parsed?.detalle) {
+        setSugerenciaIaCustom({
+          titulo: String(parsed.titulo),
+          detalle: String(parsed.detalle),
+          accion: String(parsed.accion || ''),
+        });
+        return;
       }
       setSugerenciaIaCustom(null);
     } catch {
