@@ -1600,69 +1600,113 @@ export default function TareasCampoView({
       {/* ========================================================================= */}
       {activeSolapa === 'tareas' && (
         <div className="space-y-6">
-          {/* KPIs de Tareas de Campo */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex items-center justify-between">
+          {/* KPIs de Tareas de Campo (Clicables como filtros directos) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setFilterEstado('PENDIENTES');
+                setFilterPrioridad('TODAS');
+              }}
+              className={`bg-white rounded-2xl p-4 sm:p-5 border text-left transition cursor-pointer flex items-center justify-between ${
+                filterEstado === 'PENDIENTES' && filterPrioridad === 'TODAS'
+                  ? 'ring-2 ring-emerald-700 border-emerald-700'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Tareas Pendientes
+                  Pendientes
                 </div>
-                <div className="text-2xl font-extrabold text-slate-900 mt-1">
+                <div className="text-2xl font-extrabold text-slate-950 mt-1 tabular-nums">
                   {stats.pendientesCount}
                 </div>
-                <div className="text-xs text-slate-600 font-medium mt-1">Por iniciar en el campo</div>
+                <div className="text-xs text-slate-600 font-medium mt-0.5">Por iniciar</div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-100 text-slate-700">
+              <div className="p-2.5 rounded-xl bg-slate-100 text-slate-700">
                 <ClipboardList className="w-5 h-5" />
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white rounded-2xl p-5 border border-blue-200 shadow-sm flex items-center justify-between bg-blue-50/30">
+            <button
+              type="button"
+              onClick={() => {
+                setFilterEstado('EN_CURSO');
+                setFilterPrioridad('TODAS');
+              }}
+              className={`bg-white rounded-2xl p-4 sm:p-5 border text-left transition cursor-pointer flex items-center justify-between ${
+                filterEstado === 'EN_CURSO'
+                  ? 'ring-2 ring-emerald-700 border-emerald-700'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
               <div>
-                <div className="text-[11px] font-black uppercase tracking-wider text-blue-900 flex items-center gap-1">
-                  <span>🚧 En Curso (Multi-Día)</span>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
+                  En Curso Multi-día
                 </div>
-                <div className="text-2xl font-black text-blue-900 mt-1">
+                <div className="text-2xl font-extrabold text-sky-900 mt-1 tabular-nums">
                   {stats.enCursoCount}
                 </div>
-                <div className="text-xs text-blue-700 font-medium mt-1">Con avances y trabajos activos</div>
+                <div className="text-xs text-slate-600 font-medium mt-0.5">Trabajos activos</div>
               </div>
-              <div className="p-3 rounded-xl bg-blue-100 text-blue-800">
+              <div className="p-2.5 rounded-xl bg-sky-50 text-sky-700">
                 <Construction className="w-5 h-5" />
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setFilterEstado('PENDIENTES');
+                setFilterPrioridad(filterPrioridad === 'Urgente' ? 'TODAS' : 'Urgente');
+              }}
+              className={`bg-white rounded-2xl p-4 sm:p-5 border text-left transition cursor-pointer flex items-center justify-between ${
+                filterPrioridad === 'Urgente'
+                  ? 'ring-2 ring-emerald-700 border-emerald-700'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Prioridad Urgente / Vencida
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                  Urgente / Vencida
                 </div>
-                <div className="text-2xl font-extrabold text-amber-800 mt-1">
+                <div className="text-2xl font-extrabold text-amber-800 mt-1 tabular-nums">
                   {stats.urgentesCount}
                 </div>
-                <div className="text-xs text-slate-600 font-medium mt-1">
-                  {stats.vencidasCount > 0 ? `${stats.vencidasCount} con fecha vencida` : 'Atención prioritaria'}
+                <div className="text-xs text-slate-600 font-medium mt-0.5">
+                  {stats.vencidasCount > 0 ? `${stats.vencidasCount} vencidas` : 'Prioritarias'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-amber-100 text-amber-800">
+              <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700">
                 <AlertTriangle className="w-5 h-5" />
               </div>
-            </div>
+            </button>
 
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                setFilterEstado('COMPLETADAS');
+                setFilterPrioridad('TODAS');
+              }}
+              className={`bg-white rounded-2xl p-4 sm:p-5 border text-left transition cursor-pointer flex items-center justify-between ${
+                filterEstado === 'COMPLETADAS'
+                  ? 'ring-2 ring-emerald-700 border-emerald-700'
+                  : 'border-slate-200/90 hover:border-slate-300'
+              }`}
+            >
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Tareas Completadas
+                <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  Completadas
                 </div>
-                <div className="text-2xl font-extrabold text-emerald-800 mt-1">
+                <div className="text-2xl font-extrabold text-emerald-800 mt-1 tabular-nums">
                   {stats.completadasCount}
                 </div>
-                <div className="text-xs text-slate-600 font-medium mt-1">Trabajos resueltos</div>
+                <div className="text-xs text-slate-600 font-medium mt-0.5">Resueltas</div>
               </div>
-              <div className="p-3 rounded-xl bg-emerald-100 text-emerald-800">
+              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
-            </div>
+            </button>
           </div>
 
           {/* Formulario Colapsable para Crear Nuevo Registro (cerrado por defecto) */}
@@ -2029,6 +2073,19 @@ export default function TareasCampoView({
 
                 <button
                   type="button"
+                  onClick={() => {
+                    setFilterTipoRegistro('Campo & Mantenimiento');
+                    setShowHojaPdfModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  title="Imprimir o exportar hoja de trabajo semanal para el personal"
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Parte para Personal</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setVistaEisenhower((v) => !v)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
                     vistaEisenhower
@@ -2037,7 +2094,7 @@ export default function TareasCampoView({
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>{vistaEisenhower ? 'Volver a Vista Lista' : 'Vista Matriz Eisenhower (2×2)'}</span>
+                  <span>{vistaEisenhower ? 'Vista Lista' : 'Matriz Eisenhower (2×2)'}</span>
                 </button>
               </div>
             </div>
@@ -2333,211 +2390,113 @@ export default function TareasCampoView({
                 const isAvanceFormOpen = activeAvanceFormId === t.id;
                 const isHistoryExpanded = Boolean(expandedAvances[t.id]);
 
+                const leftPriorityBorder = isCompletada
+                  ? 'border-l-emerald-500'
+                  : esVencida || t.prioridad === 'Urgente'
+                  ? 'border-l-rose-500'
+                  : venceHoy || t.prioridad === 'Alta' || t.prioridad === 'Media'
+                  ? 'border-l-amber-500'
+                  : 'border-l-slate-300';
+
+                const rubroSoftCls =
+                  metaTarea.tipo_registro === 'Lista de Compras'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200/80'
+                    : metaTarea.tipo_registro === 'Gestión & Decisiones'
+                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
+                    : metaTarea.tipo_registro === 'Consultas & Notas'
+                    ? 'bg-slate-100 text-slate-700 border-slate-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200/80';
+
                 return (
                   <div
                     key={t.id}
                     id={`tarea-item-${t.id}`}
-                    className={`bg-white rounded-2xl p-4 sm:p-5 border transition shadow-none hover:border-slate-300 flex flex-col gap-3.5 ${
-                      isCompletada
-                        ? 'border-emerald-200/80 bg-emerald-50/20 opacity-85'
-                        : isEnCurso
-                        ? 'border-blue-300/80 bg-blue-50/15'
-                        : esVencida
-                        ? 'border-red-300/80 bg-red-50/20'
-                        : 'border-slate-200/80'
+                    className={`bg-white rounded-xl px-4 py-3.5 border border-slate-200/90 border-l-[3px] ${leftPriorityBorder} transition hover:border-slate-300 flex flex-col gap-2.5 ${
+                      isCompletada ? 'opacity-70 bg-slate-50/70' : ''
                     }`}
                   >
-                    {/* Fila Principal: Checkbox + Título + Badges + Controles */}
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    {/* Fila Minimalista estilo Things 3 / Linear */}
+                    <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-3 flex-1 min-w-0">
-                        {/* Botón de Estado / Toggle */}
-                        {isCompletada ? (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeEstado(t, 'pendiente')}
-                            className="p-2 rounded-xl bg-emerald-700 text-white hover:bg-emerald-800 transition cursor-pointer mt-0.5 shadow-2xs"
-                            title="Reabrir tarea como pendiente"
-                          >
-                            <CheckCircle2 className="w-5 h-5" />
-                          </button>
-                        ) : isEnCurso ? (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeEstado(t, 'completada')}
-                            className="p-2 rounded-xl bg-blue-100 text-blue-800 hover:bg-emerald-600 hover:text-white transition cursor-pointer mt-0.5 border border-blue-300 shadow-2xs"
-                            title="Completar tarea"
-                          >
-                            <Construction className="w-5 h-5 animate-pulse" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeEstado(t, 'completada')}
-                            className="p-2 rounded-xl bg-slate-100 text-slate-400 hover:text-emerald-800 hover:bg-emerald-50 border border-slate-300 transition cursor-pointer mt-0.5"
-                            title="Marcar como realizada"
-                          >
-                            <Clock className="w-5 h-5" />
-                          </button>
-                        )}
+                        {/* Checkbox táctil circular a la izquierda */}
+                        <button
+                          type="button"
+                          onClick={() => handleChangeEstado(t, isCompletada ? 'pendiente' : 'completada')}
+                          className={`mt-0.5 w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition cursor-pointer group/chk ${
+                            isCompletada
+                              ? 'bg-emerald-600 border-emerald-600 text-white'
+                              : 'border-slate-300 hover:border-emerald-600 hover:bg-emerald-50 text-transparent hover:text-emerald-700'
+                          }`}
+                          title={isCompletada ? 'Reabrir tarea' : 'Marcar como completada'}
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </button>
 
                         <div
                           onClick={() => setQuickViewTarea(t)}
-                          className="min-w-0 space-y-1.5 flex-1 cursor-pointer group"
+                          className="min-w-0 flex-1 space-y-1 cursor-pointer group"
                           title="Clic para abrir Ficha de Lectura Rápida"
                         >
-                          {/* Línea 1: Título limpio a ancho completo */}
-                          <h4
-                            className={`text-sm sm:text-[15px] font-extrabold leading-snug group-hover:text-emerald-800 transition ${
-                              isCompletada ? 'line-through text-slate-400' : 'text-slate-900'
-                            }`}
-                          >
-                            {t.titulo}
-                          </h4>
-
-                          {/* Línea 2: Fila única ordenada con Estado, Tipo, Categoría, Prioridad, Fecha y Responsable */}
-                          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                            {isEnCurso ? (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-100 text-blue-900 border border-blue-300 inline-flex items-center gap-1">
-                                🚧 En Curso
-                              </span>
-                            ) : isCompletada ? (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300">
-                                ✅ Completada
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                                ⏳ Pendiente
-                              </span>
-                            )}
-
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                              {metaTarea.tipo_registro}
-                            </span>
-
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                                metaTarea.ambito_ejecucion === 'Administración'
-                                  ? 'bg-slate-800 text-white border-slate-800'
-                                  : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                          {/* Línea superior: Título + 1 único badge suave de Rubro */}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4
+                              className={`text-base font-semibold leading-snug group-hover:text-emerald-800 transition ${
+                                isCompletada ? 'text-slate-600' : 'text-slate-900'
                               }`}
                             >
-                              {metaTarea.ambito_ejecucion === 'Administración' ? '👔 Admin' : '🚜 Campo'}
+                              {t.titulo}
+                            </h4>
+                            <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${rubroSoftCls}`}>
+                              {metaTarea.tipo_registro}
                             </span>
-
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                              {t.categoria}
-                            </span>
-
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${pStyle}`}
-                            >
-                              {t.prioridad}
-                            </span>
-
-                            {metaTarea.duracion_estimada && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-900 border border-sky-200">
-                                ⏱ {metaTarea.duracion_estimada}
-                              </span>
-                            )}
-
-                            {metaTarea.plazo_compra && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                                ⏱ {metaTarea.plazo_compra}
-                              </span>
-                            )}
-
-                            {!isCompletada &&
-                              metaTarea.tipo_registro === 'Gestión & Decisiones' &&
-                              t.fecha_limite && (() => {
-                                const aging = getDecisionAgingStatus(t.fecha_limite, fechaOperacion);
-                                if (!aging) return null;
-                                const cls =
-                                  aging.level === 'critica'
-                                    ? 'bg-red-600 text-white border-red-700 animate-pulse'
-                                    : aging.level === 'proxima'
-                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200';
-                                return (
-                                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black border ${cls}`}>
-                                    {aging.label}
-                                  </span>
-                                );
-                              })()}
-
-                            {esVencida && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-red-600 text-white animate-pulse">
-                                Vencida
-                              </span>
-                            )}
-
-                            {venceHoy && (
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-500 text-white">
-                                Vence hoy
-                              </span>
-                            )}
-
-                            {t.fecha_limite && (
-                              <span
-                                className={`inline-flex items-center gap-1 font-semibold ml-1 ${
-                                  esVencida ? 'text-red-700' : venceHoy ? 'text-amber-700' : 'text-slate-500'
-                                }`}
-                              >
-                                <Calendar className="w-3 h-3 shrink-0" />
-                                {formatFechaAR(t.fecha_limite)}
-                              </span>
-                            )}
-
-                            {t.potrero_numero != null && (
-                              <span className="inline-flex items-center gap-0.5 font-semibold text-slate-600 ml-1">
-                                <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
-                                P#{t.potrero_numero}
-                              </span>
-                            )}
-
-                            {t.infraestructura_nombre && (
-                              <span className="inline-flex items-center gap-0.5 text-slate-500 ml-1">
-                                <Wrench className="w-3 h-3 text-slate-400 shrink-0" />
-                                {t.infraestructura_nombre}
-                              </span>
-                            )}
-
-                            {t.responsable && (
-                              <span className="text-slate-500 ml-1">
-                                · <strong className="text-slate-700">{t.responsable}</strong>
+                            {isEnCurso && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
+                                En Curso
                               </span>
                             )}
                           </div>
 
-                          {metaTarea.observacionesLimpias && (
-                            <p className="text-xs text-slate-500 italic line-clamp-1 pt-0.5">
-                              {metaTarea.observacionesLimpias}
-                            </p>
-                          )}
+                          {/* Línea inferior: descripción breve + ubicación + responsable (sin píldoras) */}
+                          <div className="text-xs text-slate-600 flex items-center gap-3 flex-wrap">
+                            {metaTarea.observacionesLimpias && (
+                              <span className="truncate max-w-md text-slate-600">
+                                {metaTarea.observacionesLimpias}
+                              </span>
+                            )}
+                            {(t.potrero_numero != null || t.infraestructura_nombre) && (
+                              <span className="inline-flex items-center gap-1 font-medium text-slate-700 shrink-0">
+                                <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                                {[
+                                  t.potrero_numero != null ? `Potrero ${t.potrero_numero}` : null,
+                                  t.infraestructura_nombre || null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            )}
+                            {t.responsable && (
+                              <span className="inline-flex items-center gap-1 font-medium text-slate-700 shrink-0">
+                                👤 {t.responsable}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Botonera Compacta: Solo ✓ Completar + Menú ⋮ (Acciones) */}
-                      <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
-                        {!isCompletada ? (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeEstado(t, 'completada')}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black inline-flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
-                            title="Marcar completada"
+                      {/* Derecha: únicamente Fecha límite + Menú ••• */}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {t.fecha_limite && (
+                          <span
+                            className={`text-xs font-semibold tabular-nums whitespace-nowrap ${
+                              esVencida
+                                ? 'text-rose-700 font-bold'
+                                : venceHoy
+                                ? 'text-amber-700 font-bold'
+                                : 'text-slate-600'
+                            }`}
                           >
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Completar</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleChangeEstado(t, 'pendiente')}
-                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
-                            title="Reabrir tarea"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>Reabrir</span>
-                          </button>
+                            {formatFechaAR(t.fecha_limite)}
+                          </span>
                         )}
 
                         <div className="relative">
@@ -2547,10 +2506,10 @@ export default function TareasCampoView({
                               e.stopPropagation();
                               setOpenRowMenuId(openRowMenuId === t.id ? null : t.id);
                             }}
-                            className="w-8 h-8 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 font-black text-base flex items-center justify-center transition cursor-pointer"
-                            title="Más acciones"
+                            className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 font-black text-sm flex items-center justify-center transition cursor-pointer"
+                            title="Acciones"
                           >
-                            ⋮
+                            •••
                           </button>
 
                           {openRowMenuId === t.id && (
