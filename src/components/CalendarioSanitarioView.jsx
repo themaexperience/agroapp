@@ -183,6 +183,8 @@ export default function CalendarioSanitarioView({
   });
   const [agendaBatchItems, setAgendaBatchItems] = useState([]);
 
+  const [modalEventDetail, setModalEventDetail] = useState(null);
+
   useEffect(() => {
     if (!modalNewOpen && !modalEventDetail) return;
     const onKey = (e) => {
@@ -279,7 +281,6 @@ export default function CalendarioSanitarioView({
     URL.revokeObjectURL(url);
     notify?.(`Agenda del ${formatFechaAR(dateStr)} exportada (.ics) para el celular.`, 'success');
   }
-  const [modalEventDetail, setModalEventDetail] = useState(null);
   const [modalWeekProveedores, setModalWeekProveedores] = useState(null); // { weekLabel, items: [...] }
   const [editingEvento, setEditingEvento] = useState(null);
   const [editingTareaCal, setEditingTareaCal] = useState(null);
