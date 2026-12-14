@@ -51,6 +51,29 @@ import GeminiBalanceContableModal from './GeminiBalanceContableModal.jsx';
 import FacturaDetalleModal from './FacturaDetalleModal.jsx';
 import NumericInput from './NumericInput.jsx';
 import { exportarListadoGastosPDF } from '../utils/pdfHelper.js';
+import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
+
+const CAPITAL_STORAGE_KEY = 'san_jose_asignaciones_capital_v1';
+const CAPITAL_TIPOS = {
+  reinversion: {
+    label: 'Reinversión',
+    badgeCls: 'bg-sky-50 text-sky-800 border-sky-200',
+    barCls: 'bg-sky-600',
+    placeholder: 'Ej. Infraestructura / Aguadas / Alambrados',
+  },
+  reserva: {
+    label: 'Reserva',
+    badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+    barCls: 'bg-amber-500',
+    placeholder: 'Ej. Colchón Invierno / Fondo Sanitario',
+  },
+  retiro: {
+    label: 'Retiro',
+    badgeCls: 'bg-violet-50 text-violet-800 border-violet-200',
+    barCls: 'bg-violet-600',
+    placeholder: 'Ej. Retiro Socios / Honorarios Dirección',
+  },
+};
 
 export const RUBROS_GASTOS = [
   'Sanidad / Vacunas',
@@ -229,6 +252,56 @@ export default function CostosFinanzasView({
   const [selectedGastoDetalle, setSelectedGastoDetalle] = useState(null);
   const [showFacturaModal, setShowFacturaModal] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+
+  // Destino de Capital & Caja (Supabase asignaciones_capital con fallback localStorage)
+  const [asignacionesCapital, setAsignacionesCapital] = useState(() => {
+    try {
+      const raw = localStorage.getItem(CAPITAL_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [filterTipoCapital, setFilterTipoCapital] = useState('TODOS');
+  const [showCapitalModal, setShowCapitalModal] = useState(false);
+  const [savingCapital, setSavingCapital] = useState(false);
+  const [capitalForm, setCapitalForm] = useState({
+    fecha: defaultDate,
+    tipo: 'reinversion',
+    concepto: '',
+    beneficiario_o_destino: '',
+    moneda: 'ARS',
+    monto: '',
+    cotizacion_usd: String(tcDefault),
+    notas: '',
+  });
+
+  useEffect(() => {
+    let active = true;
+    async function loadAsignacionesCapital() {
+      try {
+        const { data, error } = await supabase
+          .from('asignaciones_capital')
+          .select('*')
+          .order('fecha', { ascending: false });
+        if (!error && Array.isArray(data) && active) {
+          setAsignacionesCapital(data);
+          try {
+            localStorage.setItem(CAPITAL_STORAGE_KEY, JSON.stringify(data));
+          } catch {
+            // ignore storage quota errors
+          }
+        }
+      } catch {
+        // Fallback silencioso a localStorage si la tabla aún no existe en Supabase
+      }
+    }
+    loadAsignacionesCapital();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Formulario Nuevo Gasto
   const [gastoForm, setGastoForm] = useState({
@@ -781,6 +854,239 @@ export default function CostosFinanzasView({
       pctRodeoActivo,
     };
   }, [simPesoMixKg, simPrecioNetoKgArs, resumenFinanciero.gastoTotalArs, totalCabezasActivas]);
+
+  // Cascada de Caja & Destino de Capital (NO suma al Gasto Operativo ni al Costo por Cabeza)
+  const asignacionesPeriodo = useMemo(
+    () => (asignacionesCapital || []).filter((a) => matchesPeriod(a.fecha)),
+    [asignacionesCapital, selectedPeriod, defaultDate]
+  );
+
+  const asignacionesFiltradas = useMemo(() => {
+    if (filterTipoCapital === 'TODOS') return asignacionesPeriodo;
+    return asignacionesPeriodo.filter((a) => a.tipo === filterTipoCapital);
+  }, [asignacionesPeriodo, filterTipoCapital]);
+
+  const cascadaCapital = useMemo(() => {
+    const tcRef = resolveDolarVenta(tcDefault);
+    const excedenteArs = resumenFinanciero.margenOperativoArs;
+    const excedenteUsd = resumenFinanciero.margenOperativoUsd;
+
+    let reinversionArs = 0;
+    let reinversionUsd = 0;
+    let reservaArs = 0;
+    let reservaUsd = 0;
+    let retiroArs = 0;
+    let retiroUsd = 0;
+
+    asignacionesPeriodo.forEach((a) => {
+      const tc = resolveDolarVenta(a.cotizacion_usd, tcRef);
+      const ars = Number(a.monto_ars) || (Number(a.monto_usd) || 0) * tc;
+      const usd = Number(a.monto_usd) || (tc > 0 ? ars / tc : 0);
+      if (a.tipo === 'reinversion') {
+        reinversionArs += ars;
+        reinversionUsd += usd;
+      } else if (a.tipo === 'reserva') {
+        reservaArs += ars;
+        reservaUsd += usd;
+      } else {
+        retiroArs += ars;
+        retiroUsd += usd;
+      }
+    });
+
+    const totalAsignadoArs = reinversionArs + reservaArs + retiroArs;
+    const totalAsignadoUsd = reinversionUsd + reservaUsd + retiroUsd;
+    const libreArs = excedenteArs - totalAsignadoArs;
+    const libreUsd = excedenteUsd - totalAsignadoUsd;
+
+    const basePct = excedenteArs > 0 ? excedenteArs : Math.max(totalAsignadoArs, 1);
+    const pctReinversion = Math.round((reinversionArs / basePct) * 1000) / 10;
+    const pctReserva = Math.round((reservaArs / basePct) * 1000) / 10;
+    const pctRetiro = Math.round((retiroArs / basePct) * 1000) / 10;
+    const pctLibre = libreArs > 0 ? Math.round((libreArs / basePct) * 1000) / 10 : 0;
+
+    const totalBar = Math.max(reinversionArs + reservaArs + retiroArs + Math.max(libreArs, 0), 1);
+    const barReinversion = (reinversionArs / totalBar) * 100;
+    const barReserva = (reservaArs / totalBar) * 100;
+    const barRetiro = (retiroArs / totalBar) * 100;
+    const barLibre = (Math.max(libreArs, 0) / totalBar) * 100;
+
+    return {
+      excedenteArs,
+      excedenteUsd,
+      reinversionArs,
+      reinversionUsd,
+      reservaArs,
+      reservaUsd,
+      retiroArs,
+      retiroUsd,
+      retirosYReservaArs: reservaArs + retiroArs,
+      retirosYReservaUsd: reservaUsd + retiroUsd,
+      totalAsignadoArs,
+      totalAsignadoUsd,
+      libreArs,
+      libreUsd,
+      pctReinversion,
+      pctReserva,
+      pctRetiro,
+      pctLibre,
+      barReinversion,
+      barReserva,
+      barRetiro,
+      barLibre,
+    };
+  }, [asignacionesPeriodo, resumenFinanciero.margenOperativoArs, resumenFinanciero.margenOperativoUsd, tcDefault]);
+
+  const capitalPreview = useMemo(() => {
+    const val = parseFloat(capitalForm.monto) || 0;
+    const tc = resolveDolarVenta(capitalForm.cotizacion_usd, tcDefault);
+    if (capitalForm.moneda === 'USD') {
+      return { ars: Math.round(val * tc), usd: Math.round(val * 100) / 100 };
+    }
+    return { ars: Math.round(val), usd: tc > 0 ? Math.round((val / tc) * 100) / 100 : 0 };
+  }, [capitalForm.monto, capitalForm.moneda, capitalForm.cotizacion_usd, tcDefault]);
+
+  async function handleCreateAsignacionCapital(e) {
+    e.preventDefault();
+    const concepto = capitalForm.concepto.trim();
+    if (!concepto || capitalPreview.ars <= 0) {
+      notify?.('Completá el concepto y un monto mayor a cero.', 'error');
+      return;
+    }
+    setSavingCapital(true);
+    try {
+      const tc = resolveDolarVenta(capitalForm.cotizacion_usd, tcDefault);
+      const recordBase = {
+        fecha: capitalForm.fecha || defaultDate,
+        tipo: capitalForm.tipo || 'reinversion',
+        concepto,
+        monto_ars: capitalPreview.ars,
+        monto_usd: capitalPreview.usd,
+        cotizacion_usd: tc,
+        beneficiario_o_destino: capitalForm.beneficiario_o_destino.trim() || null,
+        notas: capitalForm.notas.trim() || null,
+      };
+
+      let savedRecord = { id: `cap_${Date.now()}`, ...recordBase };
+      try {
+        const { data, error } = await supabase
+          .from('asignaciones_capital')
+          .insert(recordBase)
+          .select()
+          .single();
+        if (!error && data) {
+          savedRecord = data;
+        }
+      } catch {
+        // Persistimos localmente si la tabla no existe aún en Supabase
+      }
+
+      setAsignacionesCapital((prev) => {
+        const next = [savedRecord, ...prev].sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')));
+        try {
+          localStorage.setItem(CAPITAL_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+
+      notify?.(
+        `Asignación de capital (${CAPITAL_TIPOS[recordBase.tipo]?.label}) registrada por $${recordBase.monto_ars.toLocaleString('es-AR')}.`,
+        'success'
+      );
+      setShowCapitalModal(false);
+      setCapitalForm({
+        fecha: defaultDate,
+        tipo: 'reinversion',
+        concepto: '',
+        beneficiario_o_destino: '',
+        moneda: 'ARS',
+        monto: '',
+        cotizacion_usd: String(tcDefault),
+        notas: '',
+      });
+    } catch (err) {
+      notify?.(`Error guardando asignación: ${err?.message || err}`, 'error');
+    } finally {
+      setSavingCapital(false);
+    }
+  }
+
+  async function handleDeleteAsignacionCapital(item) {
+    const ok = await confirmAction({
+      title: `¿Eliminar asignación "${item.concepto}"?`,
+      description: `Monto: $${Number(item.monto_ars || 0).toLocaleString('es-AR')} (${CAPITAL_TIPOS[item.tipo]?.label || item.tipo}).`,
+      confirmText: 'Sí, eliminar',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    try {
+      if (item.id && !String(item.id).startsWith('cap_')) {
+        await supabase.from('asignaciones_capital').delete().eq('id', item.id);
+      }
+    } catch {
+      // ignore if offline / local only
+    }
+
+    setAsignacionesCapital((prev) => {
+      const next = prev.filter((x) => x.id !== item.id);
+      try {
+        localStorage.setItem(CAPITAL_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    notify?.('Asignación de capital eliminada.', 'success');
+  }
+
+  async function handleExportarCapitalPDF() {
+    await exportarReporteEjecutivoEcoPDF({
+      title: 'DESTINO DE CAPITAL & CASCADA DE CAJA',
+      subtitle: `Establecimiento San José · Período: ${getMonthLabel(selectedPeriod)} · Dólar Ref: $${tcDefault.toLocaleString('es-AR')}`,
+      kpis: [
+        {
+          label: 'Excedente Operativo',
+          value: `$${cascadaCapital.excedenteArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+          sub: `USD ${cascadaCapital.excedenteUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+        },
+        {
+          label: 'Reinversión & Mejoras',
+          value: `$${cascadaCapital.reinversionArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+          sub: `${cascadaCapital.pctReinversion}% del excedente`,
+        },
+        {
+          label: 'Reserva + Retiros',
+          value: `$${cascadaCapital.retirosYReservaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+          sub: `Res: $${cascadaCapital.reservaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })} · Ret: $${cascadaCapital.retiroArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+        },
+        {
+          label: 'Capital Libre',
+          value: `$${cascadaCapital.libreArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+          sub: `USD ${cascadaCapital.libreUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+        },
+      ],
+      columns: [
+        { header: 'Fecha', width: 22, align: 'left' },
+        { header: 'Tipo', width: 24, align: 'left' },
+        { header: 'Concepto', width: 52, align: 'left' },
+        { header: 'Destino / Beneficiario', width: 42, align: 'left' },
+        { header: 'Monto ARS', width: 24, align: 'right' },
+        { header: 'Monto USD', width: 18, align: 'right' },
+      ],
+      rows: asignacionesFiltradas.map((a) => [
+        formatFechaAR(a.fecha),
+        CAPITAL_TIPOS[a.tipo]?.label || a.tipo,
+        a.concepto || '-',
+        a.beneficiario_o_destino || '-',
+        `$${Number(a.monto_ars || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+        `USD ${Number(a.monto_usd || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 })}`,
+      ]),
+      notify,
+    });
+  }
 
   // Guardar nuevo gasto en Supabase
   async function handleCreateGasto(e) {
@@ -1553,6 +1859,18 @@ export default function CostosFinanzasView({
           >
             <Scale className="w-4 h-4" />
             2. Ventas Hacienda ({ventasPeriodo.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('capital')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
+              subTab === 'capital'
+                ? 'bg-emerald-950 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-950'
+            }`}
+          >
+            <Landmark className="w-4 h-4" />
+            3. Destino de Capital ({asignacionesPeriodo.length})
           </button>
           {/* Solapa Balanza IVA (AFIP) oculta según especificación Sprint Q */}
           <button
@@ -2958,6 +3276,265 @@ export default function CostosFinanzasView({
         </div>
       )}
 
+      {/* ==================================================================== */}
+      {/* SUB-TAB 3: DESTINO DE CAPITAL & CASCADA DE CAJA */}
+      {/* ==================================================================== */}
+      {subTab === 'capital' && (
+        <div className="space-y-5">
+          {/* Barra de Cascada de Caja (4 métricas limpias en línea) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/95 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  1. Excedente Operativo Neto
+                </span>
+                <div className="text-xl sm:text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
+                  {cascadaCapital.excedenteArs >= 0 ? '' : '-'}$
+                  {Math.abs(cascadaCapital.excedenteArs).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-0.5 tabular-nums">
+                  {cascadaCapital.excedenteUsd >= 0 ? '' : '-'}USD{' '}
+                  {Math.abs(cascadaCapital.excedenteUsd).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-medium">
+                Ventas Netas menos Gastos Operativos
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/95 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  2. Reinversión & Infraestructura
+                </span>
+                <div className="text-xl sm:text-2xl font-black text-sky-700 mt-1 tabular-nums tracking-tight">
+                  ${cascadaCapital.reinversionArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-0.5 tabular-nums">
+                  USD {cascadaCapital.reinversionUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-semibold tabular-nums">
+                {cascadaCapital.pctReinversion}% del excedente
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/95 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  3. Retiros & Reserva
+                </span>
+                <div className="text-xl sm:text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
+                  ${cascadaCapital.retirosYReservaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-0.5 tabular-nums">
+                  USD {cascadaCapital.retirosYReservaUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-medium tabular-nums flex items-center justify-between gap-2">
+                <span>
+                  Reserva: <strong className="text-amber-700">${cascadaCapital.reservaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}</strong>
+                </span>
+                <span>
+                  Retiros: <strong className="text-violet-700">${cascadaCapital.retiroArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/95 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  4. Capital Libre sin Asignar
+                </span>
+                <div
+                  className={`text-xl sm:text-2xl font-black mt-1 tabular-nums tracking-tight ${
+                    cascadaCapital.libreArs >= 0 ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {cascadaCapital.libreArs >= 0 ? '' : '-'}$
+                  {Math.abs(cascadaCapital.libreArs).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="text-xs font-bold text-slate-700 mt-0.5 tabular-nums">
+                  {cascadaCapital.libreUsd >= 0 ? '' : '-'}USD{' '}
+                  {Math.abs(cascadaCapital.libreUsd).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </div>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] font-semibold">
+                {cascadaCapital.libreArs >= 0 ? (
+                  <span className="text-emerald-700">Disponible en caja ({cascadaCapital.pctLibre}%)</span>
+                ) : (
+                  <span className="text-amber-700">Asignado por encima del excedente</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Barra horizontal proporcional de destino */}
+          <div className="bg-white rounded-2xl border border-slate-200/95 p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-950">
+                  Distribución Proporcional del Excedente
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Estas asignaciones no suman al Gasto Total Operativo ni alteran el Costo por Cabeza.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-slate-700 tabular-nums">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-sky-600" />
+                  Reinversión {cascadaCapital.pctReinversion}%
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  Reserva {cascadaCapital.pctReserva}%
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-violet-600" />
+                  Retiros {cascadaCapital.pctRetiro}%
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                  Libre {cascadaCapital.pctLibre}%
+                </span>
+              </div>
+            </div>
+
+            <div className="flex h-2.5 rounded-full overflow-hidden bg-slate-100">
+              {cascadaCapital.barReinversion > 0 && (
+                <div className="bg-sky-600 transition-all" style={{ width: `${cascadaCapital.barReinversion}%` }} />
+              )}
+              {cascadaCapital.barReserva > 0 && (
+                <div className="bg-amber-500 transition-all" style={{ width: `${cascadaCapital.barReserva}%` }} />
+              )}
+              {cascadaCapital.barRetiro > 0 && (
+                <div className="bg-violet-600 transition-all" style={{ width: `${cascadaCapital.barRetiro}%` }} />
+              )}
+              {cascadaCapital.barLibre > 0 && (
+                <div className="bg-emerald-600 transition-all" style={{ width: `${cascadaCapital.barLibre}%` }} />
+              )}
+            </div>
+          </div>
+
+          {/* Barra de filtros + Acciones */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'TODOS', label: `Todos (${asignacionesPeriodo.length})` },
+                { key: 'reinversion', label: 'Reinversión' },
+                { key: 'reserva', label: 'Reserva' },
+                { key: 'retiro', label: 'Retiro' },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFilterTipoCapital(f.key)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    filterTipoCapital === f.key
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportarCapitalPDF}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                Exportar PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCapitalModal(true)}
+                className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Asignar Capital
+              </button>
+            </div>
+          </div>
+
+          {/* Tabla aireada de movimientos de capital */}
+          <div className="bg-white rounded-2xl border border-slate-200/95 overflow-hidden">
+            {asignacionesFiltradas.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Landmark className="w-8 h-8 text-slate-400 mx-auto" />
+                <p className="text-sm font-bold text-slate-800">
+                  Sin asignaciones de capital en este período
+                </p>
+                <p className="text-xs text-slate-600 max-w-md mx-auto">
+                  Registrá reinversiones en infraestructura, reservas de colchón operativo o retiros de socios sin contaminar el costo productivo por cabeza.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      <th className="py-3 px-4">Fecha</th>
+                      <th className="py-3 px-4">Tipo</th>
+                      <th className="py-3 px-4">Concepto</th>
+                      <th className="py-3 px-4">Destino / Beneficiario</th>
+                      <th className="py-3 px-4 text-right">Monto ARS</th>
+                      <th className="py-3 px-4 text-right">Monto USD</th>
+                      <th className="py-3 px-4 text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {asignacionesFiltradas.map((a) => {
+                      const meta = CAPITAL_TIPOS[a.tipo] || CAPITAL_TIPOS.reinversion;
+                      return (
+                        <tr key={a.id} className="hover:bg-slate-50/70 transition">
+                          <td className="py-3.5 px-4 font-semibold text-slate-700 whitespace-nowrap tabular-nums">
+                            {formatFechaAR(a.fecha)}
+                          </td>
+                          <td className="py-3.5 px-4 whitespace-nowrap">
+                            <span className={`inline-flex px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${meta.badgeCls}`}>
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="font-bold text-slate-900">{a.concepto}</div>
+                            {a.notas && (
+                              <div className="text-[11px] text-slate-600 mt-0.5">{a.notas}</div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-700 font-medium">
+                            {a.beneficiario_o_destino || '—'}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-extrabold text-slate-950 whitespace-nowrap tabular-nums">
+                            ${Number(a.monto_ars || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-bold text-emerald-800 whitespace-nowrap tabular-nums">
+                            USD {Number(a.monto_usd || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAsignacionCapital(a)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 transition cursor-pointer"
+                              title="Eliminar asignación"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Modal Tipo Comprobante / Factura Oficial Editable (Sprint L) */}
       {showFacturaModal && selectedGastoDetalle && (
         <FacturaDetalleModal
@@ -3011,6 +3588,173 @@ export default function CostosFinanzasView({
           onRefresh={onRefresh}
           notify={notify}
         />
+      )}
+
+      {/* Modal + Asignar Capital */}
+      {showCapitalModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
+                  <Landmark className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-950">Asignar Capital</h3>
+                  <p className="text-[11px] text-slate-600">
+                    No impacta en el gasto operativo ni en el costo por cabeza
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCapitalModal(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateAsignacionCapital} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Tipo de Destino *
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['reinversion', 'reserva', 'retiro']).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setCapitalForm((prev) => ({ ...prev, tipo: t }))}
+                      className={`py-2 px-3 rounded-xl border text-xs font-extrabold transition cursor-pointer ${
+                        capitalForm.tipo === t
+                          ? 'bg-emerald-950 text-white border-emerald-950'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {CAPITAL_TIPOS[t].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Fecha *</label>
+                  <input
+                    type="date"
+                    required
+                    value={capitalForm.fecha}
+                    onChange={(e) => setCapitalForm((prev) => ({ ...prev, fecha: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Destino / Beneficiario
+                  </label>
+                  <input
+                    type="text"
+                    value={capitalForm.beneficiario_o_destino}
+                    onChange={(e) =>
+                      setCapitalForm((prev) => ({ ...prev, beneficiario_o_destino: e.target.value }))
+                    }
+                    placeholder={CAPITAL_TIPOS[capitalForm.tipo]?.placeholder}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Concepto *</label>
+                <input
+                  type="text"
+                  required
+                  value={capitalForm.concepto}
+                  onChange={(e) => setCapitalForm((prev) => ({ ...prev, concepto: e.target.value }))}
+                  placeholder="Ej. Renovación molino Potrero 12 / Fondo reserva invierno"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Moneda</label>
+                  <select
+                    value={capitalForm.moneda}
+                    onChange={(e) => setCapitalForm((prev) => ({ ...prev, moneda: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 bg-white focus:outline-none focus:border-emerald-600"
+                  >
+                    <option value="ARS">ARS ($)</option>
+                    <option value="USD">USD (US$)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Monto *</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="any"
+                    value={capitalForm.monto}
+                    onChange={(e) => setCapitalForm((prev) => ({ ...prev, monto: e.target.value }))}
+                    placeholder="0"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Dólar Ref.</label>
+                  <input
+                    type="number"
+                    min="100"
+                    step="1"
+                    value={capitalForm.cotizacion_usd}
+                    onChange={(e) =>
+                      setCapitalForm((prev) => ({ ...prev, cotizacion_usd: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs tabular-nums">
+                <span className="text-slate-600 font-semibold">Conversión automática:</span>
+                <span className="font-extrabold text-slate-950">
+                  ${capitalPreview.ars.toLocaleString('es-AR')} ARS · USD{' '}
+                  {capitalPreview.usd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Notas (opcional)</label>
+                <input
+                  type="text"
+                  value={capitalForm.notas}
+                  onChange={(e) => setCapitalForm((prev) => ({ ...prev, notas: e.target.value }))}
+                  placeholder="Observaciones adicionales..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowCapitalModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCapital}
+                  className="px-4 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
+                >
+                  {savingCapital ? 'Guardando...' : 'Guardar Asignación'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
