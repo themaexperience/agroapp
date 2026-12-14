@@ -38,6 +38,7 @@ export default function InicioEjecutivoInferior({
   kpiEconomicos,
   macroCampana,
   dolarRef = 1600,
+  appMode = 'admin',
   onNavigate,
 }) {
   const tc = resolveDolarVenta(dolarRef);
@@ -166,8 +167,11 @@ export default function InicioEjecutivoInferior({
         });
       });
 
-    return feed.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 4);
-  }, [gastos, ventas, laboresSiembras, tareas]);
+    return feed
+      .filter((item) => (appMode === 'produccion' ? item.tipo === 'siembra' || item.tipo === 'tarea' : true))
+      .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)))
+      .slice(0, 3);
+  }, [gastos, ventas, laboresSiembras, tareas, appMode]);
 
   const pe = kpiEconomicos?.puntoEquilibrio || {};
   const coberturaPct = Math.min(100, pe.pctCobertura || 0);
@@ -338,33 +342,27 @@ export default function InicioEjecutivoInferior({
         </div>
       </div>
 
-      {/* COLUMNA 3: CLIMA, RESERVAS & ÚLTIMA ACTIVIDAD */}
+      {/* COLUMNA 3: INSUMOS CRÍTICOS, AGUADAS & ÚLTIMA ACTIVIDAD (Sin duplicar lluvia) */}
       <div className="bg-white rounded-2xl border border-slate-200/95 p-5 flex flex-col justify-between space-y-4">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-                <CloudRain className="w-4 h-4" />
+                <Droplets className="w-4 h-4" />
               </div>
-              <h3 className="text-sm font-extrabold text-slate-950">Clima & Última Actividad</h3>
+              <h3 className="text-sm font-extrabold text-slate-950">Insumos, Aguadas & Actividad</h3>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate?.('tareas')}
+              onClick={() => onNavigate?.('insumos')}
               className="text-xs font-bold text-amber-700 hover:text-amber-900 inline-flex items-center gap-1 cursor-pointer"
             >
-              Abrir Cuaderno <ArrowRight className="w-3.5 h-3.5" />
+              Abrir Insumos <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Pulso de Lluvias & Aguadas */}
+          {/* Aguadas / Molinos & Siembras Activas */}
           <div className="grid grid-cols-2 gap-3 pb-3 border-b border-slate-100 tabular-nums">
-            <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Lluvia Acumulada
-              </div>
-              <div className="text-lg font-black text-sky-800 mt-0.5">{lluviaTotalMm} mm</div>
-            </div>
             <div>
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 Aguadas / Molinos
@@ -387,12 +385,20 @@ export default function InicioEjecutivoInferior({
                 )}
               </div>
             </div>
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Siembras Activas
+              </div>
+              <div className="text-lg font-black text-emerald-800 mt-0.5">
+                {(laboresSiembras || []).length} lotes
+              </div>
+            </div>
           </div>
 
-          {/* Últimos 4 Movimientos Reales */}
+          {/* Últimos 3 Movimientos Operativos */}
           <div className="space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Últimos 4 Movimientos Reales
+              Últimos 3 Movimientos Reales
             </div>
             {ultimos4Movimientos.length === 0 ? (
               <p className="text-xs text-slate-600">Sin actividad reciente registrada.</p>

@@ -2076,6 +2076,7 @@ export default function TableroInicioView({
         kpiEconomicos={kpiEconomicos}
         macroCampana={macroCampana}
         dolarRef={dolarRef}
+        appMode={appMode}
         onNavigate={onNavigate}
       />
 

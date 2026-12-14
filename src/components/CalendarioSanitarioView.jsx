@@ -2825,6 +2825,8 @@ export default function CalendarioSanitarioView({
                         ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/40'
                         : !cell.isCurrentMonth
                         ? 'bg-slate-100/40 border-slate-100 text-slate-400'
+                        : cell.events.length > 0
+                        ? 'bg-emerald-50/40 border-emerald-200/80 text-slate-800 hover:border-emerald-400'
                         : isWeekend
                         ? 'bg-slate-100/80 border-slate-200 text-slate-800 hover:border-emerald-400'
                         : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-400'

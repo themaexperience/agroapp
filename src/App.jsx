@@ -1937,14 +1937,14 @@ export default function App() {
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500 font-medium">Rodeos Activos</span>
-              <span className="font-extrabold text-slate-900">
+              <span className="text-slate-400 font-medium">Rodeos Activos</span>
+              <span className="font-semibold text-white tabular-nums">
                 {kpis.haciendaActiva} cab. ({kpis.cargaGlobal} cab/ha)
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-slate-500 font-medium">Infraestructura</span>
-              <span className="font-extrabold text-emerald-800">
+              <span className="text-slate-400 font-medium">Infraestructura</span>
+              <span className="font-semibold text-emerald-400 tabular-nums">
                 {kpis.infraOperativa}/{kpis.totalInfra} Operativos
               </span>
             </div>
