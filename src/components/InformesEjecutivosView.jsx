@@ -1677,15 +1677,13 @@ Datos en vivo de San José:
 
         <button
           type="button"
-          onClick={() => {
-            if (onOpenMesaIA) {
-              onOpenMesaIA();
-            } else {
-              setActiveSubTab('mesa_ia');
-            }
-          }}
-          className="px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 shadow-xs cursor-pointer"
-          title="Abrir Mesa de Decisiones IA (4 Especialistas) en el Copiloto"
+          onClick={() => setActiveSubTab('mesa_ia')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+            activeSubTab === 'mesa_ia'
+              ? 'ring-2 ring-purple-300 bg-purple-900 text-white shadow-md'
+              : 'bg-purple-950 hover:bg-purple-900 text-purple-100 border border-purple-700 shadow-xs'
+          }`}
+          title="Abrir Mesa de Decisiones IA (Copiloto bajo demanda)"
         >
           <Bot className="w-4 h-4 text-amber-300" />
           <span>🧠 Mesa de Decisiones IA (Copiloto)</span>
@@ -3091,52 +3089,78 @@ Datos en vivo de San José:
       {/* SOLAPA 3: MESA DE DECISIONES IA (CONSULTA ESTRATÉGICA CUADRUPLE)      */}
       {/* ==================================================================== */}
       {activeSubTab === 'mesa_ia' && (
-      <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950 text-white rounded-2xl p-5 sm:p-6 border border-slate-700 shadow-md space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-700">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-400/30">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-purple-50 text-purple-700 border border-purple-200">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-extrabold flex items-center gap-2">
-                Mesa de Decisiones IA — Comité Técnico Multidisciplinario
-                <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-700">
-                  4 Perspectivas
+              <h3 className="text-base font-extrabold text-slate-950 flex items-center gap-2">
+                Mesa de Decisiones IA — Copiloto Bajo Demanda
+                <span className="text-[10px] font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-200">
+                  4 Perspectivas · Sin auto-consumo
                 </span>
               </h3>
-              <p className="text-[11px] text-slate-300">
+              <p className="text-xs text-slate-600">
                 Veterinario · Ingeniero Agrónomo · Encargado de Campo · Empresario Agropecuario
               </p>
             </div>
           </div>
         </div>
 
-        {/* Consultas Predeterminadas */}
-        <div className="flex flex-wrap gap-2">
-          {PRESET_QUERIES.map((p) => (
+        {/* 3 Botones de Diagnóstico Rápido en 1 clic */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {[
+            {
+              id: 'auditoria_rodeos',
+              label: 'Auditoría de Rodeos y Carga',
+              desc: 'Preñez, parición, relación toro/vientre y carga EV/ha',
+              query:
+                'Hacé una auditoría concisa de los rodeos actuales: evaluá preñez, parición, relación toro/vientre y carga EV/ha por potrero. Señalá los 3 desvíos o acciones prioritarias.',
+            },
+            {
+              id: 'radiografia_economica',
+              label: 'Radiografía Económica y Equilibrio',
+              desc: 'Estructura, punto de equilibrio en cabezas y margen ARS/USD',
+              query:
+                'Analizá la radiografía económica actual del establecimiento: estructura de gastos, punto de equilibrio en cabezas y margen neto actual en ARS y USD. Qué ajustar primero.',
+            },
+            {
+              id: 'prioridades_30d',
+              label: 'Prioridades Operativas Próximos 30 Días',
+              desc: 'Cruce de vencimientos sanitarios, lluvias y siembras',
+              query:
+                'Cruzá los vencimientos sanitarios, las lluvias acumuladas y el estado de siembras/potreros para armar las 3 prioridades operativas concretas de los próximos 30 días.',
+            },
+          ].map((btn) => (
             <button
-              key={p.id}
+              key={btn.id}
               type="button"
+              disabled={consultandoIA}
               onClick={() => {
-                setIaQuery(p.query);
-                handleConsultarMesaIA(p.query);
+                setIaQuery(btn.query);
+                handleConsultarMesaIA(btn.query);
               }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] font-bold text-slate-200 transition text-left flex items-center gap-1.5"
+              className="p-3.5 rounded-xl bg-slate-50 hover:bg-purple-50/70 border border-slate-200 hover:border-purple-300 text-left transition cursor-pointer disabled:opacity-50 space-y-1"
             >
-              <Sparkles className="w-3 h-3 text-purple-400 shrink-0" />
-              <span>{p.label}</span>
+              <div className="text-xs font-extrabold text-slate-950 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                <span>{btn.label}</span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-snug">{btn.desc}</p>
             </button>
           ))}
         </div>
 
-        {/* Input de Consulta Libre */}
+        {/* Pregunta puntual al Copiloto */}
         <div className="flex items-center gap-2">
           <input
             type="text"
             value={iaQuery}
             onChange={(e) => setIaQuery(e.target.value)}
-            placeholder="Planteá una duda técnica o de manejo (ej: conveniencia de destete anticipado ante lluvias escasas)..."
-            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-600 bg-slate-800/90 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            placeholder="Planteá una pregunta puntual sobre el establecimiento (rodeos, ventas, pasturas, sanidad)..."
+            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500"
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleConsultarMesaIA();
             }}
@@ -3145,7 +3169,7 @@ Datos en vivo de San José:
             type="button"
             disabled={consultandoIA || !iaQuery.trim()}
             onClick={() => handleConsultarMesaIA()}
-            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition disabled:opacity-40"
+            className="px-4 py-2.5 rounded-xl bg-purple-900 hover:bg-purple-800 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition cursor-pointer disabled:opacity-40"
           >
             <Send className="w-4 h-4" />
             <span>{consultandoIA ? 'Evaluando...' : 'Consultar Mesa'}</span>
