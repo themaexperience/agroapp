@@ -2,6 +2,24 @@ import React, { useState } from 'react';
 import { X, Copy, Sparkles, Check, ClipboardPaste, Loader2 } from 'lucide-react';
 import { resolveDolarVenta } from '../utils/valuationEngine.js';
 
+const PROMPT_MAESTRO_IA = `Actuá como ingeniero agrónomo de Estancia San José (Cuenca del Salado, Las Flores).
+A partir de los audios, fotos, PDFs, presupuestos o notas que te paso a continuación, armá la Orden de Siembra respetando ESTRICTAMENTE este molde con estas etiquetas exactas (sin agregar texto extra antes ni después, sin markdown ni tablas):
+
+CULTIVO: [Nombre del cultivo o pastura, ej: Raigrás Anual]
+VARIEDAD: [Variedad o híbrido, o vacío]
+TIPO: [Verdeo Anual | Pastura Perenne | Grano/Silaje]
+CAMPANA: [Ej: 2026/2027]
+FECHA: [YYYY-MM-DD]
+ESTADO: [Planificada | Sembrada | Emergida | En Pastoreo]
+CONTRATISTA: [Nombre del contratista o "Sembradora propia"]
+POTREROS: [Lista separada por coma. Si es superficie parcial indicar ": XX ha", ej: P1, P4, P5: 25 ha]
+INSUMOS:
+- [Producto] | [dosis] [kg/ha | L/ha | cc/ha | bolsas/ha] | [precio unitario] [USD | ARS]
+CALDO: [Litros de agua/ha y orden de mezcla de productos]
+LABORES:
+- [Nombre de la labor] | [Propio | Contratista] | [costo por ha] [USD/ha | ARS/ha]
+NOTAS: [Observaciones operativas de campo]`;
+
 const PLANTILLA_BASE = `CULTIVO: Raigrás Anual
 VARIEDAD: Bill Max
 TIPO: Verdeo Anual
@@ -180,6 +198,14 @@ export default function PasteSiembraGeminiModal({
     notify?.('Plantilla base copiada al portapapeles.', 'success');
   }
 
+  function handleCopyMasterPrompt() {
+    navigator.clipboard?.writeText(PROMPT_MAESTRO_IA);
+    notify?.(
+      'Prompt maestro copiado: pegalo en Gemini junto con tus audios, fotos o PDFs',
+      'success'
+    );
+  }
+
   async function handleParseText() {
     const txt = rawText.trim();
     if (!txt) {
@@ -307,14 +333,24 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
             <label className="font-bold text-slate-700">
               Bloque de siembra o texto libre del agrónomo / Gemini:
             </label>
-            <button
-              type="button"
-              onClick={handleCopyTemplate}
-              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Copy className="w-3 h-3" />
-              <span>Copiar Plantilla Base</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyMasterPrompt}
+                className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-200" />
+                <span>✨ Copiar Prompt + Molde para cualquier chat IA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyTemplate}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copiar Plantilla Base</span>
+              </button>
+            </div>
           </div>
 
           <textarea
