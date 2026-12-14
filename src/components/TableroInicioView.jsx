@@ -1562,25 +1562,27 @@ export default function TableroInicioView({
             <div className="flex items-start justify-between">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Carga Animal Global
+                  Estado Reproductivo & Cría
                 </span>
                 <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1 tabular-nums">
-                  {cargaGlobal} <span className="text-sm font-bold text-emerald-800">cab/ha</span>
+                  {macroCampana.pctPrenez}%{' '}
+                  <span className="text-sm font-bold text-emerald-800">Preñez Tacto</span>
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-800">
                 <Activity className="w-5 h-5" />
               </div>
             </div>
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 tabular-nums">
               <span>
-                Al pie:{' '}
-                <strong className="text-emerald-800">
-                  {((resumenRodeos.terneros / (resumenRodeos.vacas || 1)) * 100).toFixed(1)}%
-                </strong>{' '}
-                ternero/vaca
+                Terneros al pie:{' '}
+                <strong className="text-slate-900">
+                  {(resumenRodeos.terneros || 0).toLocaleString('es-AR')} cab.
+                </strong>
               </span>
-              <span className="text-emerald-800 font-bold hover:underline">Ver Rodeos →</span>
+              <span className="text-emerald-800 font-bold">
+                {((resumenRodeos.terneros / (resumenRodeos.vacas || 1)) * 100).toFixed(1)}% al pie
+              </span>
             </div>
           </div>
         )}
@@ -2071,6 +2073,7 @@ export default function TableroInicioView({
         ventas={ventas}
         laboresSiembras={laboresSiembras}
         tareas={tareas}
+        eventosSanitarios={eventosSanitarios}
         registrosLluvias={registrosLluvias}
         infraEnAlerta={infraEnAlerta}
         kpiEconomicos={kpiEconomicos}
