@@ -44,6 +44,7 @@ import {
   getSiembraCostoUsd,
   calcularMetricasVentas,
   calcularPuntoEquilibrioGanadero,
+  valuarRodeo,
 } from '../utils/valuationEngine.js';
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import GeminiFacturasBatchModal from './GeminiFacturasBatchModal.jsx';
@@ -3265,6 +3266,36 @@ export default function CostosFinanzasView({
       {/* ==================================================================== */}
       {subTab === 'capital' && (
         <div className="space-y-5">
+          {/* Valuación de Capital Hacienda (Stock Vivo en Pie) */}
+          {(() => {
+            const valHacienda = valuarRodeo(rodeos || [], preciosHacienda || {}, tcDefault);
+            const totalUsd = Math.round(valHacienda?.totalUsd || 0);
+            const totalArs = Math.round(valHacienda?.totalArs || totalUsd * tcDefault);
+            return (
+              <div className="bg-gradient-to-r from-emerald-950 to-slate-900 text-white rounded-2xl p-5 border border-emerald-800/60 shadow-sm flex flex-wrap items-center justify-between gap-4 tabular-nums">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                    Patrimonio Ganadero · Stock Vivo en Pie (Precios MAG)
+                  </span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+                    Valuación de Capital Hacienda
+                  </h3>
+                  <p className="text-[11px] text-emerald-100/80 mt-0.5">
+                    Calculado sobre {totalCabezasActivas.toLocaleString('es-AR')} cabezas activas · Dólar Ref. ${tcDefault.toLocaleString('es-AR')}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="text-2xl sm:text-3xl font-black text-emerald-300 tracking-tight">
+                    USD {totalUsd.toLocaleString('es-AR')}
+                  </div>
+                  <div className="text-xs font-bold text-slate-300 mt-0.5">
+                    ${totalArs.toLocaleString('es-AR')} ARS
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Barra de Cascada de Caja (4 métricas limpias en línea) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/95 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col justify-between">

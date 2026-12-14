@@ -1719,17 +1719,13 @@ export default function TableroInicioView({
       <InicioEjecutivoInferior
         rodeos={rodeos}
         potreros={potreros}
-        gastos={gastos}
-        ventas={ventas}
         laboresSiembras={laboresSiembras}
         tareas={tareas}
         eventosSanitarios={eventosSanitarios}
         registrosLluvias={registrosLluvias}
-        infraEnAlerta={infraEnAlerta}
-        kpiEconomicos={kpiEconomicos}
-        macroCampana={macroCampana}
-        dolarRef={dolarRef}
-        appMode={appMode}
+        fechaOperacion={fechaOperacion}
+        onRefresh={onRefresh}
+        notify={notify}
         onNavigate={onNavigate}
       />
 
