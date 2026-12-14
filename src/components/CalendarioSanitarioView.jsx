@@ -55,6 +55,7 @@ import { CRONOGRAMA_SAN_JOSE_2026 } from '../data/cronogramaSanJose.js';
 import { confirmAction } from './ConfirmDialog';
 import TareaQuickViewModal from './TareaQuickViewModal.jsx';
 import SmartComboSelect from './SmartComboSelect.jsx';
+import { getMiDiaIds, toggleMiDiaId } from './MiDiaCard.jsx';
 
 const MESES = [
   'Enero',
@@ -1086,6 +1087,26 @@ export default function CalendarioSanitarioView({
       }));
       const { error } = await supabase.from('eventos_sanitarios').insert(rows);
       if (error) throw error;
+
+      // Sincronizar automáticamente eventos operativos / mantenimiento con Cuaderno de Campo
+      const tareasSync = rows
+        .filter((r) => /tarea|mantenimiento/i.test(String(r.tipo || '')))
+        .map((r) => ({
+          titulo: r.nombre_protocolo,
+          fecha_limite: r.fecha_programada || null,
+          responsable: r.rodeo_aplicado || 'Administración',
+          prioridad: 'Media',
+          completada: false,
+          estado: 'pendiente',
+          observaciones: `[Tipo: Campo & Mantenimiento]${r.observaciones ? ` ${r.observaciones}` : ''}`,
+        }));
+      if (tareasSync.length > 0) {
+        try {
+          await supabase.from('tareas_campo').insert(tareasSync);
+        } catch (errSync) {
+          console.warn('No se pudo sincronizar evento operativo con tareas_campo:', errSync);
+        }
+      }
       notify?.(
         rows.length > 1
           ? `Se agendaron ${rows.length} ítems para el día con éxito.`
@@ -1139,7 +1160,7 @@ export default function CalendarioSanitarioView({
         .eq('id', editingEvento.id);
 
       if (error) throw error;
-      notify?.('Protocolo sanitario actualizado con éxito.', 'success');
+      notify?.('Evento actualizado con éxito.', 'success');
       setEditingEvento(null);
       setModalEventDetail(null);
       await onRefresh?.();
@@ -2923,16 +2944,34 @@ export default function CalendarioSanitarioView({
                           <p className="text-[11px] text-slate-500 italic break-words">{ev.observaciones}</p>
                         )}
                         <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
-                          <a
-                            href={buildGoogleCalendarUrl(ev, selectedDateStr)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
-                            title="Abrir en Google Calendar"
-                          >
-                            <span>📅 Google Calendar</span>
-                          </a>
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <a
+                              href={buildGoogleCalendarUrl(ev, selectedDateStr)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
+                              title="Abrir en Google Calendar"
+                            >
+                              <span>📅 Google Calendar</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const pinKey = ev.originTable === 'tareas_campo' ? String(ev.rawId || ev.id) : `cal-${ev.rawId || ev.id}`;
+                                const added = toggleMiDiaId(pinKey);
+                                notify?.(
+                                  added ? `"${ev.title}" sumado a ☀️ Mi Día.` : `"${ev.title}" quitado de Mi Día.`,
+                                  'info'
+                                );
+                              }}
+                              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer transition"
+                              title="Sumar a Mi Día (Inicio)"
+                            >
+                              ☀️ Mi Día
+                            </button>
+                          </div>
                           {canToggle && (
                             <button
                               type="button"

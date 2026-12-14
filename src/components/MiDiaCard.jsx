@@ -50,10 +50,18 @@ export default function MiDiaCard({
   notify,
 }) {
   const hoyIso = fechaOperacion || new Date().toISOString().slice(0, 10);
+  const mananaIso = useMemo(() => {
+    const d = new Date(`${hoyIso}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return '';
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }, [hoyIso]);
+
   const [quickTitle, setQuickTitle] = useState('');
   const [quickHora, setQuickHora] = useState('');
   const [savingQuick, setSavingQuick] = useState(false);
   const [movingCarryover, setMovingCarryover] = useState(false);
+  const [showPickerPopover, setShowPickerPopover] = useState(false);
   const [miDiaSet, setMiDiaSet] = useState(() => getMiDiaIds());
 
   useEffect(() => {
@@ -62,51 +70,70 @@ export default function MiDiaCard({
     return () => window.removeEventListener('sanjose-mi-dia-updated', sync);
   }, []);
 
-  const { itemsHoy, vencidasAyer } = useMemo(() => {
+  const { itemsHoy, itemsManana, vencidasAyer, pickerCandidatos } = useMemo(() => {
     const list = [];
+    const tomorrow = [];
     const vencidas = [];
+    const candidatos = [];
 
-    // 1. Eventos del Calendario con fecha de hoy
+    // 1. Eventos del Calendario
     (eventosSanitarios || []).forEach((ev) => {
       if (ev.realizado || ev.completado) return;
       const f = String(ev.fecha_programada || ev.fecha || '').slice(0, 10);
-      if (f === hoyIso) {
-        list.push({
-          uid: `cal-${ev.id}`,
-          id: ev.id,
-          source: 'calendario',
-          title: ev.nombre_protocolo || ev.titulo || ev.tipo || 'Evento Calendario',
-          meta: [ev.rodeo_aplicado, ev.dosis_via].filter(Boolean).join(' · '),
-          badge: ev.tipo || 'Calendario',
-          badgeCls: 'bg-sky-50 text-sky-800 border-sky-200',
-          date: f,
-          raw: ev,
-        });
+      const pinKey = `cal-${ev.id}`;
+      const isPinned = miDiaSet.has(pinKey);
+      const itemObj = {
+        uid: pinKey,
+        pinKey,
+        id: ev.id,
+        source: 'calendario',
+        title: ev.nombre_protocolo || ev.titulo || ev.tipo || 'Evento Calendario',
+        meta: [ev.rodeo_aplicado, ev.dosis_via].filter(Boolean).join(' · '),
+        badge: ev.tipo || 'Calendario',
+        badgeCls: 'bg-sky-50 text-sky-800 border-sky-200',
+        date: f || hoyIso,
+        raw: ev,
+      };
+      if (f === hoyIso || isPinned) {
+        list.push(itemObj);
+      } else if (f === mananaIso) {
+        tomorrow.push(itemObj);
+        candidatos.push(itemObj);
+      } else if (!f || f > hoyIso) {
+        candidatos.push(itemObj);
       }
     });
 
-    // 2. Tareas del Cuaderno (hoy, vencidas o marcadas en Mi Día)
+    // 2. Tareas del Cuaderno
     (tareas || []).forEach((t) => {
       if (t.completada || t.estado === 'completada') return;
       const f = String(t.fecha_limite || '').slice(0, 10);
-      const isPinned = miDiaSet.has(String(t.id));
+      const pinKey = String(t.id);
+      const isPinned = miDiaSet.has(pinKey);
       const isOverdue = Boolean(f && f < hoyIso);
       const isToday = f === hoyIso;
       if (isOverdue) vencidas.push(t);
+      const itemObj = {
+        uid: `tar-${t.id}`,
+        pinKey,
+        id: t.id,
+        source: 'tarea',
+        title: t.titulo || 'Tarea sin título',
+        meta: [t.responsable, isOverdue ? `Vencida (${formatFechaAR(f)})` : ''].filter(Boolean).join(' · '),
+        badge: isPinned && !isToday && !isOverdue ? '☀️ En Mi Día' : isOverdue ? 'Vencida' : 'Cuaderno',
+        badgeCls: isOverdue
+          ? 'bg-rose-50 text-rose-800 border-rose-200'
+          : 'bg-amber-50 text-amber-900 border-amber-200',
+        date: f || hoyIso,
+        raw: t,
+      };
       if (isToday || isOverdue || isPinned) {
-        list.push({
-          uid: `tar-${t.id}`,
-          id: t.id,
-          source: 'tarea',
-          title: t.titulo || 'Tarea sin título',
-          meta: [t.responsable, isOverdue ? `Vencida (${formatFechaAR(f)})` : ''].filter(Boolean).join(' · '),
-          badge: isPinned && !isToday && !isOverdue ? '☀️ En Mi Día' : isOverdue ? 'Vencida' : 'Cuaderno',
-          badgeCls: isOverdue
-            ? 'bg-rose-50 text-rose-800 border-rose-200'
-            : 'bg-amber-50 text-amber-900 border-amber-200',
-          date: f || hoyIso,
-          raw: t,
-        });
+        list.push(itemObj);
+      } else if (f === mananaIso) {
+        tomorrow.push(itemObj);
+        candidatos.push(itemObj);
+      } else {
+        candidatos.push(itemObj);
       }
     });
 
@@ -128,8 +155,27 @@ export default function MiDiaCard({
       }
     });
 
-    return { itemsHoy: list, vencidasAyer: vencidas };
-  }, [tareas, eventosSanitarios, laboresSiembras, hoyIso, miDiaSet]);
+    candidatos.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')));
+
+    return { itemsHoy: list, itemsManana: tomorrow, vencidasAyer: vencidas, pickerCandidatos: candidatos.slice(0, 12) };
+  }, [tareas, eventosSanitarios, laboresSiembras, hoyIso, mananaIso, miDiaSet]);
+
+  async function handleAdelantarAHoy(item) {
+    try {
+      if (item.source === 'tarea') {
+        await supabase.from('tareas_campo').update({ fecha_limite: hoyIso }).eq('id', item.id);
+      } else if (item.source === 'calendario') {
+        await supabase.from('eventos_sanitarios').update({ fecha_programada: hoyIso }).eq('id', item.id);
+      }
+      if (item.pinKey && !miDiaSet.has(item.pinKey)) {
+        toggleMiDiaId(item.pinKey);
+      }
+      notify?.(`"${item.title}" adelantado a ☀️ Mi Día (Hoy).`, 'success');
+      await onRefreshAll?.();
+    } catch (err) {
+      notify?.(`No se pudo adelantar: ${err.message}`, 'error');
+    }
+  }
 
   async function handleQuickAdd(e) {
     e.preventDefault();
@@ -230,8 +276,8 @@ export default function MiDiaCard({
         )}
       </div>
 
-      {/* Input de captura rápida */}
-      <form onSubmit={handleQuickAdd} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+      {/* Input de captura rápida + selector desde Agenda / Cuaderno */}
+      <form onSubmit={handleQuickAdd} className="flex flex-wrap sm:flex-nowrap items-center gap-2 relative">
         <input
           type="text"
           value={quickTitle}
@@ -254,6 +300,59 @@ export default function MiDiaCard({
           <Plus className="w-3.5 h-3.5" />
           <span>Sumar</span>
         </button>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPickerPopover((v) => !v)}
+            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-amber-50 text-slate-800 hover:text-amber-900 border border-slate-200 text-xs font-bold cursor-pointer transition"
+          >
+            + Sumar desde Agenda / Cuaderno
+          </button>
+          {showPickerPopover && (
+            <div className="absolute right-0 top-full mt-2 w-80 max-w-[90vw] z-40 bg-white border border-slate-200 rounded-2xl shadow-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-black text-slate-800 border-b border-slate-100 pb-1.5">
+                <span>Próximos eventos y tareas</span>
+                <button
+                  type="button"
+                  onClick={() => setShowPickerPopover(false)}
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  ×
+                </button>
+              </div>
+              {pickerCandidatos.length === 0 ? (
+                <div className="text-[11px] text-slate-500 py-2 text-center">
+                  No hay otros pendientes próximos para sumar.
+                </div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                  {pickerCandidatos.map((cand) => (
+                    <button
+                      key={cand.uid}
+                      type="button"
+                      onClick={() => {
+                        toggleMiDiaId(cand.pinKey);
+                        notify?.(`"${cand.title}" sumado a ☀️ Mi Día.`, 'success');
+                        setShowPickerPopover(false);
+                      }}
+                      className="w-full text-left py-2 px-1.5 hover:bg-amber-50/70 rounded-lg transition flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-slate-900 truncate">{cand.title}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {cand.badge} · {cand.date ? formatFechaAR(cand.date) : 'Sin fecha'}
+                        </div>
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold shrink-0">
+                        + Hoy
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </form>
 
       {/* Lista de acción limpia */}
@@ -308,6 +407,40 @@ export default function MiDiaCard({
               </a>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Apartado 📅 Para Mañana */}
+      {itemsManana.length > 0 && (
+        <div className="pt-3 border-t border-slate-200/80 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
+            <span>📅 Para Mañana ({formatFechaAR(mananaIso)})</span>
+            <span>{itemsManana.length} {itemsManana.length === 1 ? 'ítem' : 'ítems'}</span>
+          </div>
+          <div className="space-y-1.5">
+            {itemsManana.map((item) => (
+              <div
+                key={item.uid}
+                className="py-1.5 px-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-slate-800 truncate">{item.title}</span>
+                    <span className={`px-1.5 py-0.2 rounded border text-[9.5px] font-bold ${item.badgeCls}`}>
+                      {item.badge}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleAdelantarAHoy(item)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold cursor-pointer transition shrink-0"
+                >
+                  ☀️ Adelantar a Hoy
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
