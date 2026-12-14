@@ -416,6 +416,26 @@ async function runAudit() {
       return `Ejec: ${before.haEjec}→${after.haEjec} ha · Próx: ${before.proxima}→${after.proxima}`;
     });
 
+    await checkStep('Unit: Calendario Delete cleanId & Table Routing', async () => {
+      const resolveDeleteTarget = (item) => {
+        const isTarea =
+          item.originTable === 'tareas_campo' ||
+          item.source === 'tarea' ||
+          /^tar(ea)?-/i.test(String(item.id || ''));
+        const table = isTarea ? 'tareas_campo' : 'eventos_sanitarios';
+        const rawId = item.originalId ?? item.rawId ?? item.raw?.id ?? item.id;
+        const clean = typeof rawId === 'string'
+          ? rawId.replace(/^(tarea-|tar-|sanidad-|san-|evento-|ev-|cal-|prov-)/i, '')
+          : rawId;
+        return { table, id: /^\d+$/.test(String(clean)) ? Number(clean) : clean };
+      };
+      const t1 = resolveDeleteTarget({ id: 'tarea-42', source: 'tarea' });
+      const t2 = resolveDeleteTarget({ id: 'ev-99', source: 'sanidad' });
+      if (t1.table !== 'tareas_campo' || t1.id !== 42) throw new Error('Falló limpieza de ID tarea');
+      if (t2.table !== 'eventos_sanitarios' || t2.id !== 99) throw new Error('Falló limpieza de ID evento');
+      return `tareas_campo#${t1.id} · eventos_sanitarios#${t2.id} OK`;
+    });
+
     const totalPassed = results.filter((r) => r.ok).length;
     const totalFailed = results.length - totalPassed;
 

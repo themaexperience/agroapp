@@ -171,15 +171,40 @@ export default function CalendarioSanitarioView({
   // Modales y estados de trabajo
   const [saving, setSaving] = useState(false);
   const [modalNewOpen, setModalNewOpen] = useState(false);
-  const [agendaMode, setAgendaMode] = useState('tarea'); // 'tarea' | 'proveedor' | 'sanidad' | 'vencimiento'
+  const [agendaMode, setAgendaMode] = useState('tarea'); // 'tarea' | 'compra' | 'proveedor' | 'gestion' | 'sanidad'
   const [agendaExtra, setAgendaExtra] = useState({
     hora: '',
     responsable: 'Admin',
+    prioridad: 'Normal',
     proveedor_contratista: '',
+    showProveedor: false,
     potrero_sector: '',
     lugar: 'Casco / Galpón',
   });
   const [agendaBatchItems, setAgendaBatchItems] = useState([]);
+
+  useEffect(() => {
+    if (!modalNewOpen) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setModalNewOpen(false);
+        setAgendaBatchItems([]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalNewOpen]);
+
+  function getDateShortcutIso(kind) {
+    const d = new Date();
+    if (kind === 'manana') d.setDate(d.getDate() + 1);
+    else if (kind === 'lunes') {
+      const day = d.getDay();
+      const add = day === 0 ? 1 : 8 - day;
+      d.setDate(d.getDate() + add);
+    }
+    return d.toISOString().slice(0, 10);
+  }
 
   function buildGoogleCalendarUrl(ev, fallbackDate = '') {
     const rawDate = String(ev?.date || ev?.fecha_programada || fallbackDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
@@ -1219,8 +1244,15 @@ export default function CalendarioSanitarioView({
   }
 
   async function handleDeleteEvento(item) {
-    const isTarea = item.originTable === 'tareas_campo' || item.source === 'tarea';
-    const isSanidad = item.source === 'sanidad' || item.originTable === 'eventos_sanitarios';
+    const isTarea =
+      item.originTable === 'tareas_campo' ||
+      item.source === 'tarea' ||
+      /^tar(ea)?-/i.test(String(item.id || ''));
+    const isSanidad =
+      !isTarea &&
+      (item.source === 'sanidad' ||
+        item.originTable === 'eventos_sanitarios' ||
+        /^(san|ev)/i.test(String(item.id || '')));
     if (!isTarea && !isSanidad) return;
 
     const ok = await confirmAction({
@@ -1234,10 +1266,15 @@ export default function CalendarioSanitarioView({
     if (!ok) return;
     try {
       const targetTable = isTarea ? 'tareas_campo' : 'eventos_sanitarios';
-      const targetId = item.originalId ?? item.raw?.id ?? item.id;
-      const { error } = await supabase.from(targetTable).delete().eq('id', targetId);
+      const rawId = item.originalId ?? item.rawId ?? item.raw?.id ?? item.id;
+      const cleanId =
+        typeof rawId === 'string'
+          ? rawId.replace(/^(tarea-|tar-|sanidad-|san-|evento-|ev-|cal-|prov-)/i, '')
+          : rawId;
+      const finalId = /^\d+$/.test(String(cleanId)) ? Number(cleanId) : cleanId;
+      const { error } = await supabase.from(targetTable).delete().eq('id', finalId);
       if (error) throw error;
-      notify?.('Evento eliminado con éxito.', 'success');
+      notify?.('Evento eliminado definitivamente.', 'success');
       setModalEventDetail(null);
       await onRefresh?.();
     } catch (err) {
@@ -4089,23 +4126,30 @@ export default function CalendarioSanitarioView({
       {/* ========================================================================= */}
       {/* MODAL 2: FORMULARIO NUEVO PROTOCOLO SANITARIO                             */}
       {/* ========================================================================= */}
-      {modalNewOpen && (
+      {modalNewOpen && (() => {
+        const modeAccent = {
+          tarea: 'bg-emerald-600',
+          compra: 'bg-sky-600',
+          proveedor: 'bg-amber-500',
+          gestion: 'bg-violet-600',
+          sanidad: 'bg-teal-600',
+        }[agendaMode] || 'bg-emerald-600';
+
+        return (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateEvento}
-            className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full max-h-[92vh] flex flex-col shadow-2xl text-slate-900 overflow-hidden"
+            className="bg-white border border-slate-200/80 rounded-2xl max-w-xl w-full max-h-[92vh] flex flex-col shadow-2xl text-slate-900 overflow-hidden"
           >
-            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-200 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
-                  <Calendar className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-black text-slate-900">Agendar en Estancia San José</h3>
-                  <p className="text-[11px] text-slate-500">
-                    Elegí el tipo de registro y cargá uno o varios ítems para el mismo día
-                  </p>
-                </div>
+            {/* Barra superior de acento de color dinámico */}
+            <div className={`h-1.5 w-full ${modeAccent} transition-colors shrink-0`} />
+
+            <div className="px-6 py-4 flex items-start justify-between gap-4 border-b border-slate-100 shrink-0">
+              <div>
+                <h3 className="text-base font-black text-slate-950">Agendar en Estancia San José</h3>
+                <p className="text-[11px] text-slate-500">
+                  Se sincroniza automáticamente entre Calendario y Cuaderno de Campo
+                </p>
               </div>
               <button
                 type="button"
@@ -4114,6 +4158,7 @@ export default function CalendarioSanitarioView({
                   setAgendaBatchItems([]);
                 }}
                 aria-label="Cerrar"
+                title="Cerrar (Esc)"
                 className="w-9 h-9 flex items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
@@ -4121,27 +4166,49 @@ export default function CalendarioSanitarioView({
             </div>
 
             <div className="p-6 overflow-y-auto space-y-4 text-xs">
-              {/* Selector adaptativo de tipo */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              {/* Selector Visual de Categoría (5 Píldoras con Ícono) */}
+              <div className="flex flex-wrap gap-1.5">
                 {[
-                  { id: 'tarea', label: '📋 Tarea / Agenda' },
-                  { id: 'proveedor', label: '🚚 Proveedor / Visita' },
-                  { id: 'sanidad', label: '💉 Protocolo Sanitario' },
-                  { id: 'vencimiento', label: '💰 Vencimiento / Pago' },
+                  { id: 'tarea', label: '📋 Tarea de Campo', activeCls: 'bg-emerald-700 text-white border-emerald-700' },
+                  { id: 'compra', label: '🛒 Compra / Insumos', activeCls: 'bg-sky-700 text-white border-sky-700' },
+                  { id: 'proveedor', label: '🚚 Proveedor / Visita', activeCls: 'bg-amber-600 text-white border-amber-600' },
+                  { id: 'gestion', label: '💼 Gestión / Admin', activeCls: 'bg-violet-700 text-white border-violet-700' },
+                  { id: 'sanidad', label: '💉 Sanidad Rodeo', activeCls: 'bg-teal-700 text-white border-teal-700' },
                 ].map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setAgendaMode(tab.id)}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer text-center ${
+                    className={`px-2.5 py-1.5 rounded-full border text-[11px] font-bold transition cursor-pointer ${
                       agendaMode === tab.id
-                        ? 'bg-emerald-900 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? tab.activeCls
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
                     {tab.label}
                   </button>
                 ))}
+              </div>
+
+              {/* Input Título Protagonista */}
+              <div>
+                <input
+                  type="text"
+                  autoFocus
+                  required={agendaBatchItems.length === 0}
+                  placeholder={
+                    agendaMode === 'sanidad'
+                      ? 'Ej: Aftosa 2da Campaña / Refuerzo Clostridial...'
+                      : agendaMode === 'proveedor'
+                        ? 'Ej: Camión fertilizante / Visita Agrónomo...'
+                        : agendaMode === 'compra'
+                          ? 'Ej: Comprar gasoil / Alambre / Caravanas...'
+                          : 'Ej: Revisar planilla de gasoil / Recorrer P#5...'
+                  }
+                  value={newEvento.nombre_protocolo}
+                  onChange={(e) => setNewEvento({ ...newEvento, nombre_protocolo: e.target.value })}
+                  className="w-full text-lg font-semibold text-slate-950 placeholder:text-slate-400 border-0 border-b-2 border-slate-200 focus:border-emerald-600 focus:outline-none py-1.5 bg-transparent transition"
+                />
               </div>
 
               {/* Lista de ítems acumulados para este día */}
@@ -4173,236 +4240,191 @@ export default function CalendarioSanitarioView({
                 </div>
               )}
 
-              {/* Fecha común */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                    Fecha Programada *
-                  </label>
+              {/* Fecha con Atajos Rápidos + Hora opcional */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="sm:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-slate-700">Fecha *</label>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { id: 'hoy', label: 'Hoy' },
+                        { id: 'manana', label: 'Mañana' },
+                        { id: 'lunes', label: 'Próx. Lunes' },
+                      ].map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() =>
+                            setNewEvento({ ...newEvento, fecha_programada: getDateShortcutIso(sc.id) })
+                          }
+                          className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-900 text-[10px] font-bold cursor-pointer transition"
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <input
                     type="date"
                     required
                     value={newEvento.fecha_programada}
                     onChange={(e) => setNewEvento({ ...newEvento, fecha_programada: e.target.value })}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-emerald-600"
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-emerald-600"
                   />
                 </div>
-
-                {agendaMode !== 'sanidad' ? (
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                      {agendaMode === 'proveedor' ? 'Franja Horaria (opcional)' : 'Hora (opcional)'}
-                    </label>
-                    <input
-                      type="text"
-                      placeholder={agendaMode === 'proveedor' ? 'Ej: Mañana 8 a 12 hs' : 'Ej: 09:00 hs'}
-                      value={agendaExtra.hora}
-                      onChange={(e) => setAgendaExtra({ ...agendaExtra, hora: e.target.value })}
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                    />
-                  </div>
-                ) : (
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                      Tipo Sanitario
-                    </label>
-                    <select
-                      value={newEvento.tipo}
-                      onChange={(e) => setNewEvento({ ...newEvento, tipo: e.target.value })}
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:outline-none focus:border-emerald-600"
-                    >
-                      {TIPOS_EVENTO.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                <div className="sm:col-span-2">
-                  <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                    {agendaMode === 'tarea'
-                      ? 'Título de la Tarea / Agenda *'
-                      : agendaMode === 'proveedor'
-                        ? 'Proveedor / Contacto y Motivo *'
-                        : agendaMode === 'vencimiento'
-                          ? 'Concepto del Vencimiento / Pago *'
-                          : 'Nombre del Protocolo / Vacuna / Manejo *'}
-                  </label>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-700 block mb-1.5">Hora (opcional)</label>
                   <input
-                    type="text"
-                    required={agendaBatchItems.length === 0}
-                    placeholder={
-                      agendaMode === 'tarea'
-                        ? 'Ej: Revisar molino P#5 / Recorrer parición...'
-                        : agendaMode === 'proveedor'
-                          ? 'Ej: Camión fertilizante / Visita Agrónomo...'
-                          : agendaMode === 'vencimiento'
-                            ? 'Ej: Vencimiento cheque insumos / Alquiler...'
-                            : 'Ej: Aftosa 2da Campaña / Refuerzo Clostridial...'
-                    }
-                    value={newEvento.nombre_protocolo}
-                    onChange={(e) => setNewEvento({ ...newEvento, nombre_protocolo: e.target.value })}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:outline-none focus:border-emerald-600"
+                    type="time"
+                    value={agendaExtra.hora}
+                    onChange={(e) => setAgendaExtra({ ...agendaExtra, hora: e.target.value })}
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-emerald-600"
                   />
                 </div>
+              </div>
 
-                {/* Campos específicos según tipo */}
-                {agendaMode === 'tarea' && (
-                  <>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Responsable Interno
-                      </label>
-                      <select
-                        value={agendaExtra.responsable}
-                        onChange={(e) => setAgendaExtra({ ...agendaExtra, responsable: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-emerald-600"
-                      >
-                        {['Juan', 'Luis', 'Alex', 'Admin', 'Abuelo'].map((resp) => (
-                          <option key={resp} value={resp}>
-                            {resp}
-                          </option>
-                        ))}
-                      </select>
+              {/* Chips Táctiles de Equipo Interno + Prioridad */}
+              {agendaMode !== 'sanidad' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 block mb-1.5">Equipo Interno</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['Juan', 'Luis', 'Alex', 'Admin', 'Abuelo'].map((resp) => (
+                        <button
+                          key={resp}
+                          type="button"
+                          onClick={() => setAgendaExtra({ ...agendaExtra, responsable: resp })}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer transition ${
+                            agendaExtra.responsable === resp
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {resp}
+                        </button>
+                      ))}
                     </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Proveedor / Contratista (opcional)
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 block mb-1.5">Prioridad</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'Urgente', label: '🔥 Urgente', activeCls: 'bg-rose-600 text-white border-rose-600' },
+                        { id: 'Alta', label: '⚡ Alta', activeCls: 'bg-amber-600 text-white border-amber-600' },
+                        { id: 'Normal', label: '📌 Normal', activeCls: 'bg-slate-800 text-white border-slate-800' },
+                      ].map((pr) => (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() => setAgendaExtra({ ...agendaExtra, prioridad: pr.id })}
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-bold cursor-pointer transition ${
+                            agendaExtra.prioridad === pr.id
+                              ? pr.activeCls
+                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {pr.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Proveedor / Contratista Colapsable */}
+              {agendaMode !== 'sanidad' && (
+                <div>
+                  {!agendaExtra.showProveedor && !agendaExtra.proveedor_contratista ? (
+                    <button
+                      type="button"
+                      onClick={() => setAgendaExtra({ ...agendaExtra, showProveedor: true })}
+                      className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                    >
+                      + Agregar Proveedor / Contratista (opcional)
+                    </button>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-700 block">
+                        Proveedor / Contratista
                       </label>
                       <input
                         type="text"
                         placeholder="Ej: Cabrera / Agroservicios González..."
                         value={agendaExtra.proveedor_contratista}
                         onChange={(e) => setAgendaExtra({ ...agendaExtra, proveedor_contratista: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-slate-900 focus:outline-none focus:border-emerald-600"
                       />
-                      <div className="flex flex-wrap gap-1 mt-1">
+                      <div className="flex flex-wrap gap-1">
                         {['Cabrera', 'Agroservicios González', 'Coop. Rauch', 'Veterinaria'].map((sug) => (
                           <button
                             key={sug}
                             type="button"
                             onClick={() => setAgendaExtra({ ...agendaExtra, proveedor_contratista: sug })}
-                            className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 text-[9.5px] font-semibold cursor-pointer"
+                            className="px-2 py-0.5 rounded-full bg-white hover:bg-emerald-50 border border-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
                           >
                             {sug}
                           </button>
                         ))}
                       </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Potrero / Sector (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: Potrero 5 / Manga / Galpón"
-                        value={agendaExtra.potrero_sector}
-                        onChange={(e) => setAgendaExtra({ ...agendaExtra, potrero_sector: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-                  </>
-                )}
-
-                {agendaMode === 'proveedor' && (
-                  <>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Lugar de Recepción
-                      </label>
-                      <select
-                        value={agendaExtra.lugar}
-                        onChange={(e) => setAgendaExtra({ ...agendaExtra, lugar: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-emerald-600"
-                      >
-                        {['Casco / Galpón', 'Manga / Corrales', 'Entrada / Tranquera', 'Potrero'].map((l) => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Carga / Insumo (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: 4.000 kg MAP / Gasoil..."
-                        value={newEvento.producto_sugerido}
-                        onChange={(e) => setNewEvento({ ...newEvento, producto_sugerido: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-                  </>
-                )}
-
-                {agendaMode === 'sanidad' && (
-                  <>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Producto Comercial
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: Biostar / Rotatec / Suplenut"
-                        value={newEvento.producto_sugerido}
-                        onChange={(e) => setNewEvento({ ...newEvento, producto_sugerido: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Dosis y Vía de Aplicación
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: 5 ml SC / 2 ml IM"
-                        value={newEvento.dosis_via}
-                        onChange={(e) => setNewEvento({ ...newEvento, dosis_via: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Categoría Destino
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Ej: Terneros al pie / Vientres"
-                        value={newEvento.categoria_destino}
-                        onChange={(e) => setNewEvento({ ...newEvento, categoria_destino: e.target.value })}
-                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Rodeo a Aplicar
-                      </label>
-                      <SmartComboSelect
-                        placeholder="Todos los rodeos de cría"
-                        value={newEvento.rodeo_aplicado}
-                        onChange={(v) => setNewEvento({ ...newEvento, rodeo_aplicado: v })}
-                        options={['Todos los rodeos de cría', ...rodeos.map((r) => r.nombre)]}
-                      />
-                    </div>
-                  </>
-                )}
-
-                <div className="sm:col-span-2">
-                  <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                    Notas / Observaciones
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="Detalles operativos, contacto o instrucciones..."
-                    value={newEvento.observaciones}
-                    onChange={(e) => setNewEvento({ ...newEvento, observaciones: e.target.value })}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600 text-xs"
-                  />
+                  )}
                 </div>
+              )}
+
+              {/* Campos Sanitarios Condicionales (solo en Sanidad Rodeo) */}
+              {agendaMode === 'sanidad' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-teal-50/60 border border-teal-200">
+                  <div>
+                    <label className="text-[11px] font-bold text-teal-950 block mb-1">Producto Comercial</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: Biostar / Rotatec / Suplenut"
+                      value={newEvento.producto_sugerido}
+                      onChange={(e) => setNewEvento({ ...newEvento, producto_sugerido: e.target.value })}
+                      className="w-full bg-white border border-teal-200 rounded-xl px-3 py-1.5 text-slate-900 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-teal-950 block mb-1">Dosis y Vía</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: 5 ml SC / 2 ml IM"
+                      value={newEvento.dosis_via}
+                      onChange={(e) => setNewEvento({ ...newEvento, dosis_via: e.target.value })}
+                      className="w-full bg-white border border-teal-200 rounded-xl px-3 py-1.5 text-slate-900 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-teal-950 block mb-1">Categoría Destino</label>
+                    <input
+                      type="text"
+                      placeholder="Ej: Terneros al pie / Vientres"
+                      value={newEvento.categoria_destino}
+                      onChange={(e) => setNewEvento({ ...newEvento, categoria_destino: e.target.value })}
+                      className="w-full bg-white border border-teal-200 rounded-xl px-3 py-1.5 text-slate-900 focus:outline-none focus:border-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-teal-950 block mb-1">Rodeo a Aplicar</label>
+                    <SmartComboSelect
+                      placeholder="Todos los rodeos de cría"
+                      value={newEvento.rodeo_aplicado}
+                      onChange={(v) => setNewEvento({ ...newEvento, rodeo_aplicado: v })}
+                      options={['Todos los rodeos de cría', ...rodeos.map((r) => r.nombre)]}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">Notas / Observaciones</label>
+                <textarea
+                  rows={2}
+                  placeholder="Detalles operativos, potrero o instrucciones..."
+                  value={newEvento.observaciones}
+                  onChange={(e) => setNewEvento({ ...newEvento, observaciones: e.target.value })}
+                  className="w-full bg-slate-50 focus:bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600 text-xs"
+                />
               </div>
 
               <button
@@ -4440,7 +4462,8 @@ export default function CalendarioSanitarioView({
             </div>
           </form>
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL 3: EDICIÓN COMPLETA DE PROTOCOLO EXISTENTE                         */}
