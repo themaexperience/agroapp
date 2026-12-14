@@ -120,10 +120,18 @@ function calcRodeoHeads(r) {
   );
 }
 
-function getMonthLabel(ym) {
+function getMonthLabel(ym, customRange = null) {
   if (!ym || ym === 'TODOS') return 'Todo el Ejercicio';
   if (ym === 'ULT_3M') return 'Últimos 3 Meses';
   if (ym === 'ULT_30D') return 'Últimos 30 Días';
+  if (ym === 'RANGO') {
+    if (customRange?.desde && customRange?.hasta) {
+      return `${formatFechaAR(customRange.desde)} – ${formatFechaAR(customRange.hasta)}`;
+    }
+    if (customRange?.desde) return `Desde ${formatFechaAR(customRange.desde)}`;
+    if (customRange?.hasta) return `Hasta ${formatFechaAR(customRange.hasta)}`;
+    return 'Rango Personalizado';
+  }
   if (ym === 'ANIO_ACTUAL') return `Año ${new Date().getFullYear()} Acumulado`;
   const [y, m] = ym.split('-');
   const nombres = [
@@ -197,7 +205,9 @@ export default function CostosFinanzasView({
   const tcDefault = Number(dolarRef) > 0 ? Number(dolarRef) : 1600;
 
   const [subTab, setSubTab] = useState('gastos'); // 'gastos' | 'ventas' | 'iva' | 'balances' | 'siembras'
-  const [selectedPeriod, setSelectedPeriod] = useState('TODOS'); // 'TODOS' | 'ANIO_ACTUAL' | 'YYYY-MM'
+  const [selectedPeriod, setSelectedPeriod] = useState('TODOS'); // 'TODOS' | 'ANIO_ACTUAL' | 'RANGO' | 'YYYY-MM'
+  const [showPeriodPopover, setShowPeriodPopover] = useState(false);
+  const [customDateRange, setCustomDateRange] = useState({ desde: '', hasta: '' });
   const [filterRubro, setFilterRubro] = useState('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
   const [showFilters, setShowFilters] = useState(false);
@@ -397,6 +407,12 @@ export default function CostosFinanzasView({
     if (selectedPeriod === 'ANIO_ACTUAL') {
       const yr = defaultDate.slice(0, 4);
       return fechaStr.startsWith(yr);
+    }
+    if (selectedPeriod === 'RANGO') {
+      const f = String(fechaStr).slice(0, 10);
+      if (customDateRange.desde && f < customDateRange.desde) return false;
+      if (customDateRange.hasta && f > customDateRange.hasta) return false;
+      return true;
     }
     return fechaStr.startsWith(selectedPeriod);
   }
@@ -649,21 +665,21 @@ export default function CostosFinanzasView({
       }
       return true;
     });
-  }, [gastos, selectedPeriod, filterRubro, searchTerm, defaultDate]);
+  }, [gastos, selectedPeriod, customDateRange, filterRubro, searchTerm, defaultDate]);
 
   const gastosPeriodoTodosRubros = useMemo(
     () => gastos.filter((g) => matchesPeriod(g.fecha)),
-    [gastos, selectedPeriod, defaultDate]
+    [gastos, selectedPeriod, customDateRange, defaultDate]
   );
 
   const laboresPeriodo = useMemo(
     () => laboresSiembras.filter((l) => matchesPeriod(l.fecha)),
-    [laboresSiembras, selectedPeriod, defaultDate]
+    [laboresSiembras, selectedPeriod, customDateRange, defaultDate]
   );
 
   const ventasPeriodo = useMemo(
     () => ventas.filter((v) => matchesPeriod(v.fecha)),
-    [ventas, selectedPeriod, defaultDate]
+    [ventas, selectedPeriod, customDateRange, defaultDate]
   );
 
   // Cálculos automáticos en vivo del formulario de Gasto
@@ -866,7 +882,7 @@ export default function CostosFinanzasView({
   // Cascada de Caja & Destino de Capital (NO suma al Gasto Operativo ni al Costo por Cabeza)
   const asignacionesPeriodo = useMemo(
     () => (asignacionesCapital || []).filter((a) => matchesPeriod(a.fecha)),
-    [asignacionesCapital, selectedPeriod, defaultDate]
+    [asignacionesCapital, selectedPeriod, customDateRange, defaultDate]
   );
 
   const asignacionesFiltradas = useMemo(() => {
@@ -1408,8 +1424,8 @@ export default function CostosFinanzasView({
           </div>
         </div>
 
-        {/* Barra de Píldoras Rápidas de Período */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Barra de Filtros de Período clara y moderna sobre fondo blanco/translúcido */}
+        <div className="relative flex flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-xs p-1.5 rounded-2xl border border-white/25 shadow-sm">
           {[
             { id: 'TODOS', label: 'Todo el Ejercicio' },
             { id: 'ULT_3M', label: 'Últimos 3 Meses' },
@@ -1418,37 +1434,136 @@ export default function CostosFinanzasView({
             <button
               key={p.id}
               type="button"
-              onClick={() => setSelectedPeriod(p.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              onClick={() => {
+                setSelectedPeriod(p.id);
+                setShowPeriodPopover(false);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                 selectedPeriod === p.id
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-xs'
-                  : 'bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 border-emerald-700'
+                  ? 'bg-emerald-800 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
               }`}
             >
               {p.label}
             </button>
           ))}
 
-          <select
-            value={
+          {(() => {
+            const isCustom =
               selectedPeriod !== 'TODOS' &&
               selectedPeriod !== 'ULT_3M' &&
-              selectedPeriod !== 'ULT_30D'
-                ? selectedPeriod
-                : ''
-            }
-            onChange={(e) => setSelectedPeriod(e.target.value || 'TODOS')}
-            className="px-2.5 py-1.5 rounded-xl bg-emerald-900/90 border border-emerald-700 text-emerald-100 font-bold text-xs focus:outline-none cursor-pointer"
-          >
-            <option value="" className="text-slate-900">
-              Por Mes ▾
-            </option>
-            {availableMonths.map((ym) => (
-              <option key={ym} value={ym} className="text-slate-900">
-                {getMonthLabel(ym)}
-              </option>
-            ))}
-          </select>
+              selectedPeriod !== 'ULT_30D';
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowPeriodPopover((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                    isCustom
+                      ? 'bg-emerald-800 text-white border-emerald-700 shadow-xs'
+                      : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>
+                    {isCustom ? getMonthLabel(selectedPeriod, customDateRange) : 'Elegir Mes / Rango'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+
+                {showPeriodPopover && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setShowPeriodPopover(false)}
+                    />
+                    <div className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-white text-slate-900 border border-slate-200 shadow-xl rounded-xl p-3 z-40 space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          Meses de Campaña
+                        </span>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedPeriod('TODOS');
+                              setCustomDateRange({ desde: '', hasta: '' });
+                              setShowPeriodPopover(false);
+                            }}
+                            className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                          >
+                            Ver Todo
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto">
+                        {availableMonths.length === 0 ? (
+                          <span className="col-span-2 text-xs text-slate-500 py-2 text-center">
+                            Sin meses registrados
+                          </span>
+                        ) : (
+                          availableMonths.map((ym) => (
+                            <button
+                              key={ym}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPeriod(ym);
+                                setShowPeriodPopover(false);
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold text-left transition cursor-pointer ${
+                                selectedPeriod === ym
+                                  ? 'bg-emerald-800 text-white'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border border-slate-200/80'
+                              }`}
+                            >
+                              {getMonthLabel(ym)}
+                            </button>
+                          ))
+                        )}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                          Rango Personalizado (Opcional)
+                        </span>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                              Desde
+                            </label>
+                            <input
+                              type="date"
+                              value={customDateRange.desde}
+                              onChange={(e) => {
+                                setCustomDateRange((prev) => ({ ...prev, desde: e.target.value }));
+                                setSelectedPeriod('RANGO');
+                              }}
+                              className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                              Hasta
+                            </label>
+                            <input
+                              type="date"
+                              value={customDateRange.hasta}
+                              onChange={(e) => {
+                                setCustomDateRange((prev) => ({ ...prev, hasta: e.target.value }));
+                                setSelectedPeriod('RANGO');
+                              }}
+                              className="w-full px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -1458,7 +1573,7 @@ export default function CostosFinanzasView({
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
           <div>
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-              Gasto Total ({getMonthLabel(selectedPeriod)})
+              Gasto Total ({getMonthLabel(selectedPeriod, customDateRange)})
             </span>
             <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
               ${resumenFinanciero.gastoTotalArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
@@ -1641,7 +1756,7 @@ export default function CostosFinanzasView({
             </div>
             <div>
               <h3 className="text-base font-extrabold text-slate-900">
-                Distribución de Costos por Rubro ({getMonthLabel(selectedPeriod)})
+                Distribución de Costos por Rubro ({getMonthLabel(selectedPeriod, customDateRange)})
               </h3>
               <p className="text-xs text-slate-500">
                 Hacé clic en cualquier rubro para filtrar el listado de comprobantes debajo.

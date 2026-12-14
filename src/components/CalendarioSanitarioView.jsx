@@ -1260,29 +1260,69 @@ export default function CalendarioSanitarioView({
     }
   }
 
-  // Helper para color de pastillas en calendario (alto contraste sobre fondo claro)
+  // Helper para color de pastillas en calendario (alto contraste + borde izquierdo sólido)
   function getPillClasses(colorCategory, realizado) {
     if (colorCategory === 'purple') {
       return realizado
-        ? 'bg-purple-100 text-purple-900 border border-purple-300 font-bold opacity-85'
-        : 'bg-purple-100 text-purple-900 border border-purple-300 hover:bg-purple-200 font-bold';
+        ? 'bg-purple-50 text-purple-900 border border-purple-200 border-l-[3px] border-l-purple-600 font-bold opacity-80'
+        : 'bg-purple-100 text-purple-950 border border-purple-200 border-l-[3px] border-l-purple-600 hover:bg-purple-200 font-bold';
     }
     if (realizado) {
-      return 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold';
+      return 'bg-emerald-50 text-emerald-900 border border-emerald-200 border-l-[3px] border-l-emerald-600 font-bold opacity-80';
     }
     switch (colorCategory) {
       case 'amber':
-        return 'bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200';
+        return 'bg-amber-50 text-amber-950 border border-amber-200 border-l-[3px] border-l-amber-600 hover:bg-amber-100';
       case 'orange':
-        return 'bg-orange-100 text-orange-900 border border-orange-300 hover:bg-orange-200';
+        return 'bg-orange-50 text-orange-950 border border-orange-200 border-l-[3px] border-l-orange-500 hover:bg-orange-100';
       case 'emerald':
-        return 'bg-emerald-100 text-emerald-900 border border-emerald-300 hover:bg-emerald-200';
+        return 'bg-emerald-50 text-emerald-950 border border-emerald-200 border-l-[3px] border-l-emerald-600 hover:bg-emerald-100';
       case 'cyan':
-        return 'bg-sky-100 text-sky-900 border border-sky-300 hover:bg-sky-200';
+        return 'bg-sky-50 text-sky-950 border border-sky-200 border-l-[3px] border-l-sky-600 hover:bg-sky-100';
       default:
-        return 'bg-slate-100 text-slate-800 border border-slate-300';
+        return 'bg-slate-100 text-slate-900 border border-slate-200 border-l-[3px] border-l-slate-500';
     }
   }
+
+  // Etapa del Ciclo Ganadero (Cuenca del Salado) según el mes vigente o visualizado
+  const cicloGanaderoActual = useMemo(() => {
+    const mesNumero = currentMonth + 1; // 1..12
+    const ordenCampana = ((mesNumero - 9 + 12) % 12) + 1; // Sep=1 .. Ago=12
+    const progresoPct = Math.round((ordenCampana / 12) * 100);
+
+    let etapa = 'Servicio / Entore Activo';
+    let detalle = 'Monitoreo de toros en rodeo, sanidad estival y reservas forrajeras';
+    let tono = 'bg-emerald-50 text-emerald-900 border-emerald-200';
+
+    if (mesNumero >= 3 && mesNumero <= 4) {
+      etapa = 'Destete & Selección';
+      detalle = 'Aparte de terneros, destete, pesaje y armado de reposición';
+      tono = 'bg-amber-50 text-amber-900 border-amber-200';
+    } else if (mesNumero >= 5 && mesNumero <= 6) {
+      etapa = 'Tacto & Boqueo';
+      detalle = 'Diagnóstico de preñez, boqueo, refugo de vacas CUT y ajuste invernal';
+      tono = 'bg-sky-50 text-sky-900 border-sky-200';
+    } else if (mesNumero >= 7 && mesNumero <= 9) {
+      etapa = 'Parición de Invierno';
+      detalle = 'Recorrida diaria de parición, calostro y seguimiento de nacimientos';
+      tono = 'bg-rose-50 text-rose-900 border-rose-200';
+    } else if (mesNumero >= 10 && mesNumero <= 11) {
+      etapa = 'Marcación & Pre-Servicio';
+      detalle = 'Caravaneo oficial, vacunaciones pre-servicio y revisión clínica de toros';
+      tono = 'bg-indigo-50 text-indigo-900 border-indigo-200';
+    }
+
+    return { etapa, detalle, tono, progresoPct, ordenCampana };
+  }, [currentMonth]);
+
+  // Próximos hitos pendientes desde la fecha seleccionada (para panel derecho del Split-View)
+  const proximosHitosAgenda = useMemo(() => {
+    const refStr = selectedDateStr || hoyStr;
+    return (eventosFiltradosList || [])
+      .filter((ev) => !ev.realizado && ev.date && ev.date >= refStr)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+      .slice(0, 5);
+  }, [eventosFiltradosList, selectedDateStr, hoyStr]);
 
   // Imprimir Calendario limpio (@media print)
   function handlePrintCalendario() {
@@ -1404,30 +1444,23 @@ export default function CalendarioSanitarioView({
       {/* CONTENIDO INTERACTIVO EN PANTALLA (oculto al imprimir el calendario) */}
       <div className="calendario-screen-ui space-y-6">
       {/* ========================================================================= */}
-      {/* 1. CABECERA PRINCIPAL CON SELECTOR DE 3 MODOS Y ACCIONES EJECUTIVAS      */}
+      {/* 1. CABECERA LIMPIA + BARRA DE ETAPA DEL CICLO GANADERO (CUENCA DEL SALADO)*/}
       {/* ========================================================================= */}
-      <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
-            <CalendarDays className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
-                San José · Campaña 2026 / 2027
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold">
-                Parición de Invierno
-              </span>
+      <div className="space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-emerald-900 text-white shrink-0 shadow-xs">
+              <CalendarDays className="w-5 h-5" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight mt-1">
-              Calendario Sanitario, Reproductivo & Agrícola
-            </h1>
-            <p className="text-xs text-slate-600 mt-0.5 font-medium">
-              Agenda unificada de protocolos sanitarios, eventos reproductivos, siembras y tareas de campo.
-            </p>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-950 tracking-tight">
+                Calendario Sanitario, Reproductivo & Agrícola
+              </h1>
+              <p className="text-xs text-slate-600 font-medium">
+                San José · Campaña 2026/2027 · Cuenca del Salado
+              </p>
+            </div>
           </div>
-        </div>
 
         {/* CONTROLES: Toggle de Modo + Botones de Acción */}
         <div className="flex flex-wrap items-center gap-3">
@@ -1529,6 +1562,30 @@ export default function CalendarioSanitarioView({
             <Plus className="w-4 h-4" />
             <span>+ Agendar</span>
           </button>
+        </div>
+        </div>
+
+        {/* Barra de Etapa del Ciclo Ganadero (Cuenca del Salado) */}
+        <div className="bg-white border border-slate-200/95 rounded-2xl px-4 py-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold shrink-0 ${cicloGanaderoActual.tono}`}>
+              Etapa Actual: {cicloGanaderoActual.etapa}
+            </span>
+            <span className="text-xs text-slate-700 font-medium truncate">
+              {cicloGanaderoActual.detalle}
+            </span>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 tabular-nums">
+              Campaña Sep–Ago · Mes {cicloGanaderoActual.ordenCampana}/12 ({cicloGanaderoActual.progresoPct}%)
+            </span>
+            <div className="w-28 h-2 rounded-full bg-slate-100 overflow-hidden border border-slate-200/80">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all"
+                style={{ width: `${cicloGanaderoActual.progresoPct}%` }}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
@@ -2284,8 +2341,9 @@ export default function CalendarioSanitarioView({
             </div>
           )}
 
-          {/* VISTA GRILLA: EN ESCRITORIO O CUANDO EN MÓVIL SE ELIJA 'grilla' */}
-          <div className={`${mobileCalendarSubView === 'agenda' ? 'hidden md:block' : 'block'} space-y-4`}>
+          {/* VISTA GRILLA SPLIT-VIEW: IZQUIERDA (8 cols) GRILLA + DERECHA (4 cols) AGENDA DEL DÍA */}
+          <div className={`${mobileCalendarSubView === 'agenda' ? 'hidden md:grid' : 'grid'} grid-cols-1 xl:grid-cols-12 gap-5 items-start`}>
+            <div className="xl:col-span-8 space-y-4">
             {/* Grilla Semanal: Cabecera Lunes a Domingo */}
             <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center text-xs font-bold text-slate-600 uppercase tracking-wider py-1 border-b border-slate-200">
               {DIAS_SEMANA_COMPLETOS.map((d, i) => (
@@ -2310,19 +2368,27 @@ export default function CalendarioSanitarioView({
                       {week.map((cell, idx) => {
                         const isToday = cell.dateStr === hoyStr;
                         const isSelected = cell.dateStr === selectedDateStr;
+                        const isWeekend = idx === 5 || idx === 6;
+                        const isPast = cell.isCurrentMonth && cell.dateStr < hoyStr;
                         const tieneProveedores = weekProvs.length > 0;
+
+                        const cellSurfaceClass = isToday
+                          ? 'ring-2 ring-inset ring-emerald-600 bg-emerald-50/50 border-emerald-500 shadow-sm'
+                          : isSelected
+                          ? 'border-emerald-600 bg-emerald-50/35 shadow-sm ring-1 ring-emerald-400'
+                          : !cell.isCurrentMonth
+                          ? 'border-slate-100 bg-slate-50/60 opacity-60 text-slate-400 font-medium'
+                          : isPast
+                          ? 'border-slate-200/80 bg-slate-50/80 text-slate-400 hover:bg-slate-100/70'
+                          : isWeekend
+                          ? 'border-slate-200 bg-slate-100/90 hover:border-slate-300'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60';
 
                         return (
                           <div
                             key={idx}
                             onClick={() => setSelectedDateStr(cell.dateStr)}
-                            className={`min-h-[92px] sm:min-h-[115px] p-1.5 sm:p-2 rounded-xl border flex flex-col justify-between transition cursor-pointer relative group overflow-hidden ${
-                              isSelected
-                                ? 'border-emerald-600 bg-emerald-50/50 shadow-sm ring-1 ring-emerald-500'
-                                : cell.isCurrentMonth
-                                ? 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                                : 'border-slate-100 bg-slate-50/70 opacity-70 text-slate-500 font-medium'
-                            }`}
+                            className={`min-h-[92px] sm:min-h-[115px] p-1.5 sm:p-2 rounded-xl border flex flex-col justify-between transition cursor-pointer relative group overflow-hidden ${cellSurfaceClass}`}
                           >
                             {/* Cinta superior sutil integrada dentro de las celdas de la semana si hay proveedores esperados */}
                             {tieneProveedores && (
@@ -2586,6 +2652,174 @@ export default function CalendarioSanitarioView({
                   ))}
                 </div>
               )}
+            </div>
+            </div>
+
+            {/* PANEL DERECHO SPLIT-VIEW (xl:col-span-4): AGENDA DEL DÍA & PRÓXIMOS HITOS */}
+            <div className="hidden md:flex xl:col-span-4 flex-col gap-4 bg-slate-50/80 border border-slate-200/95 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                    Agenda del Día
+                  </span>
+                  <h3 className="text-sm font-black text-slate-950">
+                    {selectedDateStr ? formatFechaAR(selectedDateStr) : 'Seleccioná un día'}
+                  </h3>
+                </div>
+                {selectedDateStr && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Agendar en este día</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Proveedores semanales del día seleccionado */}
+              {proveedoresSemanaSeleccionada.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+                  <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Proveedores de la semana ({proveedoresSemanaSeleccionada.length})</span>
+                  </div>
+                  {proveedoresSemanaSeleccionada.map((prov) => (
+                    <div
+                      key={prov.id}
+                      onClick={() => setModalEventDetail(prov)}
+                      className="p-2.5 rounded-lg bg-white border border-amber-200 space-y-1.5 cursor-pointer hover:border-amber-400 transition"
+                    >
+                      <div className="text-xs font-bold text-slate-950 leading-snug">
+                        {prov.producto || prov.title}
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-amber-800">{prov.labelRango}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleRealizado(prov);
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                            prov.realizado
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                          }`}
+                        >
+                          {prov.realizado ? '✓ Recibido' : '✓ Marcar hecho'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Eventos completos del día seleccionado (sin truncar) */}
+              <div className="space-y-2">
+                {eventosDiaSeleccionado.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 text-center text-xs text-slate-500">
+                    Sin eventos cargados en este día.
+                  </div>
+                ) : (
+                  eventosDiaSeleccionado.map((ev) => {
+                    const canToggle =
+                      ev.source === 'sanidad' ||
+                      ev.source === 'proveedor' ||
+                      ev.originTable === 'tareas_campo' ||
+                      ev.originTable === 'eventos_sanitarios';
+                    return (
+                      <div
+                        key={ev.id}
+                        onClick={() => setModalEventDetail(ev)}
+                        className="p-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition space-y-2 cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${getPillClasses(
+                              ev.colorCategory,
+                              ev.realizado
+                            )}`}
+                          >
+                            {ev.badge || ev.colorCategory}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold ${
+                              ev.realizado ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {ev.realizado ? '✓ Realizado' : 'Pendiente'}
+                          </span>
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-950 leading-snug break-words">
+                          {ev.title}
+                        </div>
+                        {(ev.rodeo || ev.dosis) && (
+                          <div className="text-[11px] text-slate-600 font-medium break-words">
+                            {ev.rodeo} {ev.dosis ? `· ${ev.dosis}` : ''}
+                          </div>
+                        )}
+                        {ev.observaciones && (
+                          <p className="text-[11px] text-slate-500 italic break-words">{ev.observaciones}</p>
+                        )}
+                        {canToggle && (
+                          <div className="pt-1.5 border-t border-slate-100 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleRealizado(ev);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+                                ev.realizado
+                                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                  : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{ev.realizado ? 'Reabrir' : '✓ Marcar hecho'}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Próximos Hitos desde la fecha seleccionada */}
+              <div className="pt-3 border-t border-slate-200 space-y-2">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Próximos Hitos Pendientes
+                </div>
+                {proximosHitosAgenda.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">Al día · Sin próximos hitos pendientes.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {proximosHitosAgenda.map((h) => (
+                      <div
+                        key={h.id}
+                        onClick={() => {
+                          setSelectedDateStr(h.date);
+                          setModalEventDetail(h);
+                        }}
+                        className="p-2 rounded-xl bg-white border border-slate-200/90 hover:border-emerald-300 flex items-start justify-between gap-2 cursor-pointer transition"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[11px] font-bold text-slate-900 leading-snug break-words">
+                            {h.title}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{h.rodeo || h.badge}</div>
+                        </div>
+                        <span className="text-[10px] font-bold text-emerald-800 shrink-0 tabular-nums">
+                          {formatFechaAR(h.date)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

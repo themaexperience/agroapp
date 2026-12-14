@@ -1,7 +1,7 @@
 {
   "name": "estancia-san-jose",
   "private": true,
-  "version": "2.25.0",
+  "version": "3.1.0",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.js",

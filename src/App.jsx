@@ -1857,7 +1857,10 @@ export default function App() {
       )}
 
       {/* MENÚ LATERAL ESCRITORIO / TABLET (Fijo a la izquierda, cero recorte) */}
-      <aside className="hidden lg:flex lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 lg:translate-x-0 z-30 flex-col justify-between bg-[#0B1915] text-slate-200 border-r border-emerald-950/60">
+      <aside
+        style={{ left: 0, top: 0, bottom: 0, width: '16rem', transform: 'none', marginLeft: 0 }}
+        className="hidden lg:flex lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 lg:translate-x-0 z-30 flex-col justify-between bg-[#0B1915] text-slate-200 border-r border-emerald-950/60"
+      >
         <div className="overflow-y-auto flex-1">
           <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -2002,7 +2005,7 @@ export default function App() {
               />
               {isOnline ? 'Online' : 'Offline'}
             </span>
-            <span className="font-semibold text-slate-400 tracking-tight">v3.0 · Prod</span>
+            <span className="font-semibold text-slate-400 tracking-tight">v3.1 · Prod</span>
           </div>
         </div>
       </aside>
