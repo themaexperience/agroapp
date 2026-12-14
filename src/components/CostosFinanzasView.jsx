@@ -53,7 +53,6 @@ import GeminiBalanceContableModal from './GeminiBalanceContableModal.jsx';
 import FacturaDetalleModal from './FacturaDetalleModal.jsx';
 import NumericInput from './NumericInput.jsx';
 import FormattedNumberInput from './ui/FormattedNumberInput.jsx';
-import SimuladorEscenariosPanel from './SimuladorEscenariosPanel.jsx';
 import { exportarListadoGastosPDF } from '../utils/pdfHelper.js';
 import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
 
@@ -1741,18 +1740,6 @@ export default function CostosFinanzasView({
             <Sprout className="w-4 h-4" />
             5. Siembras ({laboresPeriodo.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('planificacion')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
-              subTab === 'planificacion'
-                ? 'bg-emerald-950 text-white shadow-sm'
-                : 'text-slate-700 hover:text-slate-950'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 text-emerald-500" />
-            Planificación & Simulador
-          </button>
         </div>
 
         {/* Barra de Acciones Estandarizada: 3 Controles */}
@@ -3389,18 +3376,6 @@ export default function CostosFinanzasView({
             )}
           </div>
         </div>
-      )}
-
-      {/* SUB-TAB PLANIFICACIÓN & SIMULADOR ESTRATÉGICO (SPLIT-VIEW) */}
-      {subTab === 'planificacion' && (
-        <SimuladorEscenariosPanel
-          resumenFinanciero={resumenFinanciero}
-          totalCabezasActivas={totalCabezasActivas}
-          vacasActivas={calcResumenRodeosOficial(rodeos).vacas || 978}
-          totalHectareas={totalHectareas}
-          dolarRef={tcDefault}
-          notify={notify}
-        />
       )}
 
       {/* Modal Tipo Comprobante / Factura Oficial Editable (Sprint L) */}

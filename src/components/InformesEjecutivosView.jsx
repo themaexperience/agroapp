@@ -3225,55 +3225,6 @@ Datos en vivo de San José:
       {/* ==================================================================== */}
       {/* 2. CARGA Y DESCANSO FORRAJERO & RADIOGRAFÍA ECONÓMICA (COSTOS)       */}
       {/* ==================================================================== */}
-      {activeSubTab === 'planificacion' && (() => {
-        const tc = resolveDolarVenta(dolarRef);
-        const gastosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0);
-        const siembrasUsd = (laboresSiembras || []).reduce((acc, l) => acc + getSiembraCostoUsd(l, tc), 0);
-        const gastoTotalUsd = gastosUsd + siembrasUsd;
-        const gastoTotalArs = gastoTotalUsd * tc;
-        const metV = calcularMetricasVentas(ventas || [], tc);
-        const pe = calcularPuntoEquilibrioGanadero({
-          gastoTotalArs,
-          gastoTotalUsd,
-          ingresosNetosVentasArs: metV.ingresosNetosArs,
-          ingresosNetosVentasUsd: metV.ingresosNetosUsd,
-          cabezasVendidas: metV.cabezasTotales,
-          kilosVendidos: metV.kilosTotales,
-          dolarVenta: tc,
-        });
-        const totalHa = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
-        const totalCab = (rodeos || []).reduce(
-          (acc, r) =>
-            acc +
-            (Number(r.vacas) || 0) +
-            (Number(r.terneros) || 0) +
-            (Number(r.toros_padres) || 0) +
-            (Number(r.toritos) || 0) +
-            (Number(r.vacas_cut) || 0) +
-            (Number(r.vaquillonas_reposicion) || 0),
-          0
-        ) || 1996;
-        const vacasTot = (rodeos || []).reduce((acc, r) => acc + (Number(r.vacas) || 0), 0) || 978;
-
-        return (
-          <SimuladorEscenariosPanel
-            resumenFinanciero={{
-              gastoTotalUsd,
-              gastoTotalArs,
-              ingresosVentasUsd: metV.ingresosNetosUsd,
-              ingresosVentasArs: metV.ingresosNetosArs,
-              cabezasVendidas: metV.cabezasTotales,
-              puntoEquilibrio: pe,
-            }}
-            totalCabezasActivas={totalCab}
-            vacasActivas={vacasTot}
-            totalHectareas={totalHa}
-            dolarRef={tc}
-            notify={notify}
-          />
-        );
-      })()}
-
       {activeSubTab === 'costos_eficiencia' && (
         <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -80,6 +80,11 @@ export default function SimuladorEscenariosPanel({
   const [pesoMixKg, setPesoMixKg] = useState(basePesoKg);
   const [precioNetoKgArs, setPrecioNetoKgArs] = useState(basePrecioKgArs);
 
+  // Asignación del Excedente Anual (% Reinversión / % Reserva / % Retiro)
+  const [pctReinversion, setPctReinversion] = useState(50);
+  const [pctReserva, setPctReserva] = useState(30);
+  const [pctRetiro, setPctRetiro] = useState(20);
+
   const [loadingIa, setLoadingIa] = useState(false);
   const [dictamenIa, setDictamenIa] = useState(null);
 
@@ -185,6 +190,17 @@ export default function SimuladorEscenariosPanel({
     const eqStressEstructura =
       valorAnimalArs > 0 && estArs * 1.1 > 0 ? Math.ceil(safeDiv(estArs * 1.1, valorAnimalArs, 0)) : 0;
 
+    // Reparto del Excedente Anual (USD)
+    const excedentePositivoUsd = Math.max(Math.round(margenAnualUsd), 0);
+    const pReinv = Math.max(safeNum(pctReinversion, 0), 0);
+    const pRes = Math.max(safeNum(pctReserva, 0), 0);
+    const pRet = Math.max(safeNum(pctRetiro, 0), 0);
+    const sumaPctExcedente = pReinv + pRes + pRet;
+    const baseNorm = sumaPctExcedente > 0 ? sumaPctExcedente : 100;
+    const reinversionUsd = Math.round(excedentePositivoUsd * (pReinv / 100));
+    const reservaUsd = Math.round(excedentePositivoUsd * (pRes / 100));
+    const retiroUsd = Math.round(excedentePositivoUsd * (pRet / 100));
+
     return {
       estUsd,
       ingresoAnualUsd: Math.round(ingresoAnualUsd),
@@ -199,6 +215,14 @@ export default function SimuladorEscenariosPanel({
       objetivoObj: obj,
       eqStressPrecio,
       eqStressEstructura,
+      excedentePositivoUsd,
+      sumaPctExcedente,
+      reinversionUsd,
+      reservaUsd,
+      retiroUsd,
+      barReinv: (pReinv / baseNorm) * 100,
+      barRes: (pRes / baseNorm) * 100,
+      barRet: (pRet / baseNorm) * 100,
     };
   }, [
     estructuraUsd,
@@ -207,6 +231,9 @@ export default function SimuladorEscenariosPanel({
     precioNetoKgArs,
     pctDestete,
     objetivoRodeo,
+    pctReinversion,
+    pctReserva,
+    pctRetiro,
     tc,
     totalCabezasActivas,
     vacasActivas,
@@ -220,6 +247,7 @@ export default function SimuladorEscenariosPanel({
         `CAMPO: Estancia San José (Cuenca del Salado, Las Flores, Bs. As., ${Math.round(totalHectareas)} ha).`,
         `HOY REAL: ${totalCabezasActivas} cab (${vacasActivas} vacas, ${cargaActual} cab/ha). Estructura USD ${baseGastoUsd}/año. Ref últimas ventas: ${basePesoKg} kg/cab a $${basePrecioKgArs}/kg.`,
         `ESCENARIO SIMULADO: Objetivo "${sim.objetivoObj.label}", Destete ${pctDestete}%. Estructura USD ${sim.estUsd}/año. Ventas ${cabezasVentaAnio} cab/año (Prod. sostenible: ${sim.prodSostenible} cab/año, desvío: ${sim.descapitalizacionCab} cab). Mix ${pesoMixKg} kg a $${precioNetoKgArs}/kg -> Ingreso USD ${sim.ingresoAnualUsd}/año, Margen USD ${sim.margenAnualUsd}/año. Equilibrio ${sim.cabezasEquilibrio} cab (${sim.cabezasLibres} libres). Stress -15% precio => equilibrio ${sim.eqStressPrecio} cab; Stress +10% estructura => equilibrio ${sim.eqStressEstructura} cab. Stock Año 3: ${sim.finalAnio.stockCierre} cab (${sim.finalAnio.cargaCabHa} cab/ha, ${sim.finalAnio.cargaEvHa} EV/ha).`,
+        `REPARTO DEL EXCEDENTE PROPUESTO: Reinversión ${pctReinversion}% (USD ${sim.reinversionUsd}), Reserva Operativa ${pctReserva}% (USD ${sim.reservaUsd}), Retiro Socios ${pctRetiro}% (USD ${sim.retiroUsd}). Evaluá críticamente si ese retiro es sostenible según la carga animal y una baja del 15% en el precio del ternero.`,
         `Devolvé ÚNICAMENTE un JSON válido (sin markdown ni texto extra) con esta estructura exacta:`,
         `{`,
         `  "semaforo": "solido" | "ajustado" | "riesgo",`,
@@ -725,6 +753,121 @@ export default function SimuladorEscenariosPanel({
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            {/* ASIGNACIÓN DEL EXCEDENTE ANUAL (Reinversión / Reserva / Retiro) */}
+            <div className="border-t border-slate-200 pt-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                    Asignación del Excedente Anual (
+                    <span className={sim.margenAnualUsd >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                      {sim.margenAnualUsd >= 0 ? '+' : '-'}USD{' '}
+                      {Math.abs(sim.margenAnualUsd).toLocaleString('es-AR')}
+                    </span>
+                    )
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Distribuí el margen libre entre campo, colchón de invierno y retiro sin descapitalizar.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPctReinversion(50);
+                      setPctReserva(30);
+                      setPctRetiro(20);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                  >
+                    50 / 30 / 20
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPctReinversion(40);
+                      setPctReserva(45);
+                      setPctRetiro(15);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition cursor-pointer"
+                  >
+                    Conservador
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-sky-600" />
+                      Reinversión (%)
+                    </span>
+                    <strong className="text-sky-700 tabular-nums">
+                      USD {sim.reinversionUsd.toLocaleString('es-AR')}
+                    </strong>
+                  </div>
+                  <FormattedNumberInput
+                    value={pctReinversion}
+                    onChange={(val) => setPctReinversion(val)}
+                    allowDecimals={false}
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-sky-600"
+                  />
+                  <div className="text-[10px] text-slate-500">Aguadas, pasturas, vientres</div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-amber-500" />
+                      Reserva Op. (%)
+                    </span>
+                    <strong className="text-amber-700 tabular-nums">
+                      USD {sim.reservaUsd.toLocaleString('es-AR')}
+                    </strong>
+                  </div>
+                  <FormattedNumberInput
+                    value={pctReserva}
+                    onChange={(val) => setPctReserva(val)}
+                    allowDecimals={false}
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-amber-500"
+                  />
+                  <div className="text-[10px] text-slate-500">Colchón invierno / pre-destete</div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-violet-600" />
+                      Retiro Socios (%)
+                    </span>
+                    <strong className="text-violet-700 tabular-nums">
+                      USD {sim.retiroUsd.toLocaleString('es-AR')}
+                    </strong>
+                  </div>
+                  <FormattedNumberInput
+                    value={pctRetiro}
+                    onChange={(val) => setPctRetiro(val)}
+                    allowDecimals={false}
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-violet-600"
+                  />
+                  <div className="text-[10px] text-slate-500">Distribuible sin descapitalizar</div>
+                </div>
+              </div>
+
+              {sim.sumaPctExcedente !== 100 && (
+                <div className="text-[11px] font-bold text-amber-700 tabular-nums">
+                  ⚠ La suma actual es {sim.sumaPctExcedente}% (ajustá los porcentajes para sumar 100%).
+                </div>
+              )}
+
+              <div className="h-2 rounded-full flex overflow-hidden bg-slate-100">
+                <div className="bg-sky-600 transition-all" style={{ width: `${sim.barReinv}%` }} />
+                <div className="bg-amber-500 transition-all" style={{ width: `${sim.barRes}%` }} />
+                <div className="bg-violet-600 transition-all" style={{ width: `${sim.barRet}%` }} />
+              </div>
             </div>
 
             {/* DIAGNÓSTICO EJECUTIVO IA INTEGRADO DENTRO DE LA TARJETA BLANCA (GRILLA 2x2) */}
