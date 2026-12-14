@@ -1122,9 +1122,9 @@ export default function VentasView({
         </div>
       </div>
 
-      {/* 4 KPIs Superiores */}
+      {/* 4 KPIs Superiores con identidad semántica */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
+        <div className="bg-gradient-to-br from-white to-emerald-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-emerald-600 shadow-xs">
           <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
             Ingresos Netos Totales
           </div>
@@ -1136,7 +1136,7 @@ export default function VentasView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
+        <div className="bg-gradient-to-br from-white to-slate-50/90 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-slate-700 shadow-xs">
           <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
             Cabezas Comercializadas
           </div>
@@ -1148,7 +1148,7 @@ export default function VentasView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
+        <div className="bg-gradient-to-br from-white to-sky-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-sky-600 shadow-xs">
           <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
             Kilos Totales Carne
           </div>
@@ -1172,7 +1172,7 @@ export default function VentasView({
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
+        <div className="bg-gradient-to-br from-white to-amber-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-amber-500 shadow-xs">
           <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
             Precio Promedio
           </div>

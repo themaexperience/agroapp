@@ -1417,7 +1417,7 @@ export default function TableroInicioView({
       {/* 4 Tarjetas KPI Principales del Negocio */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Total Hectáreas */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
+        <div className="bg-gradient-to-br from-white to-emerald-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-xs flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -1440,7 +1440,7 @@ export default function TableroInicioView({
         </div>
 
         {/* KPI 2: Cabezas Activas en Campo (2.024 cab.) */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
+        <div className="bg-gradient-to-br from-white to-sky-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-sky-600 shadow-xs flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
@@ -1466,7 +1466,7 @@ export default function TableroInicioView({
         </div>
 
         {/* KPI 3: Carga Global (cab/ha) */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
+        <div className="bg-gradient-to-br from-white to-amber-50/40 rounded-2xl p-5 border border-slate-200/90 border-t-4 border-t-amber-500 shadow-xs flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">

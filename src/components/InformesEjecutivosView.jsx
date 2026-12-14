@@ -2545,7 +2545,7 @@ Datos en vivo de San José:
         {/* 1. TRES TARJETAS KPI DE EFICIENCIA GANADERA */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* KPI 1: Costo Operativo Total */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 relative overflow-hidden shadow-sm">
+          <div className="bg-gradient-to-br from-white to-emerald-50/35 rounded-2xl border border-slate-200/90 border-t-4 border-t-emerald-600 p-5 space-y-3 relative overflow-hidden shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Costo Operativo Total
@@ -2583,7 +2583,7 @@ Datos en vivo de San José:
           </div>
 
           {/* KPI 2: Costo por Cabeza */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 relative overflow-hidden shadow-sm">
+          <div className="bg-gradient-to-br from-white to-amber-50/35 rounded-2xl border border-slate-200/90 border-t-4 border-t-amber-500 p-5 space-y-3 relative overflow-hidden shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Costo Unitario por Cabeza
@@ -2619,7 +2619,7 @@ Datos en vivo de San José:
           </div>
 
           {/* KPI 3: Costo por Kilo Producido & Margen por Ha Útil (100% Automático · Tarjeta Blanca Limpia) */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 space-y-3 relative overflow-hidden shadow-sm">
+          <div className="bg-gradient-to-br from-white to-sky-50/35 rounded-2xl border border-slate-200/90 border-t-4 border-t-sky-600 p-5 space-y-3 relative overflow-hidden shadow-xs">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 Costo por Kilo Producido

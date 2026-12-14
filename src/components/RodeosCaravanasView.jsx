@@ -2797,6 +2797,7 @@ export default function RodeosCaravanasView({
           {
             campana: campanaClean,
             fecha_cierre: fechaClean,
+            fecha_corte_paricion: fechaClean,
             total_vientres: totalVientresCampo,
             total_nacidos: totalNacidosCampo,
             pct_general: pctGeneral,
@@ -6257,21 +6258,40 @@ export default function RodeosCaravanasView({
             )}
 
                         
-            {/* PANEL DE ANÁLISIS REPRODUCTIVO Y EFICIENCIA EN RODEOS (4 TARJETAS EN VIVO) */}
+            {/* PANEL DE ANÁLISIS REPRODUCTIVO Y EFICIENCIA EN RODEOS (4 TARJETAS VIVAS CON FECHA DE CORTE) */}
+            {(() => {
+              const fechaCorteLabel = formatFechaAR(fechaOperacion || new Date().toISOString().slice(0, 10));
+              const prenezPctNum = Math.min(100, Math.max(0, Number(kpisReproductivosRodeos.pctPrenez) || 0));
+              const vientresPren = Number(kpisReproductivosRodeos.vientresPrenados) || 0;
+              const nacidosActuales = Number(kpisReproductivosRodeos.nacidosEnCurso) || 0;
+              const pctSobrePren =
+                vientresPren > 0 ? Math.min(100, Math.round((nacidosActuales / vientresPren) * 1000) / 10) : Number(kpisReproductivosRodeos.pctParicionEnCurso) || 0;
+              const torosPctNum = Math.min(100, Math.max(0, (Number(kpisReproductivosRodeos.pctTorosVientre) || 0) * 15));
+              const ccPctNum = Math.min(100, Math.max(0, ((Number(kpisReproductivosRodeos.ccPromedio) || 0) / 5) * 100));
+
+              return (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 my-3">
               {/* 1. % Preñez (Tacto) */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-emerald-50/40 border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-xs flex flex-col justify-between gap-2">
                 <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                    % Preñez (Tacto)
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                      % Preñez (Tacto)
+                    </span>
+                    <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap">
+                      Corte: {fechaCorteLabel}
+                    </span>
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-1 tabular-nums">
+                  <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     {kpisReproductivosRodeos.pctPrenez}%
                   </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                    <div className="h-full bg-gradient-to-r from-emerald-500 to-emerald-700 rounded-full" style={{ width: `${prenezPctNum}%` }} />
+                  </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between">
+                <div className="pt-2 border-t border-slate-200/70 text-[10.5px] text-slate-600 flex items-center justify-between">
                   <span>
-                    Vientres: <strong>{kpisReproductivosRodeos.vientresEnServicio}</strong>
+                    Vientres: <strong className="text-slate-900">{kpisReproductivosRodeos.vientresEnServicio}</strong>
                   </span>
                   <span className="font-bold text-emerald-800">
                     {kpisReproductivosRodeos.vientresPrenados} preñ.
@@ -6279,12 +6299,12 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
 
-              {/* 2. Parición de Campaña (En Curso con único botón Cerrar Parición) vs. Modo Operativo (EV/ha + cierre histórico) */}
+              {/* 2. Parición de Campaña (En Curso con único botón Cerrar Parición) vs. Modo Operativo */}
               {kpisReproductivosRodeos.hayParicionActiva ? (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-sky-50/40 border border-slate-200/90 border-t-4 border-t-sky-600 shadow-xs flex flex-col justify-between gap-2">
                   <div>
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-800 flex items-center justify-between gap-1.5">
-                      <span>Avance Parición ({kpisReproductivosRodeos.campanaReferencia})</span>
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-sky-900 flex items-center justify-between gap-1">
+                      <span className="truncate">Avance Parición ({kpisReproductivosRodeos.campanaReferencia})</span>
                       <button
                         type="button"
                         onClick={() => openCerrarParicionGeneralModal('cerrar')}
@@ -6294,13 +6314,22 @@ export default function RodeosCaravanasView({
                         Cerrar Parición
                       </button>
                     </div>
-                    <div className="text-xl sm:text-2xl font-black text-sky-900 mt-1 tabular-nums">
-                      {kpisReproductivosRodeos.pctParicionEnCurso}%
+                    <div className="flex items-baseline justify-between gap-1 mt-1">
+                      <span className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums">
+                        {pctSobrePren}%
+                      </span>
+                      <span className="text-[9.5px] font-semibold text-slate-600 whitespace-nowrap">
+                        Último corte: {fechaCorteLabel}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                      <div className="h-full bg-gradient-to-r from-sky-500 to-emerald-500 rounded-full" style={{ width: `${Math.min(100, pctSobrePren)}%` }} />
                     </div>
                   </div>
-                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1">
-                    <span title="Acumulado de campaña (no baja con destetes ni ventas)">
-                      Nacidos: <strong>{kpisReproductivosRodeos.nacidosEnCurso}</strong> / {kpisReproductivosRodeos.vientresBaseEnCurso}
+                  <div className="pt-2 border-t border-slate-200/70 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
+                    <span title="Progreso sobre vientres preñados vs. entorados">
+                      <strong className="text-slate-900">{nacidosActuales}</strong> / {vientresPren || kpisReproductivosRodeos.vientresBaseEnCurso} preñ.
+                      <span className="text-slate-500 ml-1">({kpisReproductivosRodeos.pctParicionEnCurso}% ent.)</span>
                     </span>
                     <span className="text-[10px] font-bold text-emerald-800 tabular-nums">
                       {kpisReproductivosRodeos.evTotales} EV
@@ -6308,28 +6337,28 @@ export default function RodeosCaravanasView({
                   </div>
                 </div>
               ) : (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-sky-50/40 border border-slate-200/90 border-t-4 border-t-sky-600 shadow-xs flex flex-col justify-between gap-2">
                   <div>
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center justify-between gap-1">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 flex items-center justify-between gap-1">
                       <span>Carga Operativa (EV/ha)</span>
-                      <span className="px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[9px] font-bold">
+                      <span className="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[9px] font-bold">
                         Operativo
                       </span>
                     </div>
-                    <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-1 tabular-nums">
+                    <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                       {kpisReproductivosRodeos.cargaGlobalEvHa}{' '}
-                      <span className="text-xs font-bold text-slate-500">EV/ha</span>
+                      <span className="text-xs font-bold text-slate-600">EV/ha</span>
                     </div>
                   </div>
-                  <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
+                  <div className="pt-2 border-t border-slate-200/70 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
                     <span>
-                      <strong>{kpisReproductivosRodeos.evTotales} EV</strong> ({kpisReproductivosRodeos.haOcupadas} ha)
+                      <strong className="text-slate-900">{kpisReproductivosRodeos.evTotales} EV</strong> ({kpisReproductivosRodeos.haOcupadas} ha)
                     </span>
                     {kpisReproductivosRodeos.pctParicionCerrada && (
                       <button
                         type="button"
                         onClick={() => openCerrarParicionGeneralModal('ver')}
-                        className="text-[10px] font-bold text-slate-700 bg-slate-200/80 hover:bg-slate-300/80 px-1.5 py-0.5 rounded transition cursor-pointer"
+                        className="text-[10px] font-bold text-slate-800 bg-slate-200/80 hover:bg-slate-300/80 px-1.5 py-0.5 rounded transition cursor-pointer"
                         title="Consultar detalle del cierre histórico o reabrir nueva campaña"
                       >
                         Campaña {kpisReproductivosRodeos.campanaReferencia} cerrada: {kpisReproductivosRodeos.pctParicionCerrada}%
@@ -6340,39 +6369,50 @@ export default function RodeosCaravanasView({
               )}
 
               {/* 3. Relación Toro / Vientre */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-amber-50/40 border border-slate-200/90 border-t-4 border-t-amber-500 shadow-xs flex flex-col justify-between gap-2">
                 <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                    Relación Toro / Vientre
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Relación Toro / Vientre
+                    </span>
+                    <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200/80">
+                      Óptimo 3–5%
+                    </span>
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-indigo-950 mt-1 tabular-nums">
+                  <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     {kpisReproductivosRodeos.pctTorosVientre}%
                   </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                    <div className="h-full bg-gradient-to-r from-amber-400 to-amber-600 rounded-full" style={{ width: `${torosPctNum}%` }} />
+                  </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] text-slate-600 flex items-center justify-between">
+                <div className="pt-2 border-t border-slate-200/70 text-[10.5px] text-slate-600 flex items-center justify-between">
                   <span>
-                    <strong>1 toro</strong> / {kpisReproductivosRodeos.vacasPorToro} vacas
+                    <strong className="text-slate-900">1 toro</strong> / {kpisReproductivosRodeos.vacasPorToro} vacas
                   </span>
-                  <span className="font-bold text-indigo-900">
+                  <span className="font-bold text-amber-900">
                     {kpisReproductivosRodeos.totalTorosPadres} padres
                   </span>
                 </div>
               </div>
 
               {/* 4. Condición Corporal (CC) Promedio con Alerta */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-violet-50/40 border border-slate-200/90 border-t-4 border-t-violet-600 shadow-xs flex flex-col justify-between gap-2">
                 <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
                     Condición Corporal Prom.
                   </div>
                   <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums flex items-baseline gap-1">
                     <span>{kpisReproductivosRodeos.ccPromedio}</span>
                     <span className="text-xs font-bold text-amber-500">★ / 5.0</span>
                   </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                    <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full" style={{ width: `${ccPctNum}%` }} />
+                  </div>
                 </div>
-                <div className="mt-2 pt-2 border-t border-slate-200/80 text-[10.5px] flex items-center justify-between truncate">
+                <div className="pt-2 border-t border-slate-200/70 text-[10.5px] flex items-center justify-between truncate">
                   {kpisReproductivosRodeos.rodeosBajaCc.length > 0 ? (
-                    <span className="text-red-700 font-bold truncate">
+                    <span className="text-rose-700 font-bold truncate">
                       ⚠️ {kpisReproductivosRodeos.rodeosBajaCc[0].nombre} en CC {kpisReproductivosRodeos.rodeosBajaCc[0].condicion_corporal}
                     </span>
                   ) : (
@@ -6383,6 +6423,8 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
             </div>
+              );
+            })()}
 
             {/* VISTA TARJETAS FIRMES (1 col móvil, 2-3 cols desktop) */}
             {rodeosViewMode === 'tarjetas' && (
@@ -6421,6 +6463,28 @@ export default function RodeosCaravanasView({
                       : caravanasPorRodeo[(edit.nombre || '').trim().toUpperCase()] || 0;
 
                   const enServicio = Boolean(edit.en_servicio || torosTot > 0);
+                  const rolLower = String(edit.rol_protocolo || '').toLowerCase();
+                  const roleTopBorder =
+                    rolLower.includes('cut') || rolLower.includes('descarte')
+                      ? 'border-t-rose-500'
+                      : rolLower.includes('vaquill') || rolLower.includes('servicio')
+                      ? 'border-t-amber-500'
+                      : rolLower.includes('recri') || rolLower.includes('recría')
+                      ? 'border-t-sky-600'
+                      : 'border-t-emerald-600';
+
+                  const potreroNombreLimpio = (() => {
+                    if (!edit.potrero_numero) return 'Sin potrero';
+                    const base = `Potrero ${edit.potrero_numero}`;
+                    const pNom = String(pObj?.nombre || '').trim();
+                    const isDup =
+                      !pNom ||
+                      pNom.toLowerCase() === base.toLowerCase() ||
+                      pNom.toLowerCase() === `p${edit.potrero_numero}` ||
+                      pNom.toLowerCase() === `p#${edit.potrero_numero}`;
+                    if (!isDup) return `${base} · ${pNom}`;
+                    return haRaw > 0 ? `${base} · ${Math.round(haRaw)} ha` : base;
+                  })();
 
                   return (
                     <div
@@ -6447,7 +6511,7 @@ export default function RodeosCaravanasView({
                         setDraggedRodeoId(null);
                         setDragOverRodeoId(null);
                       }}
-                      className={`bg-white border rounded-xl shadow-xs p-4 flex flex-col justify-between gap-3.5 transition ${
+                      className={`bg-gradient-to-br from-white to-slate-50/90 border border-t-4 ${roleTopBorder} rounded-xl shadow-xs p-4 flex flex-col justify-between gap-3.5 transition ${
                         draggedRodeoId === r.id
                           ? 'opacity-40 border-slate-300'
                           : dragOverRodeoId === r.id
@@ -6476,15 +6540,11 @@ export default function RodeosCaravanasView({
                           )}
                         </div>
 
-                        {/* Chip Potrero + barra de días de pastoreo */}
+                        {/* Chip Potrero sin duplicación + barra de días de pastoreo */}
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold">
                             <MapPin className="w-3 h-3 text-emerald-700" />
-                            <span>
-                              {edit.potrero_numero
-                                ? `Potrero ${edit.potrero_numero}${pObj?.nombre ? ` · ${pObj.nombre}` : ''}`
-                                : 'Sin potrero'}
-                            </span>
+                            <span>{potreroNombreLimpio}</span>
                           </span>
                           {perm.enPotrero && (
                             <span className="text-[11px] font-semibold text-slate-600 whitespace-nowrap">
@@ -6493,14 +6553,14 @@ export default function RodeosCaravanasView({
                           )}
                         </div>
                         {perm.enPotrero && (
-                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div className="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${
+                              className={`h-full rounded-full bg-gradient-to-r ${
                                 perm.semaforo === 'ROJO'
-                                  ? 'bg-rose-500'
+                                  ? 'from-rose-500 to-red-600'
                                   : perm.semaforo === 'AMBAR'
-                                  ? 'bg-amber-500'
-                                  : 'bg-emerald-600'
+                                  ? 'from-amber-400 to-orange-500'
+                                  : 'from-emerald-500 to-teal-500'
                               }`}
                               style={{ width: `${pctMeta}%` }}
                             />
@@ -6508,29 +6568,38 @@ export default function RodeosCaravanasView({
                         )}
                       </div>
 
-                      {/* Bloque central de stock (grilla 2x2) */}
+                      {/* Bloque central de stock (grilla 2x2 con íconos y contraste alto) */}
                       <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <div className="text-[10px] font-bold uppercase text-slate-600">Total &amp; Carga</div>
+                        <div className="p-2.5 rounded-lg bg-white border border-slate-200/90 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
+                            <Layers className="w-3 h-3 text-emerald-700" />
+                            <span>Total &amp; Carga</span>
+                          </div>
                           <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
                             {rowTotal} <span className="text-[11px] font-bold text-slate-600">cab.</span>
                           </div>
-                          <div className="text-[10.5px] font-semibold text-emerald-800 mt-0.5 truncate">
+                          <div className="text-[10.5px] font-bold text-emerald-700 mt-0.5 truncate">
                             {cargaCabHa ? `${cargaCabHa} cab/ha · ` : ''}
                             {evTotal.toFixed(1).replace('.', ',')} EV
                           </div>
                         </div>
 
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <div className="text-[10px] font-bold uppercase text-slate-600">Vientres / Vacas</div>
+                        <div className="p-2.5 rounded-lg bg-white border border-slate-200/90 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
+                            <Users className="w-3 h-3 text-slate-600" />
+                            <span>Vientres / Vacas</span>
+                          </div>
                           <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
                             {vacas} <span className="text-[11px] font-bold text-slate-600">vacas</span>
                           </div>
                           <div className="text-[10.5px] text-slate-600 mt-0.5">Stock físico actual</div>
                         </div>
 
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <div className="text-[10px] font-bold uppercase text-slate-600">Terneros al Pie</div>
+                        <div className="p-2.5 rounded-lg bg-white border border-slate-200/90 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
+                            <Baby className="w-3 h-3 text-sky-700" />
+                            <span>Terneros al Pie</span>
+                          </div>
                           <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
                             {ternTot}
                           </div>
@@ -6539,8 +6608,11 @@ export default function RodeosCaravanasView({
                           </div>
                         </div>
 
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                          <div className="text-[10px] font-bold uppercase text-slate-600">Toros &amp; Repos.</div>
+                        <div className="p-2.5 rounded-lg bg-white border border-slate-200/90 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase text-slate-600 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-amber-700" />
+                            <span>Toros &amp; Repos.</span>
+                          </div>
                           <div className="text-base font-black text-slate-900 tabular-nums leading-tight mt-0.5">
                             {torosTot} <span className="text-[11px] font-bold text-slate-600">toros</span>
                           </div>
