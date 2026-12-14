@@ -18,11 +18,94 @@ import {
 import { getGeminiAuthHeaders } from '../services/geminiService.js';
 
 const CHIPS_CONSULTAS = [
-  '📊 Resumen operativo de hoy',
-  '🐄 ¿Qué potreros tienen mayor carga o días de ocupación?',
-  '✅ ¿Qué tareas urgentes tengo pendientes?',
-  '💰 Resumen de gastos y ventas del ejercicio',
+  '🌱 Resumen de siembras y ventanas',
+  '🐄 Vencimientos sanitarios próximos',
+  '📋 Pendientes de la semana',
 ];
+
+function renderInlineMarkdown(text = '') {
+  const parts = [];
+  const regex = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let lastIndex = 0;
+  let match;
+  let keyIdx = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={keyIdx++} className="font-semibold text-slate-900">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      parts.push(
+        <em key={keyIdx++} className="italic text-slate-800">
+          {token.slice(1, -1)}
+        </em>
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts : text;
+}
+
+function renderCopilotMarkdown(rawText = '') {
+  const lines = String(rawText || '').split(/\r?\n/);
+  const blocks = [];
+  let listItems = [];
+  let blockKey = 0;
+
+  const flushList = () => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`ul-${blockKey++}`} className="list-disc pl-5 space-y-1.5 text-slate-700">
+        {listItems.map((li, i) => (
+          <li key={i} className="leading-relaxed">
+            {renderInlineMarkdown(li)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      return;
+    }
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      flushList();
+      const heading = trimmed.replace(/^#{1,3}\s+/, '');
+      blocks.push(
+        <h4 key={`h-${blockKey++}`} className="font-bold text-slate-950 text-sm pt-1">
+          {renderInlineMarkdown(heading)}
+        </h4>
+      );
+      return;
+    }
+    if (/^([-*•])\s+/.test(trimmed)) {
+      listItems.push(trimmed.replace(/^([-*•])\s+/, ''));
+      return;
+    }
+    flushList();
+    blocks.push(
+      <p key={`p-${blockKey++}`} className="leading-relaxed text-slate-700">
+        {renderInlineMarkdown(trimmed)}
+      </p>
+    );
+  });
+  flushList();
+
+  return <div className="space-y-2">{blocks}</div>;
+}
 
 function calcHeads(r) {
   if (!r) return 0;
@@ -382,76 +465,82 @@ ${liveSnapshot}`;
             </div>
           </div>
 
-          {/* Cuerpo del Chat */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/70 text-xs">
-            {messages.length === 0 ? (
-              <div className="space-y-3 py-2">
-                <p className="text-slate-600 font-medium leading-relaxed">
-                  Consultá cualquier dato en vivo del campo (rodeos, carga, siembras, tareas pendientes{!isProduccion ? ' o finanzas' : ''}). Elegí un atajo o escribí tu pregunta:
-                </p>
-                <div className="flex flex-col gap-2">
-                  {CHIPS_CONSULTAS.filter((c) => !(isProduccion && c.includes('gastos'))).map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => handleSend(chip)}
-                      className="text-left px-3 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-800 font-semibold transition cursor-pointer shadow-2xs"
-                    >
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              messages.map((m, i) => (
-                <div
-                  key={i}
-                  className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 whitespace-pre-wrap leading-relaxed ${
-                      m.role === 'user'
-                        ? 'bg-emerald-800 text-white font-medium'
-                        : 'bg-white text-slate-900 border border-slate-200 shadow-2xs'
-                    }`}
-                  >
-                    {m.text}
+          {/* Cuerpo del Chat (centrado max-w-3xl) */}
+          <div className="flex-1 overflow-y-auto px-4 py-5 bg-slate-50/70">
+            <div className="max-w-3xl mx-auto w-full space-y-4">
+              {messages.length === 0 ? (
+                <div className="space-y-3 py-2">
+                  <p className="text-slate-600 text-sm font-medium leading-relaxed">
+                    Consultá cualquier dato en vivo del campo (rodeos, carga, siembras, sanidad o pendientes{!isProduccion ? ' y finanzas' : ''}). Elegí un atajo o escribí tu pregunta:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {CHIPS_CONSULTAS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => handleSend(chip)}
+                        className="text-left px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-800 text-xs font-semibold transition cursor-pointer shadow-2xs"
+                      >
+                        {chip}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              ))
-            )}
-            {loading && (
-              <div className="flex items-center gap-2 text-slate-500 text-xs px-1">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
-                <span>Analizando datos del campo...</span>
-              </div>
-            )}
-            <div ref={endRef} />
+              ) : (
+                messages.map((m, i) =>
+                  m.role === 'user' ? (
+                    <div key={i} className="flex justify-end">
+                      <div className="max-w-[85%] bg-emerald-900 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm shadow-sm leading-relaxed">
+                        {m.text}
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={i} className="flex items-start gap-2.5 justify-start">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-900 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="max-w-[88%] bg-white border border-slate-200/80 shadow-sm rounded-2xl rounded-tl-sm px-5 py-4 text-slate-700 text-sm">
+                        {renderCopilotMarkdown(m.text)}
+                      </div>
+                    </div>
+                  )
+                )
+              )}
+              {loading && (
+                <div className="flex items-center gap-2 text-slate-500 text-xs px-1">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                  <span>Analizando datos del campo...</span>
+                </div>
+              )}
+              <div ref={endRef} />
+            </div>
           </div>
 
-          {/* Input */}
+          {/* Input centrado max-w-3xl */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend();
             }}
-            className="p-3 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0"
+            className="p-3 bg-white border-t border-slate-200 shrink-0"
           >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Preguntá sobre rodeos, potreros, tareas..."
-              className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              className="p-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white cursor-pointer transition shrink-0"
-              title="Enviar consulta"
-            >
-              <Send className="w-4 h-4" />
-            </button>
+            <div className="max-w-3xl mx-auto w-full flex items-center gap-2">
+              <input
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Preguntá sobre rodeos, potreros, siembras o tareas..."
+                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={loading || !input.trim()}
+                className="p-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white cursor-pointer transition shrink-0"
+                title="Enviar consulta"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
           </form>
         </div>
       )}
