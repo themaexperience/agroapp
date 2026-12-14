@@ -56,6 +56,7 @@ export default function MapaPanelInferior({
   editedPotreros = {},
   rodeosPorPotrero = {},
   cabezasPorPotrero = {},
+  siembrasPorPotrero = {},
   infraestructura = [],
   caminos = [],
   activeSubTab = 'potreros',
@@ -345,10 +346,60 @@ export default function MapaPanelInferior({
                             )}
                           </td>
 
-                          {/* 3. Pastura & Ambiente (2 líneas completas) */}
+                          {/* 3. Pastura & Ambiente + Siembras Activas Vinculadas */}
                           <td className="py-2.5 px-3">
-                            <div className="font-semibold text-slate-900 leading-snug">{cultivo}</div>
-                            <div className="text-[11px] text-slate-500 leading-snug">{ambiente}</div>
+                            {(() => {
+                              const siembrasLote = (siembrasPorPotrero[Number(p.numero)] || []).filter((s) =>
+                                ['Sembrada', 'Emergida', 'En Pastoreo'].includes(String(s.estado || ''))
+                              );
+                              if (siembrasLote.length > 0) {
+                                return (
+                                  <div className="space-y-1">
+                                    {siembrasLote.map((sb, sIdx) => {
+                                      const listoEvaluar =
+                                        sb.diasDesdeSiembra != null &&
+                                        sb.diasDesdeSiembra >= 45 &&
+                                        sb.estado !== 'En Pastoreo';
+                                      return (
+                                        <div key={sb.id || sIdx} className="leading-snug">
+                                          <div className="font-bold text-emerald-900 flex items-center gap-1.5 flex-wrap">
+                                            <span>
+                                              🌱 {sb.cultivo}
+                                              {sb.variedad ? ` (${sb.variedad})` : ''}
+                                            </span>
+                                            {sb.haSembradas > 0 && (
+                                              <span className="px-1.5 py-0.2 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-black text-emerald-800 tabular-nums">
+                                                {sb.haSembradas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                                              </span>
+                                            )}
+                                          </div>
+                                          <div className="text-[10.5px] text-slate-600 flex items-center gap-1.5 flex-wrap">
+                                            <span>{sb.estado}</span>
+                                            {sb.fecha && <span>· {sb.fecha.slice(0, 10).split('-').reverse().join('/')}</span>}
+                                            {sb.diasDesdeSiembra != null && (
+                                              <span className="font-bold text-slate-700">
+                                                ({sb.diasDesdeSiembra}d)
+                                              </span>
+                                            )}
+                                            {listoEvaluar && (
+                                              <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9.5px] font-extrabold">
+                                                ⚡ Evaluar entrada
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              }
+                              return (
+                                <>
+                                  <div className="font-semibold text-slate-900 leading-snug">{cultivo}</div>
+                                  <div className="text-[11px] text-slate-500 leading-snug">{ambiente}</div>
+                                </>
+                              );
+                            })()}
                           </td>
 
                           {/* 4. Aguadas / Infraestructura */}

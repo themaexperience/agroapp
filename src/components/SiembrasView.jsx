@@ -2819,9 +2819,9 @@ export default function SiembrasView({
                             <th className="py-1.5 px-1.5 w-32">Fecha</th>
                             {showMoney && (
                               <>
-                                <th className="py-1.5 px-1.5 w-28 text-right">Costo / ha ($)</th>
+                                <th className="py-1.5 px-1.5 w-40 text-right">Costo / ha (USD)</th>
                                 <th className="py-1.5 px-1.5 text-right whitespace-nowrap">
-                                  Subtotal Labor ($)
+                                  Subtotal (USD / ARS)
                                 </th>
                               </>
                             )}
@@ -2868,18 +2868,51 @@ export default function SiembrasView({
                               {showMoney && (
                                 <>
                                   <td className="py-1.5 px-1.5">
-                                    <NumericInput
-                                      value={lb.costo_ha}
-                                      onChange={(val) =>
-                                        handleUpdateLaborRow(idx, 'costo_ha', val)
-                                      }
-                                      allowDecimals={true}
-                                      maxDecimals={2}
-                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
-                                    />
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value={lb.moneda_input || 'USD'}
+                                        onChange={(e) =>
+                                          handleUpdateLaborRow(idx, 'moneda_input', e.target.value)
+                                        }
+                                        className="px-1.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-[10px] font-black text-slate-700 cursor-pointer"
+                                        title="Moneda de carga (si elegís ARS se convierte automático a USD)"
+                                      >
+                                        <option value="USD">USD</option>
+                                        <option value="ARS">ARS</option>
+                                      </select>
+                                      <NumericInput
+                                        value={
+                                          (lb.moneda_input || 'USD') === 'ARS'
+                                            ? Math.round((Number(lb.costo_ha) || 0) * tcDolar)
+                                            : lb.costo_ha
+                                        }
+                                        onChange={(val) => {
+                                          const numVal = Number(val) || 0;
+                                          const usdVal =
+                                            (lb.moneda_input || 'USD') === 'ARS' && tcDolar > 0
+                                              ? Math.round((numVal / tcDolar) * 100) / 100
+                                              : numVal;
+                                          handleUpdateLaborRow(idx, 'costo_ha', usdVal);
+                                        }}
+                                        allowDecimals={true}
+                                        maxDecimals={2}
+                                        className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-right font-semibold tabular-nums"
+                                      />
+                                    </div>
+                                    {(Number(lb.costo_ha) || 0) > 0 && (
+                                      <div className="text-[9.5px] text-slate-500 text-right mt-0.5 tabular-nums">
+                                        USD {Number(lb.costo_ha).toLocaleString('es-AR', { maximumFractionDigits: 2 })}/ha · $
+                                        {Math.round(Number(lb.costo_ha) * tcDolar).toLocaleString('es-AR')} ARS/ha
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-1.5 px-1.5 text-right font-black text-amber-900 tabular-nums whitespace-nowrap">
-                                    {formatMoney(lb.subtotal)}
+                                    <div>
+                                      USD {Math.round(Number(lb.subtotal) || 0).toLocaleString('es-AR')}
+                                    </div>
+                                    <div className="text-[9.5px] font-semibold text-slate-500">
+                                      ${Math.round((Number(lb.subtotal) || 0) * tcDolar).toLocaleString('es-AR')} ARS
+                                    </div>
                                   </td>
                                 </>
                               )}
@@ -2901,11 +2934,13 @@ export default function SiembrasView({
                   )}
 
                   {showMoney && form.laboreos.length > 0 && (
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-bold text-slate-600">Subtotal Laboreos</span>
                       <span className="font-black text-amber-900 tabular-nums">
-                        {formatMoney(drawerTotals.laboreosHa)}/ha · Total Lote:{' '}
-                        {formatMoney(drawerTotals.subtotalLaboreos)}
+                        USD {Number(drawerTotals.laboreosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}/ha ($
+                        {Math.round((Number(drawerTotals.laboreosHa) || 0) * tcDolar).toLocaleString('es-AR')} ARS/ha) · Total Lote:{' '}
+                        USD {Math.round(Number(drawerTotals.subtotalLaboreos) || 0).toLocaleString('es-AR')} ($
+                        {Math.round((Number(drawerTotals.subtotalLaboreos) || 0) * tcDolar).toLocaleString('es-AR')} ARS)
                       </span>
                     </div>
                   )}

@@ -1559,26 +1559,70 @@ export default function MapaPotrerosView({
     });
   }, [caminos]);
 
-  // Mapa de siembras activas por potrero (prevalece siempre la siembra Activa de fecha más reciente)
-  const siembrasActivasMap = useMemo(() => {
+  // Mapa de siembras activas por potrero (incluye órdenes multi-potrero y lista completa por potrero)
+  const { siembrasActivasMap, siembrasPorPotreroMap } = useMemo(() => {
     const map = {};
-    const activas = (siembras || []).filter(
-      (s) => esSiembraActiva(s) && Number(s.potrero_numero)
-    );
+    const listMap = {};
+    const hoyMs = Date.now();
+    const activas = (siembras || []).filter((s) => esSiembraActiva(s));
+
     // Ordenar de más reciente a más antigua por fecha
     activas.sort((a, b) => {
       const dateA = a.fecha ? new Date(a.fecha).getTime() : 0;
       const dateB = b.fecha ? new Date(b.fecha).getTime() : 0;
       return dateB - dateA;
     });
-    // La primera en aparecer para cada potrero es la más reciente
-    activas.forEach((s) => {
-      const pNum = Number(s.potrero_numero);
-      if (!map[pNum]) {
-        map[pNum] = s;
+
+    const extractLotes = (s) => {
+      try {
+        const obs = String(s.observaciones || '');
+        const m = obs.match(/__MULTI_POTRERO__:(\{.*?\})(?:\n|$)/);
+        if (m) {
+          const parsed = JSON.parse(m[1]);
+          if (Array.isArray(parsed.lotes_asignados) && parsed.lotes_asignados.length > 0) {
+            return parsed.lotes_asignados.map((l) => ({
+              potrero_numero: Number(l.potrero_numero),
+              hectareas_sembradas: Number(l.hectareas_sembradas) || 0,
+            }));
+          }
+        }
+      } catch {}
+      if (Number(s.potrero_numero)) {
+        return [
+          {
+            potrero_numero: Number(s.potrero_numero),
+            hectareas_sembradas: Number(s.ha_sembradas || s.hectareas || 0),
+          },
+        ];
       }
+      return [];
+    };
+
+    activas.forEach((s) => {
+      const lotes = extractLotes(s);
+      const fechaMs = s.fecha ? new Date(`${String(s.fecha).slice(0, 10)}T00:00:00`).getTime() : NaN;
+      const diasDesdeSiembra = !Number.isNaN(fechaMs)
+        ? Math.max(0, Math.floor((hoyMs - fechaMs) / 86400000))
+        : null;
+
+      lotes.forEach((l) => {
+        const pNum = Number(l.potrero_numero);
+        if (!pNum) return;
+        if (!map[pNum]) map[pNum] = s;
+        if (!listMap[pNum]) listMap[pNum] = [];
+        listMap[pNum].push({
+          id: s.id,
+          cultivo: s.cultivo_variedad || 'Cultivo',
+          variedad: s.variedad_hibrido || '',
+          haSembradas: l.hectareas_sembradas,
+          fecha: s.fecha || '',
+          estado: s.estado || 'Planificada',
+          diasDesdeSiembra,
+        });
+      });
     });
-    return map;
+
+    return { siembrasActivasMap: map, siembrasPorPotreroMap: listMap };
   }, [siembras]);
 
   const [infraGroupOpen, setInfraGroupOpen] = useState(true);
@@ -8424,6 +8468,7 @@ async function handleSaveSidePanel(e) {
         editedPotreros={editedPotreros}
         rodeosPorPotrero={rodeosPorPotrero}
         cabezasPorPotrero={cabezasPorPotrero}
+        siembrasPorPotrero={siembrasPorPotreroMap}
         infraestructura={infraestructura}
         caminos={caminos}
         activeSubTab={activeSubTab}
