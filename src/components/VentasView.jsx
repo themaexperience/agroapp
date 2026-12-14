@@ -910,6 +910,28 @@ export default function VentasView({
       }
 
       // 3. Descuento de stock si aplica por rodeo seleccionado (cuando no se descontó ya por caravanas)
+      if (!descuentoPorCaravanasAplicado && !manualForm.descontar_stock && cab > 0) {
+        // Registrar referencia comercial en movimientos_hacienda sin volver a restar cabezas del rodeo
+        const rodeoObjRef = manualForm.rodeo_nombre
+          ? rodeos.find((r) => r.nombre === manualForm.rodeo_nombre)
+          : null;
+        try {
+          await supabase.from('movimientos_hacienda').insert({
+            fecha: manualForm.fecha,
+            tipo_movimiento: 'Venta (Ref. Comercial)',
+            rodeo_id: rodeoObjRef?.id || null,
+            rodeo_nombre: rodeoObjRef?.nombre || manualForm.rodeo_nombre || 'Sin rodeo asignado',
+            potrero_origen: rodeoObjRef?.potrero_numero ? parseInt(rodeoObjRef.potrero_numero, 10) : null,
+            potrero_destino: null,
+            categoria_afectada: manualForm.categoria,
+            cantidad_cabezas: cab,
+            motivo_observaciones: `REM-${inserted?.id || ''} · Venta comercial a ${payload.comprador} (sin doble descuento en rodeos)`,
+          });
+        } catch (errRef) {
+          console.warn('No se pudo registrar referencia comercial en movimientos_hacienda:', errRef);
+        }
+      }
+
       if (!descuentoPorCaravanasAplicado && manualForm.descontar_stock && manualForm.rodeo_nombre && cab > 0) {
         const rodeoObj = rodeos.find((r) => r.nombre === manualForm.rodeo_nombre);
         if (rodeoObj) {

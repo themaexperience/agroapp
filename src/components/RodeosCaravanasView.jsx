@@ -1575,6 +1575,39 @@ export default function RodeosCaravanasView({
       pendingRowsRef.current[rodeoId] = finalPayload;
 
       await autoSaveRodeo(rodeoId, finalPayload, false);
+
+      // Trazabilidad automática en movimientos_hacienda si cambió el total de cabezas
+      const origRodeo = rodeos.find((x) => String(x.id) === String(rodeoId));
+      if (origRodeo) {
+        const prevTot = calcTotalRodeoRow(origRodeo);
+        const newTot = calcTotalRodeoRow(finalPayload);
+        const deltaCab = newTot - prevTot;
+        if (deltaCab !== 0) {
+          const motivoSel = r.motivo_cambio_stock || 'Ajuste por recuento en manga';
+          const tipoMov =
+            motivoSel === 'Nacimiento / Destete'
+              ? 'Nacimiento'
+              : deltaCab > 0
+                ? 'Ajuste Recuento (+)'
+                : 'Ajuste Recuento (-)';
+          try {
+            await supabase.from('movimientos_hacienda').insert({
+              fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
+              tipo_movimiento: tipoMov,
+              rodeo_id: rodeoId,
+              rodeo_nombre: finalPayload.nombre || origRodeo.nombre,
+              potrero_origen: finalPayload.potrero_numero ?? null,
+              potrero_destino: finalPayload.potrero_numero ?? null,
+              categoria_afectada: 'Ajuste stock rodeo',
+              cantidad_cabezas: Math.abs(deltaCab),
+              motivo_observaciones: `${motivoSel} (${prevTot} → ${newTot} cab., delta ${deltaCab > 0 ? `+${deltaCab}` : deltaCab})`,
+            });
+          } catch (errMov) {
+            console.warn('No se pudo registrar movimiento de ajuste:', errMov);
+          }
+        }
+      }
+
       setEditingRodeoDrawer(null);
     } catch (err) {
       console.error('Error al guardar desde drawer de rodeo:', err);
@@ -3570,41 +3603,34 @@ export default function RodeosCaravanasView({
 
         const corteNum = ultimoSnapshot.numero_corte ? `#${ultimoSnapshot.numero_corte}` : '';
         const corteLabel = corteNum ? `Corte ${corteNum}` : 'Corte previo';
-        const leftText = `Comparativa vs. ${corteLabel} (${fechaSnapshotStr})`;
 
         const stockAnterior = Number(ultimoSnapshot.total_cabezas) || 0;
         const stockActual = Number(totalesRodeos.total) || 0;
-        const diffNeta = stockActual - stockAnterior;
-        const diffSign = diffNeta > 0 ? `+${diffNeta.toLocaleString('es-AR')}` : `${diffNeta.toLocaleString('es-AR')}`;
-        const rightText = `Anterior: ${stockAnterior.toLocaleString('es-AR')} cab.  ·  Actual: ${stockActual.toLocaleString('es-AR')} cab.  ·  Variación neta: ${diffSign} cab.`;
+        const ajustesN = stockActual - (stockAnterior + nacCount - ventCount - mortCount);
+        const ajustesSign = ajustesN > 0 ? `+${ajustesN.toLocaleString('es-AR')}` : `${ajustesN.toLocaleString('es-AR')}`;
 
-        const diffColor = diffNeta === 0 ? [51, 65, 85] : diffNeta > 0 ? [22, 101, 52] : [185, 28, 28];
+        const ecuacionText = `${corteLabel} (${fechaSnapshotStr}): ${stockAnterior.toLocaleString('es-AR')} cab.  ·  Altas: +${nacCount.toLocaleString('es-AR')}  ·  Ventas: -${ventCount.toLocaleString('es-AR')}  ·  Bajas: -${mortCount.toLocaleString('es-AR')}  ·  Ajustes: ${ajustesSign}  ·  Stock Actual: ${stockActual.toLocaleString('es-AR')} cab.`;
 
         doc.setFillColor(248, 250, 252);
         doc.setDrawColor(203, 213, 225);
         doc.roundedRect(12, y, 273, 7.5, 1.2, 1.2, 'FD');
 
-        // Texto Izquierda
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
+        doc.setFontSize(7.3);
         doc.setTextColor(15, 23, 42);
-        doc.text(leftText, 15, y + 5);
-
-        // Texto Derecha
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
-        doc.setTextColor(diffColor[0], diffColor[1], diffColor[2]);
-        doc.text(rightText, 282, y + 5, { align: 'right' });
+        doc.text(ecuacionText, 148.5, y + 5, { align: 'center' });
 
         y += 9.5;
       }
 
-      // Mapeo de Bajas / Mortandades / Ventas ocurridas desde el último corte
+      // Mapeo separado de VENTAS y BAJAS/MORTANDADES ocurridas desde el último corte
       const fechaUltCorte = ultimoSnapshot && ultimoSnapshot.fecha_corte
         ? new Date(ultimoSnapshot.fecha_corte).toISOString().slice(0, 10)
         : null;
 
+      const ventasPorRodeo = {};
       const bajasPorRodeo = {};
+      let totalVentasPeriodo = 0;
       let totalBajasPeriodo = 0;
 
       (movimientosHacienda || []).forEach((m) => {
@@ -3613,18 +3639,17 @@ export default function RodeosCaravanasView({
         if (fechaOperacion && mFecha > fechaOperacion) return;
 
         const tipoLower = (m.tipo_movimiento || '').toLowerCase();
+        const esVenta = tipoLower.includes('venta');
         const esBaja =
-          tipoLower.includes('baja') ||
-          tipoLower.includes('mortandad') ||
-          tipoLower.includes('muert') ||
-          tipoLower.includes('venta');
+          !esVenta &&
+          (tipoLower.includes('baja') ||
+            tipoLower.includes('mortandad') ||
+            tipoLower.includes('muert'));
 
-        if (!esBaja) return;
+        if (!esVenta && !esBaja) return;
 
         const cant = Number(m.cantidad_cabezas) || 0;
         if (cant <= 0) return;
-
-        totalBajasPeriodo += cant;
 
         let fechaDDMM = '';
         if (m.fecha) {
@@ -3637,32 +3662,37 @@ export default function RodeosCaravanasView({
         const rodeoKeyId = m.rodeo_id ? String(m.rodeo_id) : null;
         const rodeoKeyNombre = m.rodeo_nombre ? m.rodeo_nombre.trim().toLowerCase() : null;
 
-        const bajaItem = {
+        const item = {
           cantidad: cant,
           fechaDDMM: fechaDDMM || '—',
           tipo: m.tipo_movimiento,
         };
 
+        const targetMap = esVenta ? ventasPorRodeo : bajasPorRodeo;
+        if (esVenta) totalVentasPeriodo += cant;
+        else totalBajasPeriodo += cant;
+
         if (rodeoKeyId) {
-          if (!bajasPorRodeo[rodeoKeyId]) bajasPorRodeo[rodeoKeyId] = [];
-          bajasPorRodeo[rodeoKeyId].push(bajaItem);
+          if (!targetMap[rodeoKeyId]) targetMap[rodeoKeyId] = [];
+          targetMap[rodeoKeyId].push(item);
         }
         if (rodeoKeyNombre) {
-          if (!bajasPorRodeo[rodeoKeyNombre]) bajasPorRodeo[rodeoKeyNombre] = [];
-          bajasPorRodeo[rodeoKeyNombre].push(bajaItem);
+          if (!targetMap[rodeoKeyNombre]) targetMap[rodeoKeyNombre] = [];
+          targetMap[rodeoKeyNombre].push(item);
         }
       });
 
-      // Encabezado de tabla: 8 columnas oficiales limpias y proporcionadas
+      // Encabezado de tabla: 9 columnas oficiales limpias (VENTAS y BAJAS separadas)
       const cols = [
         { label: 'RODEO', x: 14, align: 'left' },
-        { label: 'POTRERO / LOTE', x: 64, align: 'left' },
-        { label: 'VACAS', x: 110, align: 'center' },
-        { label: 'TERNEROS (M/H)', x: 133, align: 'center' },
-        { label: 'TOROS / VAQ.', x: 160, align: 'center' },
-        { label: 'STOCK SIST.', x: 184, align: 'center' },
-        { label: 'BAJAS', x: 206, align: 'center' },
-        { label: 'NOTAS / NOVEDADES EN MANGA', x: 224, align: 'left' },
+        { label: 'POTRERO / LOTE', x: 58, align: 'left' },
+        { label: 'VACAS', x: 100, align: 'center' },
+        { label: 'TERNEROS (M/H)', x: 121, align: 'center' },
+        { label: 'TOROS / VAQ.', x: 146, align: 'center' },
+        { label: 'STOCK SIST.', x: 170, align: 'center' },
+        { label: 'VENTAS', x: 192, align: 'center' },
+        { label: 'BAJAS', x: 212, align: 'center' },
+        { label: 'NOTAS / NOVEDADES EN MANGA', x: 228, align: 'left' },
       ];
 
       doc.setFillColor(15, 23, 42);
@@ -3716,23 +3746,23 @@ export default function RodeosCaravanasView({
 
         doc.setTextColor(15, 23, 42);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.5);
-        doc.text(String(edit.nombre || '').slice(0, 30), 14, y + 5.3);
+        doc.setFontSize(7.3);
+        doc.text(String(edit.nombre || '').slice(0, 26), 14, y + 5.3);
 
         doc.setFont('helvetica', cambioPotrero ? 'bold' : 'normal');
         if (cambioPotrero) doc.setTextColor(14, 116, 144);
-        doc.text(potStr.slice(0, 26), 64, y + 5.3);
+        doc.text(potStr.slice(0, 23), 58, y + 5.3);
         doc.setTextColor(15, 23, 42);
 
         doc.setFont('helvetica', 'normal');
-        doc.text(String(edit.vacas || 0), 110, y + 5.3, { align: 'center' });
+        doc.text(String(edit.vacas || 0), 100, y + 5.3, { align: 'center' });
 
         const m = parseInt(edit.terneros_machos, 10) || 0;
         const h = parseInt(edit.terneros_hembras, 10) || 0;
         const tTot = parseInt(edit.terneros, 10) || 0;
         const ternStr =
           m + h > 0 ? `${tTot} (${m}M / ${h}H)` : String(tTot);
-        doc.text(ternStr, 133, y + 5.3, { align: 'center' });
+        doc.text(ternStr, 121, y + 5.3, { align: 'center' });
 
         const tPadres = parseInt(edit.toros_padres, 10) || 0;
         const toritos = parseInt(edit.toritos, 10) || 0;
@@ -3749,44 +3779,60 @@ export default function RodeosCaravanasView({
           parts.push(`${vaq} Vaq.`);
         }
         const torosVaqStr = parts.length > 0 ? parts.join(' · ') : '-';
-        doc.text(torosVaqStr, 160, y + 5.3, { align: 'center' });
+        doc.text(torosVaqStr, 146, y + 5.3, { align: 'center' });
 
         // Total cabezas con delta si cambió
         doc.setFont('helvetica', 'bold');
         if (deltaRowStr) {
-          doc.text(`${rowTotal}${deltaRowStr}`, 184, y + 5.3, { align: 'center' });
+          doc.text(`${rowTotal}${deltaRowStr}`, 170, y + 5.3, { align: 'center' });
         } else {
-          doc.text(String(rowTotal), 184, y + 5.3, { align: 'center' });
+          doc.text(String(rowTotal), 170, y + 5.3, { align: 'center' });
         }
 
-        // Columna BAJAS: texto limpio en rojo si hay bajas en el período, o '-' suave sin recuadros
         const rIdKey = String(r.id);
         const rNomKey = (r.nombre || '').trim().toLowerCase();
+
+        // Columna VENTAS (salidas comerciales)
+        const ventasRodeo = ventasPorRodeo[rIdKey] || ventasPorRodeo[rNomKey] || [];
+        const cantVentasRodeo = ventasRodeo.reduce((acc, v) => acc + v.cantidad, 0);
+        if (cantVentasRodeo > 0) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.1);
+          doc.setTextColor(3, 105, 161);
+          doc.text(`-${cantVentasRodeo} cab.`, 192, y + 5.3, { align: 'center' });
+        } else {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.3);
+          doc.setTextColor(148, 163, 184);
+          doc.text('-', 192, y + 5.3, { align: 'center' });
+        }
+
+        // Columna BAJAS (mortandades / bajas no comerciales)
         const bajasRodeo = bajasPorRodeo[rIdKey] || bajasPorRodeo[rNomKey] || [];
         const cantBajasRodeo = bajasRodeo.reduce((acc, b) => acc + b.cantidad, 0);
 
         if (cantBajasRodeo > 0) {
           const fechaStr = bajasRodeo[0]?.fechaDDMM || '';
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.2);
-          doc.setTextColor(185, 28, 28); // Rojo oscuro limpio
+          doc.setFontSize(7.1);
+          doc.setTextColor(185, 28, 28);
           doc.text(
-            `-${cantBajasRodeo} cab.${fechaStr ? ` (${fechaStr})` : ''}`,
-            206,
+            `-${cantBajasRodeo}${fechaStr ? ` (${fechaStr})` : ''}`,
+            212,
             y + 5.3,
             { align: 'center' }
           );
         } else {
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.5);
-          doc.setTextColor(148, 163, 184); // Gris suave slate-400
-          doc.text('-', 206, y + 5.3, { align: 'center' });
+          doc.setFontSize(7.3);
+          doc.setTextColor(148, 163, 184);
+          doc.text('-', 212, y + 5.3, { align: 'center' });
         }
 
-        // Renglón amplio punteado para NOTAS / NOVEDADES EN MANGA (espacio ampliado)
+        // Renglón punteado para NOTAS / NOVEDADES EN MANGA
         doc.setDrawColor(203, 213, 225);
         doc.setLineDashPattern([1.5, 1.5], 0);
-        doc.line(224, y + 5.5, 283, y + 5.5);
+        doc.line(228, y + 5.5, 283, y + 5.5);
         doc.setLineDashPattern([], 0);
 
         y += 8.2;
@@ -3797,36 +3843,42 @@ export default function RodeosCaravanasView({
       doc.rect(12, y, 273, 8.2, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
+      doc.setFontSize(7.3);
       doc.text(`TOTAL OFICIAL (${rodeos.length} RODEOS)`, 14, y + 5.4);
-      doc.text(`${totalesRodeos.potrerosOcupados.size} potreros ocupados`, 64, y + 5.4);
-      doc.text(String(totalesRodeos.vacas), 110, y + 5.4, { align: 'center' });
+      doc.text(`${totalesRodeos.potrerosOcupados.size} potreros ocupados`, 58, y + 5.4);
+      doc.text(String(totalesRodeos.vacas), 100, y + 5.4, { align: 'center' });
       doc.text(
         `${totalesRodeos.terneros} (${totalesRodeos.terneros_machos}M / ${totalesRodeos.terneros_hembras}H)`,
-        133,
+        121,
         y + 5.4,
         { align: 'center' }
       );
       const totToros = totalesRodeos.toros_padres + totalesRodeos.toritos;
       doc.text(
         `${totToros} Toros · ${totalesRodeos.vaquillonas_reposicion} Vaq.`,
-        160,
+        146,
         y + 5.4,
         { align: 'center' }
       );
       doc.text(
         `${totalesRodeos.total.toLocaleString('es-AR')} cab.`,
-        184,
+        170,
+        y + 5.4,
+        { align: 'center' }
+      );
+      doc.text(
+        totalVentasPeriodo > 0 ? `-${totalVentasPeriodo} cab.` : '-',
+        192,
         y + 5.4,
         { align: 'center' }
       );
       doc.text(
         totalBajasPeriodo > 0 ? `-${totalBajasPeriodo} cab.` : '-',
-        206,
+        212,
         y + 5.4,
         { align: 'center' }
       );
-      doc.text('-', 253, y + 5.4, { align: 'center' });
+      doc.text('-', 255, y + 5.4, { align: 'center' });
 
       // Margen superior de firmas ajustado a margin-top: 36px para un pie prolijo y aireado
       if (y + 50 > 190) {
@@ -6017,7 +6069,11 @@ export default function RodeosCaravanasView({
                             const res = await handleSavePlanillaSnapshot('manual');
                             setSavingManualSnapshot(false);
                             if (res) {
-                              notify(`Corte #${res.numero_corte || ''} de planilla guardado correctamente.`, 'success');
+                              const fechaHora = formatFechaHoraCorteAR(res.fecha_corte);
+                              notify(
+                                `Corte #${res.numero_corte || ''} oficial cerrado (${fechaHora}) · Stock congelado: ${(Number(res.total_cabezas) || 0).toLocaleString('es-AR')} cab.`,
+                                'success'
+                              );
                             } else {
                               notify('Error al registrar corte de planilla.', 'error');
                             }
@@ -6026,7 +6082,7 @@ export default function RodeosCaravanasView({
                           className="w-full text-left px-3.5 py-2 hover:bg-purple-50 hover:text-purple-950 flex items-center gap-2.5 transition cursor-pointer text-slate-700 font-semibold disabled:opacity-50"
                         >
                           <Camera className="w-4 h-4 text-purple-700 shrink-0" />
-                          <span>{savingManualSnapshot ? 'Guardando corte...' : '📌 Guardar Corte de Planilla'}</span>
+                          <span>{savingManualSnapshot ? 'Cerrando corte...' : '📸 Cerrar Corte Oficial'}</span>
                         </button>
 
                         <button
@@ -10910,6 +10966,36 @@ export default function RodeosCaravanasView({
                   <div className="text-[11px] text-slate-600 font-medium pt-1 text-center">
                     Desglose: {cantVacas} Vacas · {cantTerneros} Terneros · {totalToros} Toros · {cantVaq} Vaq. · {cantCut} CUT
                   </div>
+
+                  {/* Selector rápido de motivo cuando cambia el stock total del rodeo */}
+                  {(() => {
+                    const origR = rodeos.find((x) => String(x.id) === String(editingRodeoDrawer.id));
+                    const curTot = calcTotalRodeoRow(editingRodeoDrawer);
+                    const prevTot = origR ? calcTotalRodeoRow(origR) : curTot;
+                    const deltaDrawer = curTot - prevTot;
+                    if (deltaDrawer === 0) return null;
+                    return (
+                      <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+                        <label className="block text-[11px] font-extrabold text-amber-950">
+                          Motivo del cambio de stock ({deltaDrawer > 0 ? `+${deltaDrawer}` : deltaDrawer} cab.) — Trazabilidad
+                        </label>
+                        <select
+                          value={editingRodeoDrawer.motivo_cambio_stock || 'Ajuste por recuento en manga'}
+                          onChange={(e) =>
+                            setEditingRodeoDrawer((prev) => ({
+                              ...prev,
+                              motivo_cambio_stock: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:border-amber-500"
+                        >
+                          <option value="Ajuste por recuento en manga">Ajuste por recuento en manga</option>
+                          <option value="Nacimiento / Destete">Nacimiento / Destete</option>
+                          <option value="Corrección manual">Corrección manual</option>
+                        </select>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
