@@ -40,11 +40,11 @@ import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
 import GeminiPresupuestoSiembraModal from './GeminiPresupuestoSiembraModal.jsx';
-import PasteSiembraGeminiModal from './PasteSiembraGeminiModal.jsx';
+import PasteSiembraGeminiModal, { PROMPT_MAESTRO_SIEMBRA_IA } from './PasteSiembraGeminiModal.jsx';
 
 const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
 
-const TIPOS_RECURSO = ['Verdeo Anual', 'Pastura Perenne', 'Grano/Silaje'];
+const TIPOS_RECURSO = ['Verdeo Anual', 'Verdeo Estival', 'Pastura Perenne', 'Grano/Silaje'];
 
 const TIPOS_INSUMO = ['Semilla', 'Fertilizante', 'Agroquímico/Coadyuvante'];
 
@@ -1467,19 +1467,10 @@ export default function SiembrasView({
             <button
               type="button"
               onClick={() => setShowPasteGeminiModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
-            >
-              <span>📋</span>
-              <span>Pegar Siembra desde Gemini</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openPresupuestoIa('completa')}
-              className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
             >
               <Sparkles className="w-4 h-4 text-emerald-700" />
-              <span>Cargar Siembra Completa desde Presupuesto IA</span>
+              <span>✨ Pegar / Subir Orden Completa</span>
             </button>
 
             <button
@@ -2340,8 +2331,8 @@ export default function SiembrasView({
         {drawerOpen && (
           <div className="fixed inset-0 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs z-[1100] animate-in fade-in duration-150">
             <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
-              {/* Header fijo del Modal */}
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
+              {/* Header fijo del Modal con solo 2 botones limpios de IA */}
+              <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
                     <Sprout className="w-5 h-5" />
@@ -2353,19 +2344,43 @@ export default function SiembrasView({
                         : 'Nueva Orden de Siembra'}
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      1 Orden → Múltiples Potreros (completos o parciales) · Total de Galpón e IA por bloque.
+                      1 Orden → Múltiples Potreros (completos o parciales) · Cálculo automático de galpón.
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleRequestCloseModal}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                  title="Cerrar formulario"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPasteGeminiModal(true)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>✨ Pegar / Subir Orden Completa</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(PROMPT_MAESTRO_SIEMBRA_IA);
+                      notify?.(
+                        'Prompt maestro copiado: pegalo en Gemini junto con tus audios, fotos o PDFs',
+                        'success'
+                      );
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-600" />
+                    <span>📋 Copiar Prompt + Molde para Gemini</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleRequestCloseModal}
+                    className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    title="Cerrar formulario"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
               {/* Formulario 4 Bloques Lógicos con Scroll */}
@@ -2381,23 +2396,6 @@ export default function SiembrasView({
                       <Sprout className="w-3.5 h-3.5 text-emerald-700" />
                       <span>Bloque 1 — Definición Agronómica (Qué y Cuándo)</span>
                     </h3>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setShowPasteGeminiModal(true)}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <span>📋 Pegar desde Gemini</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openPresupuestoIa('completa')}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Sparkles className="w-3 h-3 text-emerald-600" />
-                        <span>✨ Leer Plan / Presupuesto IA</span>
-                      </button>
-                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2555,14 +2553,6 @@ export default function SiembrasView({
                           </option>
                         ))}
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => openPresupuestoIa('lote')}
-                      className="px-2.5 py-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                    >
-                      <Sparkles className="w-3 h-3 text-emerald-600" />
-                      <span>Detectar Potreros IA</span>
-                    </button>
                   </div>
 
                   {/* Filas de potreros asignados */}
@@ -2650,14 +2640,6 @@ export default function SiembrasView({
                       <span>Bloque 3 — Receta Agronómica (Insumos / ha + Total Galpón)</span>
                     </h3>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openPresupuestoIa('insumos')}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Sparkles className="w-3 h-3 text-emerald-600" />
-                        <span>✨ Leer Receta / Presupuesto Insumos IA</span>
-                      </button>
                       <button
                         type="button"
                         onClick={handleAddInsumoRow}
@@ -2832,14 +2814,6 @@ export default function SiembrasView({
                       <span>Bloque 4 — Laboreos / Maquinaria (Trabajos / ha)</span>
                     </h3>
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openPresupuestoIa('laboreos')}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-50 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Sparkles className="w-3 h-3 text-amber-600" />
-                        <span>✨ Leer Labores Contratista IA</span>
-                      </button>
                       <button
                         type="button"
                         onClick={handleAddLaborRow}

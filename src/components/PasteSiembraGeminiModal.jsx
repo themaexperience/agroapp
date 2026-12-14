@@ -1,23 +1,23 @@
-import React, { useState } from 'react';
-import { X, Copy, Sparkles, Check, ClipboardPaste, Loader2 } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { X, Copy, Sparkles, Check, ClipboardPaste, Loader2, Upload, FileText } from 'lucide-react';
 import { resolveDolarVenta } from '../utils/valuationEngine.js';
 
-const PROMPT_MAESTRO_IA = `Actuá como ingeniero agrónomo de Estancia San José (Cuenca del Salado, Las Flores).
+export const PROMPT_MAESTRO_SIEMBRA_IA = `Actuá como ingeniero agrónomo de Estancia San José (Cuenca del Salado, Las Flores).
 A partir de los audios, fotos, PDFs, presupuestos o notas que te paso a continuación, armá la Orden de Siembra respetando ESTRICTAMENTE este molde con estas etiquetas exactas (sin agregar texto extra antes ni después, sin markdown ni tablas):
 
 CULTIVO: [Nombre del cultivo o pastura, ej: Raigrás Anual]
 VARIEDAD: [Variedad o híbrido, o vacío]
-TIPO: [Verdeo Anual | Pastura Perenne | Grano/Silaje]
+TIPO: [Verdeo Anual | Verdeo Estival | Pastura Perenne | Grano/Silaje]
 CAMPANA: [Ej: 2026/2027]
 FECHA: [YYYY-MM-DD]
 ESTADO: [Planificada | Sembrada | Emergida | En Pastoreo]
 CONTRATISTA: [Nombre del contratista o "Sembradora propia"]
-POTREROS: [Lista separada por coma. Si es superficie parcial indicar ": XX ha", ej: P1, P4, P5: 25 ha]
+POTREROS: [Lista separada por coma. Si es superficie parcial indicar ": XX ha", ej: P9, P10: 25 ha, P13, P27]
 INSUMOS:
-- [Producto] | [dosis] [kg/ha | L/ha | cc/ha | bolsas/ha] | [precio unitario] [USD | ARS]
+- [Producto] | [dosis] [kg/ha | L/ha | cc/ha | bolsas/ha] | [precio unitario o "A definir"] [USD | ARS]
 CALDO: [Litros de agua/ha y orden de mezcla de productos]
 LABORES:
-- [Nombre de la labor] | [Propio | Contratista] | [costo por ha] [USD/ha | ARS/ha]
+- [Nombre de la labor] | [Propio | Contratista] | [costo por ha o "A definir"] [USD/ha | ARS/ha]
 NOTAS: [Observaciones operativas de campo]`;
 
 const PLANTILLA_BASE = `CULTIVO: Raigrás Anual
@@ -27,16 +27,53 @@ CAMPANA: 2026/2027
 FECHA: 2026-03-15
 ESTADO: Planificada
 CONTRATISTA: Sembradora propia
-POTREROS: P1, P4, P5: 25 ha
+POTREROS: P9, P10: 25 ha, P13
 INSUMOS:
 - Semilla Raigrás | 25 kg/ha | 2.8 USD
 - Fosfato Diamónico | 60 kg/ha | 0.95 USD
-- Glifosato Full II | 2.5 L/ha | 4.5 USD
+- Glifosato Full II | 2.5 L/ha | A definir
 CALDO: 80 L agua/ha · Orden: corrector pH -> herbicida -> coadyuvante
 LABORES:
 - Pulverización | Propio | 12 USD/ha
 - Siembra Directa | Contratista | 42 USD/ha
 NOTAS: Revisar humedad superficial antes de entrar.`;
+
+function safeParseJSON(rawText = '') {
+  const cleaned = String(rawText || '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```\s*/g, '')
+    .trim();
+  if (!cleaned) return null;
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+
+function parseNumericSafe(seg = '') {
+  const s = String(seg || '').trim();
+  if (!s || /a definir|a confirmar|sin definir|n\/a|^-$|^s\/d$/i.test(s)) return 0;
+  const m = s.match(/(\d+(?:[.,]\d+)?)/);
+  if (!m) return 0;
+  return parseFloat(m[1].replace(',', '.')) || 0;
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error(`No se pudo leer ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
 
 function parsePotrerosText(rawStr = '', potreros = []) {
   const lotes = [];
@@ -118,22 +155,20 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
       const producto = segs[0] || '';
       if (!producto) return null;
       const dosisSeg = segs[1] || '';
-      const dosisMatch = dosisSeg.match(/(\d+(?:[.,]\d+)?)/);
-      const dosis_ha = dosisMatch ? parseFloat(dosisMatch[1].replace(',', '.')) : 0;
+      const dosis_ha = parseNumericSafe(dosisSeg);
       let unidad = 'kg/ha';
       if (/cc|ml/i.test(dosisSeg)) unidad = 'cc/ha';
       else if (/bolsa/i.test(dosisSeg)) unidad = 'bolsas/ha';
       else if (/\bl\b|l\/ha|litro/i.test(dosisSeg)) unidad = 'L/ha';
 
       const precioSeg = segs[2] || '';
-      const pMatch = precioSeg.match(/(\d+(?:[.,]\d+)?)/);
-      let precio_unitario = pMatch ? parseFloat(pMatch[1].replace(',', '.')) : 0;
-      if (/ars|\$/i.test(precioSeg) && !/usd/i.test(precioSeg) && tc > 0) {
+      let precio_unitario = parseNumericSafe(precioSeg);
+      if (precio_unitario > 0 && /ars|\$/i.test(precioSeg) && !/usd/i.test(precioSeg) && tc > 0) {
         precio_unitario = Math.round((precio_unitario / tc) * 100) / 100;
       }
 
       const prodLow = producto.toLowerCase();
-      const tipo = /semilla|raigras|avena|festuca|agropiro|maiz|sorgo|alfalfa|lotus/.test(prodLow)
+      const tipo = /semilla|raigras|avena|festuca|agropiro|maiz|sorgo|alfalfa|lotus|moha/.test(prodLow)
         ? 'Semilla'
         : /fosfato|urea|fertiliz|pda|map|sps/.test(prodLow)
         ? 'Fertilizante'
@@ -150,9 +185,8 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
       if (!labor) return null;
       const modalidad = /contrat/i.test(segs[1] || '') ? 'Contratista' : 'Propio';
       const costoSeg = segs[2] || segs[1] || '';
-      const cMatch = costoSeg.match(/(\d+(?:[.,]\d+)?)/);
-      let costo_ha = cMatch ? parseFloat(cMatch[1].replace(',', '.')) : 0;
-      if (/ars|\$/i.test(costoSeg) && !/usd/i.test(costoSeg) && tc > 0) {
+      let costo_ha = parseNumericSafe(costoSeg);
+      if (costo_ha > 0 && /ars|\$/i.test(costoSeg) && !/usd/i.test(costoSeg) && tc > 0) {
         costo_ha = Math.round((costo_ha / tc) * 100) / 100;
       }
       return { labor, modalidad, costo_ha };
@@ -186,9 +220,11 @@ export default function PasteSiembraGeminiModal({
   notify,
 }) {
   const [rawText, setRawText] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState([]);
   const [parsing, setParsing] = useState(false);
   const [preview, setPreview] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const fileInputRef = useRef(null);
 
   if (!open) return null;
   const tc = resolveDolarVenta(dolarRef);
@@ -199,70 +235,128 @@ export default function PasteSiembraGeminiModal({
   }
 
   function handleCopyMasterPrompt() {
-    navigator.clipboard?.writeText(PROMPT_MAESTRO_IA);
+    navigator.clipboard?.writeText(PROMPT_MAESTRO_SIEMBRA_IA);
     notify?.(
       'Prompt maestro copiado: pegalo en Gemini junto con tus audios, fotos o PDFs',
       'success'
     );
   }
 
+  async function handleFilesSelected(e) {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setErrorMsg('');
+    const binaryFiles = [];
+    let appendedText = '';
+
+    for (const f of files) {
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith('.txt') || lower.endsWith('.csv') || f.type.startsWith('text/')) {
+        try {
+          const txt = await f.text();
+          appendedText += (appendedText ? '\n\n' : '') + txt;
+        } catch {
+          setErrorMsg(`No se pudo leer el archivo de texto ${f.name}.`);
+        }
+      } else {
+        binaryFiles.push(f);
+      }
+    }
+
+    if (appendedText) {
+      setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${appendedText}` : appendedText));
+      setPreview(null);
+    }
+    if (binaryFiles.length > 0) {
+      setAttachedFiles((prev) => [...prev, ...binaryFiles]);
+      setPreview(null);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
   async function handleParseText() {
     const txt = rawText.trim();
-    if (!txt) {
-      setErrorMsg('Pegá un texto o receta antes de procesar.');
+    if (!txt && attachedFiles.length === 0) {
+      setErrorMsg('Pegá un texto o subí uno o más archivos antes de procesar.');
       return;
     }
     setErrorMsg('');
 
-    // 1. Parser local instantáneo (0ms, sin gastar cuota)
-    const localResult = parseStructuredLocal(txt, potreros, tc);
-    if (localResult && (localResult.cultivo || localResult.lotes_asignados.length > 0 || localResult.insumos.length > 0)) {
-      setPreview(localResult);
-      return;
+    // 1. Parser local instantáneo en 0 ms (si hay texto con etiquetas y sin binarios pendientes)
+    if (txt && attachedFiles.length === 0) {
+      const localResult = parseStructuredLocal(txt, potreros, tc);
+      if (
+        localResult &&
+        (localResult.cultivo ||
+          localResult.lotes_asignados.length > 0 ||
+          localResult.insumos.length > 0)
+      ) {
+        setPreview(localResult);
+        return;
+      }
     }
 
-    // 2. Respaldo Gemini 2.5 Flash para texto libre / conversacional
+    // 2. Respaldo Gemini 2.5 Flash blindado (texto libre y/o múltiples PDFs/imágenes)
     setParsing(true);
     try {
       const potList = (potreros || [])
         .map((p) => `P#${p.numero} (${p.nombre || `Potrero ${p.numero}`}: ${p.hectareas} ha)`)
         .join(', ');
-      const prompt = `Convertí este texto de siembra en JSON estricto para Estancia San José.
+      const prompt = `Convertí esta información de siembra en JSON estricto para Estancia San José.
 Potreros reales del campo: ${potList}
-Texto pegado:
-"""
-${txt}
-"""
-Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
+${txt ? `Texto pegado:\n"""\n${txt}\n"""` : 'Analizá los archivos adjuntos.'}
+Reglas: si un precio dice "A definir" o no figura, devolvé 0.
+Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
 {
   "cultivo": "string",
   "variedad": "string",
-  "tipo_recurso": "Verdeo Anual | Pastura Perenne | Grano/Silaje",
+  "tipo_recurso": "Verdeo Anual | Verdeo Estival | Pastura Perenne | Grano/Silaje",
   "campana": "2026/2027",
   "fecha": "YYYY-MM-DD o vacío",
   "estado": "Planificada",
   "contratista": "string",
-  "potreros_texto": "ej: P1, P4, P5: 25 ha",
+  "potreros_texto": "ej: P9, P10: 25 ha, P13",
   "insumos": [{"producto":"string","tipo":"Semilla|Fertilizante|Agroquímico/Coadyuvante","dosis_ha":0,"unidad":"kg/ha|L/ha|cc/ha|bolsas/ha","precio_unitario":0}],
   "indicaciones_caldo": "string",
   "laboreos": [{"labor":"string","modalidad":"Propio|Contratista","costo_ha":0}],
   "notas_campo": "string"
 }`;
 
+      const parts = [{ text: prompt }];
+      for (const f of attachedFiles) {
+        const b64 = await fileToBase64(f);
+        parts.push({
+          inlineData: {
+            mimeType: f.type || 'application/pdf',
+            data: b64,
+          },
+        });
+      }
+
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: 'gemini-2.5-flash',
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          contents: [{ role: 'user', parts }],
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const outText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
-      const jsonMatch = outText.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) throw new Error('No se pudo estructurar el texto.');
-      const parsed = JSON.parse(jsonMatch[0]);
+      const rawBody = await res.text();
+      if (!rawBody || !rawBody.trim()) {
+        throw new Error('Respuesta vacía del servidor IA');
+      }
+      let data = null;
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        throw new Error('Respuesta no válida del servidor IA');
+      }
+      const outText =
+        data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const parsed = safeParseJSON(outText);
+      if (!parsed) throw new Error('No se pudo estructurar la respuesta en JSON.');
+
       const lotes = parsePotrerosText(parsed.potreros_texto || '', potreros);
       const totalHa =
         Math.round(lotes.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10) / 10;
@@ -284,7 +378,9 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
         notas_campo: parsed.notas_campo || '',
       });
     } catch (err) {
-      setErrorMsg(`No se pudo interpretar automáticamente (${err.message}). Probá usando la Plantilla Base.`);
+      setErrorMsg(
+        `No se pudo interpretar automáticamente (${err.message}). Probá pegando el bloque con el Molde Maestro para carga instantánea en 0ms.`
+      );
     } finally {
       setParsing(false);
     }
@@ -293,7 +389,10 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
   const costoEstimadoUsd = preview
     ? (preview.insumos || []).reduce(
         (acc, it) =>
-          acc + (Number(it.dosis_ha) || 0) * (Number(it.precio_unitario) || 0) * (preview.superficie_total_ha || 0),
+          acc +
+          (Number(it.dosis_ha) || 0) *
+            (Number(it.precio_unitario) || 0) *
+            (preview.superficie_total_ha || 0),
         0
       ) +
       (preview.laboreos || []).reduce(
@@ -312,10 +411,10 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
             </div>
             <div>
               <h3 className="text-base font-black text-slate-950">
-                Pegar Siembra desde Gemini / Texto
+                Pegar / Subir Orden Completa de Siembra
               </h3>
               <p className="text-[11px] text-slate-500">
-                Parser híbrido: instantáneo (0ms) con etiquetas o respaldo Gemini 2.5 Flash para texto libre.
+                Parser local instantáneo (0ms) con etiquetas o lectura multi-archivo (TXT, CSV, PDF, imágenes) con IA.
               </p>
             </div>
           </div>
@@ -331,7 +430,7 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="font-bold text-slate-700">
-              Bloque de siembra o texto libre del agrónomo / Gemini:
+              Pegá el bloque estructurado o subí archivos (.txt, .csv, .pdf, imágenes):
             </label>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -348,7 +447,7 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
                 className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Copy className="w-3 h-3" />
-                <span>Copiar Plantilla Base</span>
+                <span>Plantilla</span>
               </button>
             </div>
           </div>
@@ -364,6 +463,52 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
             className="w-full p-3 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600"
           />
 
+          {/* Subida multi-archivo */}
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300">
+            <div className="flex items-center gap-2 text-slate-600">
+              <Upload className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>Subir uno o varios archivos juntos (TXT/CSV en UTF-8, PDFs, fotos):</span>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".txt,.csv,.pdf,.jpg,.jpeg,.png,.webp"
+              onChange={handleFilesSelected}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer"
+            >
+              + Seleccionar Archivos
+            </button>
+          </div>
+
+          {attachedFiles.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {attachedFiles.map((f, idx) => (
+                <span
+                  key={`${f.name}-${idx}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-bold"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span className="truncate max-w-[180px]">{f.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="text-sky-600 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
               {errorMsg}
@@ -373,12 +518,12 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={parsing || !rawText.trim()}
+              disabled={parsing || (!rawText.trim() && attachedFiles.length === 0)}
               onClick={handleParseText}
               className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
             >
               {parsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>{parsing ? 'Interpretando con Gemini...' : 'Analizar y Previsualizar'}</span>
+              <span>{parsing ? 'Interpretando...' : 'Analizar y Previsualizar'}</span>
             </button>
           </div>
 
@@ -418,7 +563,7 @@ Devolvé SOLO un JSON válido (sin markdown) con esta estructura:
                   <div className="font-black text-emerald-800 mt-0.5">
                     USD {Math.round(costoEstimadoUsd).toLocaleString('es-AR')}
                   </div>
-                  <div className="text-[10.5px] text-slate-600">
+                  <div className="text-[10px] text-slate-600">
                     ${Math.round(costoEstimadoUsd * tc).toLocaleString('es-AR')} ARS
                   </div>
                 </div>
