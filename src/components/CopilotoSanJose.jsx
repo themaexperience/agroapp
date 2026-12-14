@@ -15,6 +15,7 @@ import {
   calcularMetricasVentas,
   safeDiv,
 } from '../utils/valuationEngine.js';
+import { getGeminiAuthHeaders } from '../services/geminiService.js';
 
 const CHIPS_CONSULTAS = [
   '📊 Resumen operativo de hoy',
@@ -65,12 +66,13 @@ export default function CopilotoSanJose({
     }
   }, [messages, open, fullscreen]);
 
-  // Snapshot vivo compacto de toda la estancia
-  const liveSnapshot = useMemo(() => {
+  // Snapshot vivo compacto + datos estructurados para respuesta instantánea local (0 ms)
+  const { liveSnapshot, liveData } = useMemo(() => {
     const potByNum = new Map((potreros || []).map((p) => [Number(p.numero), p]));
     let totalCab = 0;
     let totalEv = 0;
     const rodeosResumen = [];
+    const rodeosDetallados = [];
     const ocupadosSet = new Set();
 
     (rodeos || []).forEach((r) => {
@@ -88,6 +90,15 @@ export default function CopilotoSanJose({
       const ha = Number(pObj?.hectareas) || 0;
       const carga = ha > 0 ? safeDiv(cab, ha, 0) : 0;
       if (r.potrero_numero != null) ocupadosSet.add(Number(r.potrero_numero));
+      rodeosDetallados.push({
+        nombre: r.nombre,
+        cab,
+        ev,
+        cc: Number(r.condicion_corporal || 3),
+        potrero: r.potrero_numero,
+        ha,
+        carga,
+      });
       rodeosResumen.push(
         `${r.nombre}: ${cab} cab, CC ${Number(r.condicion_corporal || 3).toFixed(1)}, P#${r.potrero_numero ?? '-'} (${ha} ha, ${carga.toFixed(2)} cab/ha)`
       );
@@ -103,6 +114,10 @@ export default function CopilotoSanJose({
     );
 
     const tareasPend = (tareas || []).filter((t) => !t.completada && t.estado !== 'completada');
+    const tareasUrgentes = tareasPend.filter((t) => {
+      const pr = String(t.prioridad || '').toLowerCase();
+      return pr.includes('urg') || pr.includes('alta') || (t.fecha_limite && t.fecha_limite <= hoyIso);
+    });
     const tareasTop = tareasPend
       .slice(0, 10)
       .map((t) => `[${t.prioridad || 'Media'}] ${t.titulo} (${t.responsable || 'Campo'}, vence: ${t.fecha_limite || 's/f'})`)
@@ -110,32 +125,113 @@ export default function CopilotoSanJose({
 
     const eventosPend = (eventosSanitarios || [])
       .filter((e) => !e.realizado && !e.completado)
-      .slice(0, 6)
+      .slice(0, 6);
+    const eventosPendTxt = eventosPend
       .map((e) => `${e.nombre_protocolo || e.titulo || e.tipo} (${e.fecha_programada || e.fecha || 's/f'})`)
       .join(' | ');
 
     const lluviaTotal = (registrosLluvias || []).reduce((acc, l) => acc + (Number(l.milimetros) || 0), 0);
 
+    let gastoTotUsd = 0;
+    let metV = { ingresosNetosUsd: 0, cabezasTotales: 0, kilosTotales: 0 };
     let finLine = 'Modo Producción activo: omitir cifras monetarias o financieras.';
     if (!isProduccion) {
       const gastoGastosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0);
       const gastoSiembrasUsd = (laboresSiembras || []).reduce((acc, l) => acc + getSiembraCostoUsd(l, tc), 0);
-      const gastoTotUsd = Math.round(gastoGastosUsd + gastoSiembrasUsd);
-      const metV = calcularMetricasVentas(ventas || [], tc);
+      gastoTotUsd = Math.round(gastoGastosUsd + gastoSiembrasUsd);
+      metV = calcularMetricasVentas(ventas || [], tc);
       finLine = `Dólar Ref: $${tc}. Gastos acumulados: USD ${gastoTotUsd.toLocaleString('es-AR')} ($${Math.round(gastoTotUsd * tc).toLocaleString('es-AR')} ARS). Ventas netas: USD ${Math.round(metV.ingresosNetosUsd).toLocaleString('es-AR')} (${metV.cabezasTotales} cab, ${Math.round(metV.kilosTotales)} kg).`;
     }
 
-    return [
+    const snapshot = [
       `Fecha actual: ${hoyIso}. Establecimiento San José (Las Flores, Cuenca del Salado).`,
       `Stock: ${totalCab} cabezas activas, ${totalEv.toFixed(1)} EV totales, ${totalHa.toFixed(1)} ha GIS (${ocupadosSet.size} potreros ocupados / ${Math.max(0, potreros.length - ocupadosSet.size)} en descanso).`,
       `Rodeos: ${rodeosResumen.join(' ; ')}`,
       `Siembras activas: ${siembrasActivas.length} órdenes (${haSiembras.toFixed(1)} ha): ${siembrasActivas.map((s) => `${s.cultivo_variedad} P#${s.potrero_numero} (${s.estado})`).join(', ') || 'Ninguna'}.`,
       `Tareas pendientes (${tareasPend.length}): ${tareasTop || 'Ninguna'}.`,
-      `Próximos hitos sanitarios: ${eventosPend || 'Ninguno'}.`,
+      `Próximos hitos sanitarios: ${eventosPendTxt || 'Ninguno'}.`,
       `Lluvias acumuladas campaña: ${lluviaTotal} mm.`,
       finLine,
     ].join('\n');
+
+    return {
+      liveSnapshot: snapshot,
+      liveData: {
+        totalCab,
+        totalEv,
+        totalHa,
+        ocupadosCount: ocupadosSet.size,
+        descansoCount: Math.max(0, (potreros || []).length - ocupadosSet.size),
+        rodeosDetallados,
+        siembrasActivas,
+        haSiembras,
+        tareasPend,
+        tareasUrgentes,
+        eventosPend,
+        lluviaTotal,
+        gastoTotUsd,
+        metV,
+      },
+    };
   }, [rodeos, potreros, laboresSiembras, tareas, eventosSanitarios, gastos, ventas, registrosLluvias, tc, hoyIso, isProduccion]);
+
+  // Motor de respuesta instantánea local (0 ms, sin API) para consultas directas de datos vivos
+  function tryLocalInstantReply(rawQuery) {
+    const q = String(rawQuery || '').toLowerCase();
+    const d = liveData;
+
+    if (q.includes('resumen operativo') || q.includes('resumen de hoy')) {
+      const lines = [
+        `📊 Resumen Operativo — Estancia San José (${hoyIso})`,
+        `• Hacienda: ${d.totalCab.toLocaleString('es-AR')} cab. activas (${d.totalEv.toFixed(1)} EV) en ${d.ocupadosCount} potreros ocupados (${d.descansoCount} en descanso).`,
+        `• Carga global: ${safeDiv(d.totalCab, d.totalHa, 0).toFixed(2)} cab/ha (${safeDiv(d.totalEv, d.totalHa, 0).toFixed(2)} EV/ha) sobre ${d.totalHa.toFixed(1)} ha.`,
+        `• Siembras activas: ${d.siembrasActivas.length} órdenes (${d.haSiembras.toFixed(1)} ha).`,
+        `• Cuaderno de Campo: ${d.tareasPend.length} tareas pendientes (${d.tareasUrgentes.length} urgentes/vencidas).`,
+        `• Sanidad: ${d.eventosPend.length} hitos próximos pendientes · Lluvias acumuladas: ${d.lluviaTotal} mm.`,
+      ];
+      if (!isProduccion) {
+        const margenUsd = Math.round(d.metV.ingresosNetosUsd - d.gastoTotUsd);
+        lines.push(
+          `• Finanzas (TC $${tc.toLocaleString('es-AR')}): Gastos USD ${d.gastoTotUsd.toLocaleString('es-AR')} · Ventas netas USD ${Math.round(d.metV.ingresosNetosUsd).toLocaleString('es-AR')} · Margen USD ${margenUsd.toLocaleString('es-AR')}.`
+        );
+      }
+      return lines.join('\n');
+    }
+
+    if (q.includes('tarea') || q.includes('pendiente') || q.includes('urgente')) {
+      if (d.tareasPend.length === 0) {
+        return '✅ No tenés tareas pendientes en el Cuaderno de Campo.';
+      }
+      const top = [...d.tareasUrgentes, ...d.tareasPend.filter((t) => !d.tareasUrgentes.includes(t))].slice(0, 8);
+      const list = top.map(
+        (t) => `• [${t.prioridad || 'Media'}] ${t.titulo} — ${t.responsable || 'Campo'} (vence: ${t.fecha_limite || 's/f'})`
+      );
+      return `✅ Tareas pendientes (${d.tareasPend.length} totales · ${d.tareasUrgentes.length} urgentes/vencidas):\n${list.join('\n')}`;
+    }
+
+    if (q.includes('potrero') || q.includes('carga') || q.includes('ocupaci') || q.includes('stock') || q.includes('rodeo')) {
+      const sorted = [...d.rodeosDetallados].sort((a, b) => b.carga - a.carga).slice(0, 8);
+      const list = sorted.map(
+        (r) => `• ${r.nombre} (P#${r.potrero ?? '-'} · ${r.ha} ha): ${r.cab.toLocaleString('es-AR')} cab · ${r.carga.toFixed(2)} cab/ha · CC ${r.cc.toFixed(1)}`
+      );
+      return `🐄 Stock y Carga por Potrero (${d.totalCab.toLocaleString('es-AR')} cab · ${d.ocupadosCount} ocupados / ${d.descansoCount} en descanso):\n${list.join('\n') || '• Sin rodeos activos registrados.'}`;
+    }
+
+    if (q.includes('gasto') || q.includes('venta') || q.includes('finanza') || q.includes('ejercicio')) {
+      if (isProduccion) {
+        return '🔒 Estás en Modo Producción: las cifras financieras están ocultas. Cambiá a Modo Admin para consultar gastos y ventas.';
+      }
+      const margenUsd = Math.round(d.metV.ingresosNetosUsd - d.gastoTotUsd);
+      return [
+        `💰 Resumen Financiero del Ejercicio (Dólar ref: $${tc.toLocaleString('es-AR')}):`,
+        `• Gastos acumulados (operativos + siembras): USD ${d.gastoTotUsd.toLocaleString('es-AR')} ($${Math.round(d.gastoTotUsd * tc).toLocaleString('es-AR')} ARS)`,
+        `• Ventas netas de hacienda: USD ${Math.round(d.metV.ingresosNetosUsd).toLocaleString('es-AR')} (${d.metV.cabezasTotales} cab · ${Math.round(d.metV.kilosTotales).toLocaleString('es-AR')} kg)`,
+        `• Margen operativo neto: USD ${margenUsd.toLocaleString('es-AR')} ($${Math.round(margenUsd * tc).toLocaleString('es-AR')} ARS)`,
+      ].join('\n');
+    }
+
+    return null;
+  }
 
   async function handleSend(customPrompt = null) {
     const text = String(customPrompt ?? input).trim();
@@ -144,6 +240,14 @@ export default function CopilotoSanJose({
 
     const nextMessages = [...messages, { role: 'user', text }];
     setMessages(nextMessages);
+
+    // 1. Modo instantáneo local (0 ms, sin API) para consultas directas de datos vivos
+    const instantReply = tryLocalInstantReply(text);
+    if (instantReply) {
+      setMessages((prev) => [...prev, { role: 'assistant', text: instantReply }]);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -161,9 +265,11 @@ ${liveSnapshot}`;
         })),
       ];
 
+      const headers = await getGeminiAuthHeaders();
+
       const res = await fetch('/api/gemini', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: 'gemini-2.5-flash',
           contents,
@@ -172,7 +278,7 @@ ${liveSnapshot}`;
 
       const rawBody = await res.text();
       if (!rawBody || !rawBody.trim()) {
-        throw new Error('El servidor de IA devolvió una respuesta vacía. Intentá nuevamente.');
+        throw new Error('El servidor de IA devolvió una respuesta vacía.');
       }
       let data = null;
       try {
@@ -181,7 +287,7 @@ ${liveSnapshot}`;
         throw new Error(`Error de respuesta del servidor (HTTP ${res.status}).`);
       }
       if (!res.ok) {
-        throw new Error(data?.error?.message || `HTTP ${res.status}`);
+        throw new Error(data?.error?.message || data?.error || `HTTP ${res.status}`);
       }
       const reply =
         data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() ||
@@ -189,11 +295,13 @@ ${liveSnapshot}`;
 
       setMessages((prev) => [...prev, { role: 'assistant', text: reply }]);
     } catch (err) {
+      // Fallback local inteligente con datos reales si falla la API externa
+      const fallbackSummary = tryLocalInstantReply('resumen operativo de hoy');
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          text: `⚠️ No se pudo consultar al Copiloto ahora (${err.message}). Probá de nuevo en unos segundos.`,
+          text: `⚠️ La consulta a IA externa no respondió (${err.message}). Mientras tanto, te dejo los datos vivos actuales:\n\n${fallbackSummary}`,
         },
       ]);
     } finally {

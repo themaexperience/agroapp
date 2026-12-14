@@ -1,9 +1,34 @@
 // src/services/geminiService.js
 // Motor único blindado para llamadas a Gemini en toda la aplicación:
+// - Autenticación automática con Supabase Auth Bearer Token (mismo contrato que api/gemini.js)
 // - Lectura segura multi-archivo (hasta 10 archivos): .txt/.csv/.md en UTF-8, PDF/imágenes en base64 inlineData
 // - Parseo blindado (safeParseGeminiJSON) que elimina "Unexpected end of JSON input"
+import { supabase } from '../lib/supabase.js';
 
 export const MAX_GEMINI_BATCH_FILES = 10;
+
+export async function getGeminiAuthHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const authToken = sessionData?.session?.access_token || '';
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`;
+    }
+  } catch (err) {
+    console.warn('[geminiService] No se pudo leer sesión de Supabase:', err);
+  }
+  try {
+    const localKey =
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('sanjose_gemini_api_key')) ||
+      '';
+    if (String(localKey).trim()) {
+      headers['X-goog-api-key'] = String(localKey).trim();
+    }
+  } catch {}
+  return headers;
+}
 
 export function isPlainTextFile(file) {
   if (!file) return false;
@@ -107,9 +132,11 @@ export async function callGeminiJSON({
 
   const parts = [{ text: finalPrompt }, ...binaryParts];
 
+  const headers = await getGeminiAuthHeaders();
+
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       model,
       contents: [{ role: 'user', parts }],
