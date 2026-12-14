@@ -147,6 +147,7 @@ export default function InformesEjecutivosView({
   const [showCierreEjercicioModal, setShowCierreEjercicioModal] = useState(false);
   const [cierreArchivarAnuales, setCierreArchivarAnuales] = useState(true);
   const [cerrandoEjercicio, setCerrandoEjercicio] = useState(false);
+  const [sharedCopilotMessages, setSharedCopilotMessages] = useState([]);
 
   // Control de Solapa Activa de Informes
   const [activeSubTab, setActiveSubTab] = useState(() => {
@@ -2468,6 +2469,15 @@ Datos en vivo de San José:
             vacasActivas={vacasTot}
             totalHectareas={totalHa}
             dolarRef={tc}
+            gastos={gastos}
+            ventas={ventas}
+            laboresSiembras={laboresSiembras}
+            rodeos={rodeos}
+            potreros={potreros}
+            eventosSanitarios={eventosSanitarios}
+            registrosLluvias={registrosLluvias}
+            sharedCopilotMessages={sharedCopilotMessages}
+            onChangeSharedCopilotMessages={setSharedCopilotMessages}
             notify={notify}
           />
         );
@@ -3100,6 +3110,8 @@ Datos en vivo de San José:
           eventosSanitarios={eventosSanitarios}
           registrosLluvias={registrosLluvias}
           dolarRef={dolarRef}
+          sharedMessages={sharedCopilotMessages}
+          onChangeSharedMessages={setSharedCopilotMessages}
           notify={notify}
         />
       )}

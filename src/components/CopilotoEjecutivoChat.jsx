@@ -77,9 +77,14 @@ export default function CopilotoEjecutivoChat({
   eventosSanitarios = [],
   registrosLluvias = [],
   dolarRef = 1600,
+  simuladorContext = null,
+  sharedMessages = null,
+  onChangeSharedMessages = null,
   notify,
 }) {
-  const [messages, setMessages] = useState([]);
+  const [localMessages, setLocalMessages] = useState([]);
+  const messages = sharedMessages !== null ? sharedMessages : localMessages;
+  const setMessages = onChangeSharedMessages || setLocalMessages;
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef(null);
@@ -210,7 +215,10 @@ export default function CopilotoEjecutivoChat({
       `RODEOS (${totalCab} cab totales, ${totalVacas} vacas, ${totalTerneros} terneros, carga global ${safeDiv(totalCab, totalHa, 0).toFixed(2)} cab/ha): ${rodeosStr || 'Sin rodeos'}.`,
       `SANIDAD PENDIENTE: ${sanPendientes || 'Al día'}.`,
       `LLUVIAS ACUMULADAS: ${lluviaTotalMm} mm. SIEMBRAS ACTIVAS: ${siembrasStr || 'Ninguna'}.`,
-    ].join('\n');
+      simuladorContext ? `SIMULADOR ACTIVO DEL USUARIO (PARÁMETROS EN PANTALLA): ${simuladorContext}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   async function handleSend(customText = null) {
