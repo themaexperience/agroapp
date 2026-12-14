@@ -2820,7 +2820,12 @@ REGLAS CRÍTICAS PARA KILOS Y MULTI-LOTE:
    - En cada renglón: "kilos_totales" son los kilos de ese lote, "cabezas" los animales de ese lote, "kilos_promedio" = kilos_totales / cabezas (generalmente entre 140 kg y 580 kg/cab según categoría).
 2. PRECIO POR KG:
    - Debe calcularse sobre el IMPORTE BRUTO de la hacienda (sin restar comisiones ni fletes).
-3. TOTALES IMPOSITIVOS Y DEUDAS/GASTOS:
+3. SOPORTE PARA FOTOS DE APUNTES MANUSCRITOS O BORRADORES DE REMATE:
+   - Además de PDFs oficiales de consignatarios, podés recibir fotos de cuadernos, hojas manuscritas o borradores de remate feria.
+   - Extraé cada lote numerado o encerrado en círculo como un ítem independiente dentro de "renglones" (con "cabezas", "kilos_totales", "precio_por_kg" e "importe_bruto").
+   - Priorizá siempre los valores resaltados, subrayados o marcados como "TOTAL", descartando sumas auxiliares intermedias o cálculos al margen.
+   - Si un lote no tiene escrita la categoría (ej: "1 — 130 kg — $300.000"), asignale exactamente "Sin especificar (revisar)" en "categoria" y calculá automáticamente "precio_por_kg" = importe_bruto / kilos_totales (redondeado a 2 decimales) en lugar de omitir la fila.
+4. TOTALES IMPOSITIVOS Y DEUDAS/GASTOS:
    - "monto_iva" es el IVA Débito Fiscal facturado (típicamente 10.5% del neto gravado de hacienda).
    - "moneda" y "moneda_detectada" son casi siempre 'ARS' en remates locales; clasificar como 'USD' solo si está explícitamente en dólares.
    - Detallá en "notas_auditoria_ia" un dictamen técnico claro y preciso en español rioplatense.`;
@@ -2840,7 +2845,7 @@ REGLAS CRÍTICAS PARA KILOS Y MULTI-LOTE:
   "notas_auditoria_ia": "Dictamen de auditoría ganadera y contable en español rioplatense",
   "renglones": [
     {
-      "categoria": "Vacas | Terneros | Terneras | Vaquillonas | Toros | Vacas CUT | Novillos",
+      "categoria": "Vacas | Terneros | Terneras | Vaquillonas | Toros | Vacas CUT | Novillos | Sin especificar (revisar)",
       "cabezas": número entero de animales de este lote,
       "kilos_totales": número total de kg netos pesados para este renglón,
       "kilos_promedio": número de kg promedio por cabeza de este lote,
