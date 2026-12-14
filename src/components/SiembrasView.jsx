@@ -352,6 +352,7 @@ export default function SiembrasView({
     if (campanaGlobal) setCampanaFilter(campanaGlobal);
   }, [campanaGlobal]);
   const [estadoFilter, setEstadoFilter] = useState('TODOS');
+  const [subVistaSiembras, setSubVistaSiembras] = useState('activas'); // 'activas' | 'planificacion'
   const [searchQuery, setSearchQuery] = useState('');
   const [mostrarHistoricas, setMostrarHistoricas] = useState(false);
   const [menuAccionesOpen, setMenuAccionesOpen] = useState(false);
@@ -488,6 +489,8 @@ export default function SiembrasView({
     let totalHa = 0;
     let haVerdeos = 0;
     let haPasturas = 0;
+    let haEstivales = 0;
+    let haInviernoPerennes = 0;
     let haEnPastoreo = 0;
     let haEnCrecimiento = 0;
     let haPlanificadas = 0;
@@ -519,6 +522,12 @@ export default function SiembrasView({
       } else {
         haVerdeos += ha;
       }
+
+      const esEstival =
+        meta.tipo_recurso === 'Verdeo Estival' ||
+        /sorgo|ma[ií]z|moha|soja|girasol/i.test(`${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''}`);
+      if (esEstival) haEstivales += ha;
+      else haInviernoPerennes += ha;
 
       if (porEstado[est] !== undefined) porEstado[est] += 1;
 
@@ -589,6 +598,14 @@ export default function SiembrasView({
       String(a.fecha || '9999-12-31').localeCompare(String(b.fecha || '9999-12-31'))
     );
     const proximaPendiente = planificadasList[0] || null;
+    let diasHastaProxima = null;
+    if (proximaPendiente?.fecha) {
+      const tMs = Date.parse(`${String(proximaPendiente.fecha).slice(0, 10)}T00:00:00Z`);
+      const bMs = Date.parse(`${todayIso}T00:00:00Z`);
+      if (!Number.isNaN(tMs) && !Number.isNaN(bMs)) {
+        diasHastaProxima = Math.round((tMs - bMs) / 86400000);
+      }
+    }
 
     const costoHaReal = haValorizadas > 0 ? totalInvertido / haValorizadas : 0;
 
@@ -599,6 +616,8 @@ export default function SiembrasView({
       pctGis,
       haVerdeos,
       haPasturas,
+      haEstivales,
+      haInviernoPerennes,
       haEnPastoreo,
       haEnCrecimiento,
       loteMasProximoPastoreo,
@@ -608,7 +627,9 @@ export default function SiembrasView({
       lotesSinValorizar,
       costoHaReal,
       haPlanificadas,
+      planificadasCount: planificadasList.length,
       proximaPendiente,
+      diasHastaProxima,
       porEstado,
     };
   }, [siembrasFiltradas, potreros, todayIso]);
@@ -1480,70 +1501,68 @@ export default function SiembrasView({
               <span className="text-sm font-bold text-slate-500">ha</span>
             </div>
             <div className="text-[11px] text-slate-600 font-medium mt-1 tabular-nums">
-              Verdeos: <span className="font-bold text-slate-800">{kpis.haVerdeos.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
+              Estivales: <span className="font-bold text-slate-800">{kpis.haEstivales.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
               {' · '}
-              Pasturas: <span className="font-bold text-slate-800">{kpis.haPasturas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
+              Invierno/Perennes: <span className="font-bold text-slate-800">{kpis.haInviernoPerennes.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
             </div>
           </div>
 
-          {/* Tarjeta 2: Disponibilidad de Pastoreo Hoy */}
+          {/* Tarjeta 2: Estado de Lotes y Días de Ciclo */}
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-sm flex flex-col justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Disponibilidad de Pastoreo Hoy
+              Estado de Lotes y Días de Ciclo
             </span>
             <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
-              {kpis.haEnPastoreo.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
-              <span className="text-sm font-bold text-sky-700">ha en uso</span>
+              {kpis.haEnCrecimiento.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+              <span className="text-sm font-bold text-sky-700">ha sembradas</span>
             </div>
             <div className="text-[11px] text-slate-600 font-medium mt-1 tabular-nums truncate">
-              {kpis.haEnCrecimiento > 0 ? (
-                <>
-                  <span className="font-bold text-slate-800">
-                    {kpis.haEnCrecimiento.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
-                  </span>{' '}
-                  en crecimiento
-                  {kpis.loteMasProximoPastoreo && (
-                    <>
-                      {' · '}
-                      <span className="text-sky-800 font-semibold">
-                        P#{kpis.loteMasProximoPastoreo.potreroNumero}
-                        {kpis.loteMasProximoPastoreo.dias !== null
-                          ? ` hace ${kpis.loteMasProximoPastoreo.dias}d`
-                          : ''}
-                      </span>
-                    </>
-                  )}
-                </>
+              {kpis.loteMasProximoPastoreo ? (
+                <span className="text-sky-900 font-semibold">
+                  {kpis.loteMasProximoPastoreo.cultivo}:{' '}
+                  {kpis.loteMasProximoPastoreo.dias !== null
+                    ? `${kpis.loteMasProximoPastoreo.dias}d desde siembra (ventana pastoreo ~45d)`
+                    : 'en crecimiento'}
+                </span>
+              ) : kpis.haEnPastoreo > 0 ? (
+                <span className="text-emerald-800 font-semibold">
+                  {kpis.haEnPastoreo.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha actualmente en pastoreo
+                </span>
               ) : (
-                <span>Sin lotes sembrados en crecimiento</span>
+                <span>Sin verdeos activos en crecimiento</span>
               )}
             </div>
           </div>
 
-          {/* Tarjeta 3: Costo Real de Implantación (solo Modo Gestión) */}
+          {/* Tarjeta 3: Inversión Promedio / ha (USD y ARS explícitos) */}
           {showMoney && (
             <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-sm flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Costo Real de Implantación
+                  Inversión Promedio / ha
                 </span>
                 {kpis.lotesValorizados > 0 && (
-                  <span className="text-[10px] font-semibold text-slate-500 tabular-nums shrink-0">
-                    Total: {formatMoney(kpis.totalInvertido)}
+                  <span className="text-[10px] font-semibold text-slate-600 tabular-nums shrink-0">
+                    Total: USD {Math.round(kpis.totalInvertido).toLocaleString('es-AR')}
                   </span>
                 )}
               </div>
-              <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
+              <div className="mt-1.5 tabular-nums">
                 {kpis.lotesValorizados > 0 ? (
-                  <>
-                    {formatMoney(kpis.costoHaReal)}
-                    <span className="text-sm font-bold text-slate-500">/ha</span>
-                  </>
+                  <div className="flex items-baseline gap-1.5 flex-wrap">
+                    <span className="text-2xl font-black text-slate-950">
+                      USD {Math.round(kpis.costoHaReal).toLocaleString('es-AR')}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500">/ha</span>
+                    <span className="text-[11px] font-bold text-amber-800">
+                      (${Math.round(kpis.costoHaReal * tcDolar).toLocaleString('es-AR')} ARS/ha)
+                    </span>
+                  </div>
                 ) : (
                   <span className="text-base font-bold text-slate-500">Sin costos cargados</span>
                 )}
               </div>
-              <div className="text-[11px] mt-1 tabular-nums">
+              <div className="text-[11px] mt-1 tabular-nums flex items-center justify-between gap-2">
                 {kpis.lotesSinValorizar > 0 ? (
                   <span className="text-amber-700 font-semibold">
                     {kpis.lotesSinValorizar}{' '}
@@ -1551,47 +1570,96 @@ export default function SiembrasView({
                   </span>
                 ) : (
                   <span className="text-emerald-700 font-semibold">
-                    100% de los lotes valorizados
+                    100% valorizados (${Math.round(kpis.totalInvertido * tcDolar).toLocaleString('es-AR')} ARS)
                   </span>
                 )}
               </div>
             </div>
           )}
 
-          {/* Tarjeta 4: Próxima Labor / Siembra Pendiente */}
+          {/* Tarjeta 4: Próxima Siembra / Labor a Preparar */}
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-slate-800 shadow-sm flex flex-col justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Próxima Labor / Siembra Pendiente
+              Próxima Siembra / Labor a Preparar
             </span>
             <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
-              {kpis.haPlanificadas > 0 ? (
-                <>
-                  {kpis.haPlanificadas.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{' '}
+              {kpis.proximaPendiente ? (
+                <div className="flex items-baseline gap-1.5 flex-wrap">
+                  <span>{kpis.proximaPendiente.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })}</span>
                   <span className="text-sm font-bold text-slate-500">ha</span>
-                </>
+                  {kpis.diasHastaProxima !== null && (
+                    <span className="text-[11px] font-bold text-amber-800">
+                      ({kpis.diasHastaProxima === 0
+                        ? 'HOY'
+                        : kpis.diasHastaProxima > 0
+                          ? `en ${kpis.diasHastaProxima} días`
+                          : `vencida hace ${Math.abs(kpis.diasHastaProxima)}d`})
+                    </span>
+                  )}
+                </div>
               ) : (
-                <span className="text-base font-bold text-emerald-700">Sin siembras pendientes</span>
+                <span className="text-base font-bold text-emerald-700">Sin siembras en cola</span>
               )}
             </div>
             {kpis.proximaPendiente ? (
               <button
                 type="button"
-                onClick={() => {
-                  setFichaSiembraId(kpis.proximaPendiente.id);
-                  setFichaTab('tecnica');
-                }}
-                className="text-left text-[11px] text-slate-700 hover:text-emerald-700 font-semibold mt-1 truncate underline decoration-slate-300 hover:decoration-emerald-500 underline-offset-2 transition-colors"
-                title="Abrir Ficha Técnica / Orden de Siembra"
+                onClick={() => setSubVistaSiembras('planificacion')}
+                className="text-left text-[11px] text-slate-700 hover:text-emerald-700 font-semibold mt-1 truncate underline decoration-slate-300 hover:decoration-emerald-500 underline-offset-2 transition-colors cursor-pointer"
+                title="Ver en Planificación Próximas Siembras"
               >
-                {kpis.proximaPendiente.potreroNombre} · {kpis.proximaPendiente.cultivo}
-                {kpis.proximaPendiente.fecha ? ` · ${formatFechaAR(kpis.proximaPendiente.fecha)}` : ''}
+                {kpis.proximaPendiente.cultivo} · {kpis.proximaPendiente.potreroNombre}
               </button>
             ) : (
-              <div className="text-[11px] text-slate-500 mt-1">
-                Todos los lotes del filtro ya están sembrados
-              </div>
+              <button
+                type="button"
+                onClick={() => setSubVistaSiembras('planificacion')}
+                className="text-left text-[11px] text-emerald-700 hover:underline font-semibold mt-1 cursor-pointer"
+              >
+                + Planificar próxima siembra →
+              </button>
             )}
           </div>
+        </div>
+
+        {/* SUB-PESTAÑAS: ÓRDENES ACTIVAS VS PLANIFICACIÓN */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setSubVistaSiembras('activas')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                subVistaSiembras === 'activas'
+                  ? 'bg-emerald-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              🌱 Órdenes Activas / Sembradas
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubVistaSiembras('planificacion')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                subVistaSiembras === 'planificacion'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>🗓️ Planificación Próximas Siembras</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-black">
+                {kpis.planificadasCount}
+              </span>
+            </button>
+          </div>
+          {subVistaSiembras === 'planificacion' && (
+            <button
+              type="button"
+              onClick={openNewDrawer}
+              className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer transition"
+            >
+              + Planificar Próximo Lote
+            </button>
+          )}
         </div>
 
         {/* 3. BARRA DE FILTROS LIMPIA (sobre fondo general, sin tarjeta anidada) */}
@@ -1651,7 +1719,13 @@ export default function SiembrasView({
           </div>
         ) : (
           <div className="space-y-3">
-            {siembrasFiltradas.map((s) => {
+            {siembrasFiltradas
+            .filter((s) => {
+              const estNorm = normalizarEstadoSiembra(s.estado);
+              if (subVistaSiembras === 'planificacion') return estNorm === 'Planificada';
+              return true;
+            })
+            .map((s) => {
               const multiMeta = parseMultiPotreroMeta(s, potreros);
               const lotesOrden = multiMeta.lotes_asignados;
               const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
@@ -1766,6 +1840,16 @@ export default function SiembrasView({
                       className="flex flex-wrap items-center gap-2 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      {normalizarEstadoSiembra(s.estado) === 'Planificada' && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickEstado(s, 'Sembrada')}
+                          className="px-2.5 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black cursor-pointer transition shadow-2xs"
+                          title="Activar lote planificado y pasarlo a Orden Sembrada"
+                        >
+                          ▶ Activar / Pasar a Siembra
+                        </button>
+                      )}
                       <select
                         value={estadoNorm}
                         onChange={(e) => handleQuickEstado(s, e.target.value)}
