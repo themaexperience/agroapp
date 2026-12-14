@@ -1104,9 +1104,106 @@ export default function CalendarioSanitarioView({
     setAgendaExtra((prev) => ({ ...prev, hora: '', potrero_sector: '' }));
   }
 
+  function handleOpenEditUnified(item) {
+    if (!item) return;
+    const isTarea =
+      item.originTable === 'tareas_campo' ||
+      item.source === 'tarea' ||
+      /^tar(ea)?-/i.test(String(item.id || ''));
+    const rawId = item.originalId ?? item.rawId ?? item.raw?.id ?? item.id;
+    const cleanId =
+      typeof rawId === 'string'
+        ? rawId.replace(/^(tarea-|tar-|sanidad-|san-|evento-|ev-|cal-|prov-)/i, '')
+        : rawId;
+    const finalId = /^\d+$/.test(String(cleanId)) ? Number(cleanId) : cleanId;
+
+    const txt = `${item.tipo || ''} ${item.title || ''} ${item.observaciones || ''}`.toLowerCase();
+    const isSanidadReal =
+      !isTarea &&
+      item.source === 'sanidad' &&
+      !/tarea|mantenimiento|proveedor|vencimiento|pago|gasoil|compra/i.test(txt);
+
+    const detectedMode = isSanidadReal
+      ? 'sanidad'
+      : /compra|insumo/i.test(txt)
+        ? 'compra'
+        : /proveedor|entrega|visita/i.test(txt)
+          ? 'proveedor'
+          : /gesti[oó]n|vencimiento|pago|admin/i.test(txt)
+            ? 'gestion'
+            : 'tarea';
+
+    setAgendaMode(detectedMode);
+    setAgendaBatchItems([]);
+    setAgendaExtra({
+      hora: '',
+      responsable: ['Juan', 'Luis', 'Alex', 'Admin', 'Abuelo'].includes(item.raw?.responsable || item.rodeo)
+        ? (item.raw?.responsable || item.rodeo)
+        : 'Admin',
+      prioridad: item.raw?.prioridad || 'Normal',
+      proveedor_contratista: '',
+      showProveedor: false,
+      potrero_sector: item.raw?.potrero_numero ? `Potrero ${item.raw.potrero_numero}` : '',
+      lugar: 'Casco / Galpón',
+    });
+    setNewEvento({
+      tipo: item.raw?.tipo || item.tipo || 'Vacunación',
+      nombre_protocolo: item.title || item.raw?.nombre_protocolo || item.raw?.titulo || '',
+      producto_sugerido: item.raw?.producto_sugerido || item.producto || '',
+      categoria_destino: item.raw?.categoria_destino || item.categoria || 'Rodeo General',
+      rodeo_aplicado: item.raw?.rodeo_aplicado || item.rodeo || 'Todos los rodeos de cría',
+      mes_epoca: item.raw?.mes_epoca || `${MESES[currentMonth]} ${currentYear}`,
+      fecha_programada: String(item.date || item.raw?.fecha_programada || item.raw?.fecha_limite || '').slice(0, 10),
+      dosis_via: item.raw?.dosis_via || item.dosis || '',
+      observaciones: item.observaciones || item.raw?.observaciones || '',
+    });
+    setEditingEvento({
+      id: finalId,
+      originTable: isTarea ? 'tareas_campo' : 'eventos_sanitarios',
+    });
+    setModalEventDetail(null);
+    setModalNewOpen(true);
+  }
+
   async function handleCreateEvento(e) {
     e.preventDefault();
     const currentItem = buildCurrentAgendaPayload();
+    if (editingEvento?.id && currentItem) {
+      setSaving(true);
+      try {
+        const targetTable = editingEvento.originTable || 'eventos_sanitarios';
+        if (targetTable === 'tareas_campo') {
+          const { error } = await supabase
+            .from('tareas_campo')
+            .update({
+              titulo: currentItem.nombre_protocolo,
+              fecha_limite: currentItem.fecha_programada || null,
+              responsable: agendaExtra.responsable || 'Admin',
+              prioridad: agendaExtra.prioridad || 'Normal',
+              observaciones: currentItem.observaciones || null,
+            })
+            .eq('id', editingEvento.id);
+          if (error) throw error;
+        } else {
+          const { _targetTable, ...evPayload } = currentItem;
+          const { error } = await supabase
+            .from('eventos_sanitarios')
+            .update(evPayload)
+            .eq('id', editingEvento.id);
+          if (error) throw error;
+        }
+        notify?.('Cambios guardados con éxito.', 'success');
+        setModalNewOpen(false);
+        setEditingEvento(null);
+        setAgendaBatchItems([]);
+        await onRefresh?.();
+      } catch (err) {
+        notify?.(`Error al guardar cambios: ${err.message}`, 'error');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const itemsToInsert = [...agendaBatchItems, ...(currentItem ? [currentItem] : [])];
     if (itemsToInsert.length === 0) {
       notify?.('Ingresá al menos un título o tarea para agendar.', 'error');
@@ -3972,9 +4069,7 @@ export default function CalendarioSanitarioView({
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditingEvento(modalEventDetail.raw);
-                      }}
+                      onClick={() => handleOpenEditUnified(modalEventDetail)}
                       className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     >
                       <Edit3 className="w-3.5 h-3.5 text-emerald-600" />
@@ -4215,7 +4310,9 @@ export default function CalendarioSanitarioView({
 
             <div className="px-6 py-4 flex items-start justify-between gap-4 border-b border-slate-100 shrink-0">
               <div>
-                <h3 className="text-base font-black text-slate-950">Agendar en Estancia San José</h3>
+                <h3 className="text-base font-black text-slate-950">
+                  {editingEvento?.id ? 'Editar en Estancia San José' : 'Agendar en Estancia San José'}
+                </h3>
                 <p className="text-[11px] text-slate-500">
                   Se sincroniza automáticamente entre Calendario y Cuaderno de Campo
                 </p>
@@ -4224,6 +4321,7 @@ export default function CalendarioSanitarioView({
                 type="button"
                 onClick={() => {
                   setModalNewOpen(false);
+                  setEditingEvento(null);
                   setAgendaBatchItems([]);
                 }}
                 aria-label="Cerrar"
@@ -4535,9 +4633,8 @@ export default function CalendarioSanitarioView({
       })()}
 
       {/* ========================================================================= */}
-      {/* MODAL 3: EDICIÓN COMPLETA DE PROTOCOLO EXISTENTE                         */}
-      {/* ========================================================================= */}
-      {editingEvento && (
+      {/* MODAL 3 unificado dentro de modalNewOpen (edición moderna) */}
+      {false && editingEvento && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveEditEvento}
