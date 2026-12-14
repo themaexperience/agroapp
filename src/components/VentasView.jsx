@@ -1122,65 +1122,93 @@ export default function VentasView({
         </div>
       </div>
 
-      {/* 4 KPIs Superiores con identidad semántica */}
+      {/* 4 KPIs Superiores — Estilo Furrow */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-gradient-to-br from-white to-emerald-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-emerald-600 shadow-xs">
-          <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
-            Ingresos Netos Totales
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-1">
-            USD ${Math.round(stats.netoUsd).toLocaleString('es-AR')}
-          </div>
-          <div className="text-xs font-bold text-slate-600 mt-0.5">
-            ARS ${Math.round(stats.netoArs).toLocaleString('es-AR')}
-          </div>
-        </div>
-
-        <div className="bg-gradient-to-br from-white to-slate-50/90 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-slate-700 shadow-xs">
-          <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
-            Cabezas Comercializadas
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
-            {stats.cabezas.toLocaleString('es-AR')} cab.
-          </div>
-          <div className="text-xs font-bold text-slate-600 mt-0.5">
-            En {stats.count} liquidaciones oficiales
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] relative overflow-hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
+                Ingresos Netos Totales
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-emerald-900 mt-1 tabular-nums tracking-tight">
+                USD ${Math.round(stats.netoUsd).toLocaleString('es-AR')}
+              </div>
+              <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
+                ARS ${Math.round(stats.netoArs).toLocaleString('es-AR')}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <DollarSign className="w-4 h-4" />
+            </div>
           </div>
         </div>
 
-        <div className="bg-gradient-to-br from-white to-sky-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-sky-600 shadow-xs">
-          <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
-            Kilos Totales Carne
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-sky-950 mt-1">
-            {Math.round(stats.kilos).toLocaleString('es-AR')} kg
-          </div>
-          <div className="text-xs font-bold text-slate-600 mt-0.5">
-            {stats.cabezasPesadas > 0 ? (
-              stats.cabezasSinKilos > 0 ? (
-                <span>
-                  Prom: <strong className="text-slate-900">{Math.round(stats.kilos / stats.cabezasPesadas).toLocaleString('es-AR')} kg/cab</strong> ({stats.cabezasPesadas.toLocaleString('es-AR')} pesadas · {stats.cabezasSinKilos.toLocaleString('es-AR')} al bulto)
-                </span>
-              ) : (
-                <span>
-                  Prom: <strong className="text-slate-900">{Math.round(stats.kilos / stats.cabezasPesadas).toLocaleString('es-AR')} kg/cab</strong>
-                </span>
-              )
-            ) : (
-              '0 kg/cab'
-            )}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-4 border-t-slate-700 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] relative overflow-hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
+                Cabezas Comercializadas
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums tracking-tight">
+                {stats.cabezas.toLocaleString('es-AR')} cab.
+              </div>
+              <div className="text-xs font-bold text-slate-600 mt-0.5">
+                En {stats.count} liquidaciones oficiales
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+              <Tag className="w-4 h-4" />
+            </div>
           </div>
         </div>
 
-        <div className="bg-gradient-to-br from-white to-amber-50/40 rounded-2xl p-4 border border-slate-200 border-t-4 border-t-amber-500 shadow-xs">
-          <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
-            Precio Promedio
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-4 border-t-sky-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] relative overflow-hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
+                Kilos Totales Carne
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-sky-950 mt-1 tabular-nums tracking-tight">
+                {Math.round(stats.kilos).toLocaleString('es-AR')} kg
+              </div>
+              <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
+                {stats.cabezasPesadas > 0 ? (
+                  stats.cabezasSinKilos > 0 ? (
+                    <span>
+                      Prom: <strong className="text-slate-900">{Math.round(stats.kilos / stats.cabezasPesadas).toLocaleString('es-AR')} kg/cab</strong> ({stats.cabezasPesadas.toLocaleString('es-AR')} pesadas · {stats.cabezasSinKilos.toLocaleString('es-AR')} al bulto)
+                    </span>
+                  ) : (
+                    <span>
+                      Prom: <strong className="text-slate-900">{Math.round(stats.kilos / stats.cabezasPesadas).toLocaleString('es-AR')} kg/cab</strong>
+                    </span>
+                  )
+                ) : (
+                  '0 kg/cab'
+                )}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
+              <Scale className="w-4 h-4" />
+            </div>
           </div>
-          <div className="text-xl sm:text-2xl font-black text-amber-950 mt-1">
-            ${stats.promKgArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/kg
-          </div>
-          <div className="text-xs font-bold text-slate-600 mt-0.5">
-            USD {stats.promKgUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / kg vivo
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-4 border-t-amber-500 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] relative overflow-hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
+                Precio Promedio
+              </div>
+              <div className="text-xl sm:text-2xl font-black text-amber-950 mt-1 tabular-nums tracking-tight">
+                ${stats.promKgArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/kg
+              </div>
+              <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
+                USD {stats.promKgUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / kg vivo
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </div>
           </div>
         </div>
       </div>

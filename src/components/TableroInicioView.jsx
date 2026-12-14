@@ -1220,7 +1220,7 @@ export default function TableroInicioView({
       {/* PANEL EJECUTIVO ACCIONABLE: PRÓXIMOS HITOS Y TAREAS (2 COLUMNAS AMPLIAS) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* CARD 1: PRÓXIMOS VENCIMIENTOS SANITARIOS & REPRODUCTIVOS */}
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-5 flex flex-col justify-between">
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] p-4 sm:p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -1348,7 +1348,9 @@ export default function TableroInicioView({
                     <div
                       key={t.id}
                       onClick={() => setQuickViewTarea(t)}
-                      className="p-2.5 rounded-xl border border-slate-100 hover:border-purple-300 bg-slate-50/70 hover:bg-white transition flex items-start gap-2.5 cursor-pointer group shadow-2xs"
+                      className={`p-2.5 rounded-xl border border-slate-200/80 border-l-4 ${
+                        isOverdue ? 'border-l-rose-500 bg-rose-50/30' : 'border-l-amber-500 bg-white'
+                      } hover:border-slate-300 transition flex items-start gap-2.5 cursor-pointer group shadow-2xs`}
                       title="Clic para abrir Ficha de Tarea sin salir del Inicio"
                     >
                       <button
