@@ -3149,242 +3149,298 @@ export default function SiembrasView({
       </div>
 
       {/* ================================================================= */}
-      {/* HOJA DE IMPRESIÓN LIMPIA (@media print)                           */}
+      {/* HOJA DE IMPRESIÓN DUAL EJECUTIVA (@media print · A4 Portrait)     */}
       {/* ================================================================= */}
       {fichaData && (
-        <div className="siembra-ficha-print-sheet p-4 text-slate-900">
-          <div className="border-b-2 border-emerald-900 pb-3 mb-4 flex items-end justify-between">
+        <div className="siembra-ficha-print-sheet p-2 text-slate-900 text-[11px] leading-snug">
+          <style>{`@media print { @page { size: A4 portrait; margin: 12mm; } }`}</style>
+
+          {/* Cabecera Institucional Limpia */}
+          <div className="border-b-2 border-emerald-800 pb-2.5 mb-3.5 flex items-start justify-between gap-4">
             <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest text-emerald-800">
-                Establecimiento San José · Agroganadera Rincón del Sur S.A.
+              <div className="text-[9.5px] font-bold uppercase tracking-widest text-emerald-800">
+                ESTABLECIMIENTO SAN JOSÉ · AGROGANADERA RINCÓN DEL SUR S.A.
               </div>
-              <h1 className="text-xl font-black text-slate-900 mt-0.5">
-                {fichaTab === 'presupuesto' && showMoney
-                  ? 'Presupuesto Invertido de Siembra'
-                  : 'Ficha Técnica Operativa de Siembra'}
+              <h1 className="text-lg font-black text-slate-950 mt-0.5">
+                {fichaData.modalidadAgronomica === 'Promoción'
+                  ? 'Orden de Promoción de Pastura / Verdeo'
+                  : 'Orden de Siembra & Presupuesto Agronómico'}
               </h1>
+              <div className="text-xs font-bold text-slate-800 mt-0.5">
+                {fichaData.siembra.cultivo_variedad}
+                {fichaData.siembra.variedad_hibrido ? ` (${fichaData.siembra.variedad_hibrido})` : ''}
+                {' · '}
+                {fichaData.tipoRecurso} · Estado: {fichaData.estadoNorm}
+              </div>
             </div>
-            <div className="text-right text-xs">
-              <div className="font-black text-slate-900">
-                {(fichaData.lotesAsignados || []).length > 1
-                  ? (fichaData.lotesAsignados || [])
-                      .map((l) => `P#${l.potrero_numero} (${l.hectareas_sembradas} ha)`)
-                      .join(' · ')
-                  : `Potrero #${fichaData.siembra.potrero_numero}${
-                      fichaData.potObj?.nombre ? ` · ${fichaData.potObj.nombre}` : ''
-                    }`}
+            <div className="text-right text-[10.5px] shrink-0">
+              <div className="font-black text-slate-950 text-xs">
+                Superficie Total: {fichaData.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
               </div>
               <div className="text-slate-600">
-                {fichaData.ha} ha · {fichaData.siembra.cultivo_variedad}
-                {fichaData.siembra.variedad_hibrido
-                  ? ` (${fichaData.siembra.variedad_hibrido})`
-                  : ''}{' '}
-                · {fichaData.estadoNorm} · {formatFechaAR(fichaData.siembra.fecha)}
+                Fecha: <strong>{formatFechaAR(fichaData.siembra.fecha)}</strong> · Campaña {fichaData.siembra.campana || '2026/2027'}
               </div>
+              {fichaData.contratistaEquipo && (
+                <div className="text-slate-600">
+                  Equipo / Contratista: <strong>{fichaData.contratistaEquipo}</strong>
+                </div>
+              )}
+              {showMoney && (
+                <div className="text-slate-500 text-[9.5px]">
+                  TC Referencia: ${tcDolar.toLocaleString('es-AR')} ARS/USD
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Impresión Pestaña 1: Ficha Técnica (0% precios) */}
-          {(!showMoney || fichaTab === 'tecnica') && (
-            <div className="space-y-4 text-xs">
-              <div>
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1.5">
-                  Receta Agronómica (Insumos a Aplicar)
-                </h2>
-                <table className="w-full border border-slate-300 text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
-                      <th className="py-1.5 px-2.5">Producto</th>
-                      <th className="py-1.5 px-2.5">Tipo</th>
-                      <th className="py-1.5 px-2.5 text-right">Dosis / ha</th>
-                      <th className="py-1.5 px-2.5 text-right">Total a Aplicar ({fichaData.ha} ha)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fichaData.insumos.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-3 text-center text-slate-500">
-                          Sin insumos registrados.
-                        </td>
-                      </tr>
-                    ) : (
-                      fichaData.insumos.map((ins, i) => (
-                        <tr key={i} className="border-b border-slate-200">
-                          <td className="py-1.5 px-2.5 font-bold">{ins.producto}</td>
-                          <td className="py-1.5 px-2.5">{ins.tipo}</td>
-                          <td className="py-1.5 px-2.5 text-right">
-                            {ins.dosis_ha} {ins.unidad}
-                          </td>
-                          <td className="py-1.5 px-2.5 text-right font-black">
-                            {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+          {/* Listado detallado de Potreros Asignados */}
+          <div className="mb-3.5 p-2 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-1.5">
+            <span className="text-[9.5px] font-black uppercase text-slate-600 mr-1">Potreros incluidos:</span>
+            {(fichaData.lotesAsignados || []).length > 0 ? (
+              (fichaData.lotesAsignados || []).map((l) => (
+                <span
+                  key={l.potrero_numero}
+                  className="px-2 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-bold text-slate-900"
+                >
+                  P#{l.potrero_numero} · {Number(l.hectareas_sembradas || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                </span>
+              ))
+            ) : (
+              <span className="px-2 py-0.5 rounded bg-white border border-slate-300 text-[10px] font-bold text-slate-900">
+                P#{fichaData.siembra.potrero_numero} · {fichaData.ha} ha
+              </span>
+            )}
+          </div>
 
-              {fichaData.caldo && (
-                <div className="p-3 border border-sky-400 bg-sky-50 rounded-lg">
-                  <div className="text-[10px] font-black uppercase text-sky-900 mb-0.5">
-                    Indicaciones de Caldo / Dilución y Orden de Mezcla
-                  </div>
-                  <div className="text-xs font-semibold text-slate-900 whitespace-pre-line">
-                    {fichaData.caldo}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1.5">
-                  Laboreos / Maquinaria
-                </h2>
-                <table className="w-full border border-slate-300 text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
-                      <th className="py-1.5 px-2.5">Labor / Pasada</th>
-                      <th className="py-1.5 px-2.5">Modalidad</th>
-                      <th className="py-1.5 px-2.5 text-right">Fecha</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fichaData.laboreos.length === 0 ? (
-                      <tr>
-                        <td colSpan={3} className="py-3 text-center text-slate-500">
-                          Sin laboreos registrados.
-                        </td>
-                      </tr>
-                    ) : (
-                      fichaData.laboreos.map((lb, i) => (
-                        <tr key={i} className="border-b border-slate-200">
-                          <td className="py-1.5 px-2.5 font-bold">{lb.labor}</td>
-                          <td className="py-1.5 px-2.5">{lb.modalidad}</td>
-                          <td className="py-1.5 px-2.5 text-right">
-                            {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {fichaData.notas && (
-                <div className="p-2.5 border border-slate-300 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">Notas de Campo</div>
-                  <div className="text-xs mt-0.5 whitespace-pre-line">{fichaData.notas}</div>
-                </div>
-              )}
+          {/* PARTE A — FICHA TÉCNICA OPERATIVA (GALPÓN Y CAMPO) */}
+          <div className="space-y-3 mb-4">
+            <div className="text-[10.5px] font-black uppercase tracking-wider text-emerald-900 border-b border-emerald-200 pb-1">
+              Parte A — Ficha Técnica Operativa (Galpón y Campo)
             </div>
-          )}
 
-          {/* Impresión Pestaña 2: Presupuesto Invertido (solo en Modo Gestión) */}
-          {showMoney && fichaTab === 'presupuesto' && (
-            <div className="space-y-4 text-xs">
-              <div className="grid grid-cols-3 gap-3">
-                <div className="p-3 border border-slate-300 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">
-                    Costo Insumos / ha
-                  </div>
-                  <div className="text-base font-black">{formatMoney(fichaData.insumosHa)}/ha</div>
-                  <div className="text-[11px] text-slate-600">
-                    Subtotal: {formatMoney(fichaData.totalInsumos)}
-                  </div>
-                </div>
-                <div className="p-3 border border-slate-300 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-600">
-                    Costo Laboreos / ha
-                  </div>
-                  <div className="text-base font-black">{formatMoney(fichaData.laboreosHa)}/ha</div>
-                  <div className="text-[11px] text-slate-600">
-                    Subtotal: {formatMoney(fichaData.totalLaboreos)}
-                  </div>
-                </div>
-                <div className="p-3 border-2 border-slate-900 rounded-lg">
-                  <div className="text-[10px] font-bold uppercase text-slate-700">
-                    Costo Total Implantación / ha
-                  </div>
-                  <div className="text-base font-black">{formatMoney(fichaData.totalHa)}/ha</div>
-                  <div className="text-[11px] font-bold">
-                    Total Invertido: {formatMoney(fichaData.totalInvertido)}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1">
-                  Desglose de Insumos
-                </h2>
-                <table className="w-full border border-slate-300 text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
-                      <th className="py-1.5 px-2">Producto</th>
-                      <th className="py-1.5 px-2">Tipo</th>
-                      <th className="py-1.5 px-2 text-right">Dosis/ha</th>
-                      <th className="py-1.5 px-2 text-right">Total Lote</th>
-                      <th className="py-1.5 px-2 text-right">Precio Unit.</th>
-                      <th className="py-1.5 px-2 text-right">Costo/ha</th>
-                      <th className="py-1.5 px-2 text-right">Subtotal</th>
+            <div>
+              <h2 className="text-[10px] font-black uppercase text-slate-700 mb-1">
+                Insumos a Retirar / Aplicar ({fichaData.ha} ha)
+              </h2>
+              <table className="w-full border border-slate-300 text-[10.5px]">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                    <th className="py-1 px-2">Producto</th>
+                    <th className="py-1 px-2">Tipo</th>
+                    <th className="py-1 px-2 text-right">Dosis / ha</th>
+                    <th className="py-1 px-2 text-right">Total Lote</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fichaData.insumos.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-2 text-center text-slate-500">
+                        Sin insumos registrados.
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {fichaData.insumos.map((ins, i) => (
+                  ) : (
+                    fichaData.insumos.map((ins, i) => (
                       <tr key={i} className="border-b border-slate-200">
-                        <td className="py-1.5 px-2 font-bold">{ins.producto}</td>
-                        <td className="py-1.5 px-2">{ins.tipo}</td>
-                        <td className="py-1.5 px-2 text-right">
+                        <td className="py-1 px-2 font-bold">{ins.producto}</td>
+                        <td className="py-1 px-2">{ins.tipo}</td>
+                        <td className="py-1 px-2 text-right">
                           {ins.dosis_ha} {ins.unidad}
                         </td>
-                        <td className="py-1.5 px-2 text-right">
+                        <td className="py-1 px-2 text-right font-black">
                           {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
                         </td>
-                        <td className="py-1.5 px-2 text-right">
-                          {formatMoney(ins.precio_unitario)}
-                        </td>
-                        <td className="py-1.5 px-2 text-right">{formatMoney(ins.costo_ha)}</td>
-                        <td className="py-1.5 px-2 text-right font-bold">
-                          {formatMoney(ins.subtotal)}
-                        </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {fichaData.caldo && (
+              <div className="p-2.5 border border-sky-400 bg-sky-50 rounded-lg">
+                <div className="text-[9.5px] font-black uppercase text-sky-900 mb-0.5">
+                  Indicaciones de Caldo / Dilución y Orden de Mezcla
+                </div>
+                <div className="text-[10.5px] font-semibold text-slate-900 whitespace-pre-line">
+                  {fichaData.caldo}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h2 className="text-[10px] font-black uppercase text-slate-700 mb-1">
+                Labores Operativas / Control en Campo
+              </h2>
+              <table className="w-full border border-slate-300 text-[10.5px]">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                    <th className="py-1 px-2">Labor / Pasada</th>
+                    <th className="py-1 px-2">Modalidad</th>
+                    <th className="py-1 px-2">Fecha</th>
+                    <th className="py-1 px-2 w-44">Check / Observación</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fichaData.laboreos.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-2 text-center text-slate-500">
+                        Sin labores registradas.
+                      </td>
+                    </tr>
+                  ) : (
+                    fichaData.laboreos.map((lb, i) => (
+                      <tr key={i} className="border-b border-slate-200">
+                        <td className="py-1 px-2 font-bold">{lb.labor}</td>
+                        <td className="py-1 px-2">{lb.modalidad}</td>
+                        <td className="py-1 px-2">{lb.fecha ? formatFechaAR(lb.fecha) : '-'}</td>
+                        <td className="py-1 px-2 text-slate-400">☐ ________________________</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* PARTE B — PRESUPUESTO E INVERSIÓN ECONÓMICA COMPLETA (USD y ARS) */}
+          {showMoney && (
+            <div className="space-y-3 mb-4 break-inside-avoid">
+              <div className="text-[10.5px] font-black uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
+                Parte B — Presupuesto e Inversión Económica Completa (USD / ARS)
               </div>
 
-              <div>
-                <h2 className="text-xs font-black uppercase tracking-wider text-slate-800 mb-1">
-                  Desglose de Laboreos / Maquinaria
-                </h2>
-                <table className="w-full border border-slate-300 text-xs">
-                  <thead>
-                    <tr className="bg-slate-100 border-b border-slate-300 text-left">
-                      <th className="py-1.5 px-2">Labor</th>
-                      <th className="py-1.5 px-2">Modalidad</th>
-                      <th className="py-1.5 px-2">Fecha</th>
-                      <th className="py-1.5 px-2 text-right">Costo/ha</th>
-                      <th className="py-1.5 px-2 text-right">Subtotal</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {fichaData.laboreos.map((lb, i) => (
-                      <tr key={i} className="border-b border-slate-200">
-                        <td className="py-1.5 px-2 font-bold">{lb.labor}</td>
-                        <td className="py-1.5 px-2">{lb.modalidad}</td>
-                        <td className="py-1.5 px-2">
-                          {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
-                        </td>
-                        <td className="py-1.5 px-2 text-right">{formatMoney(lb.costo_ha)}</td>
-                        <td className="py-1.5 px-2 text-right font-bold">
-                          {formatMoney(lb.subtotal)}
-                        </td>
+              {fichaData.insumos.length > 0 && (
+                <div>
+                  <h2 className="text-[10px] font-black uppercase text-slate-700 mb-1">
+                    Desglose Económico de Insumos
+                  </h2>
+                  <table className="w-full border border-slate-300 text-[10px] tabular-nums">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                        <th className="py-1 px-2">Producto</th>
+                        <th className="py-1 px-2 text-right">Cantidad Total</th>
+                        <th className="py-1 px-2 text-right">Precio Unit. USD</th>
+                        <th className="py-1 px-2 text-right">Costo/ha USD</th>
+                        <th className="py-1 px-2 text-right">Subtotal USD</th>
+                        <th className="py-1 px-2 text-right">Subtotal ARS</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {fichaData.insumos.map((ins, i) => (
+                        <tr key={i} className="border-b border-slate-200">
+                          <td className="py-1 px-2 font-bold">{ins.producto}</td>
+                          <td className="py-1 px-2 text-right">
+                            {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
+                          </td>
+                          <td className="py-1 px-2 text-right">
+                            USD {Number(ins.precio_unitario || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}
+                          </td>
+                          <td className="py-1 px-2 text-right">
+                            USD {Number(ins.costo_ha || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })}
+                          </td>
+                          <td className="py-1 px-2 text-right font-bold">
+                            USD {Math.round(Number(ins.subtotal || 0)).toLocaleString('es-AR')}
+                          </td>
+                          <td className="py-1 px-2 text-right">
+                            ${Math.round((Number(ins.subtotal) || 0) * tcDolar).toLocaleString('es-AR')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {fichaData.laboreos.length > 0 && (
+                <div>
+                  <h2 className="text-[10px] font-black uppercase text-slate-700 mb-1">
+                    Desglose Económico de Labores
+                  </h2>
+                  <table className="w-full border border-slate-300 text-[10px] tabular-nums">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-300 text-left">
+                        <th className="py-1 px-2">Labor</th>
+                        <th className="py-1 px-2">Modalidad</th>
+                        <th className="py-1 px-2 text-right">Costo/ha (USD / ARS)</th>
+                        <th className="py-1 px-2 text-right">Subtotal USD</th>
+                        <th className="py-1 px-2 text-right">Subtotal ARS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fichaData.laboreos.map((lb, i) => (
+                        <tr key={i} className="border-b border-slate-200">
+                          <td className="py-1 px-2 font-bold">{lb.labor}</td>
+                          <td className="py-1 px-2">{lb.modalidad}</td>
+                          <td className="py-1 px-2 text-right">
+                            USD {Number(lb.costo_ha || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })} ($
+                            {Math.round((Number(lb.costo_ha) || 0) * tcDolar).toLocaleString('es-AR')})
+                          </td>
+                          <td className="py-1 px-2 text-right font-bold">
+                            USD {Math.round(Number(lb.subtotal || 0)).toLocaleString('es-AR')}
+                          </td>
+                          <td className="py-1 px-2 text-right">
+                            ${Math.round((Number(lb.subtotal) || 0) * tcDolar).toLocaleString('es-AR')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Tarjeta Resumen de Costos Totales */}
+              <div className="grid grid-cols-3 gap-2.5 tabular-nums pt-1">
+                <div className="p-2.5 border border-slate-300 rounded-lg bg-slate-50/70">
+                  <div className="text-[9px] font-bold uppercase text-slate-600">Subtotal Insumos</div>
+                  <div className="text-xs font-black text-slate-900 mt-0.5">
+                    USD {Math.round(fichaData.totalInsumos).toLocaleString('es-AR')} (${Math.round(fichaData.totalInsumos * tcDolar).toLocaleString('es-AR')} ARS)
+                  </div>
+                  <div className="text-[9.5px] text-slate-600">
+                    USD {Number(fichaData.insumosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha (${Math.round((fichaData.insumosHa || 0) * tcDolar).toLocaleString('es-AR')}/ha)
+                  </div>
+                </div>
+                <div className="p-2.5 border border-slate-300 rounded-lg bg-slate-50/70">
+                  <div className="text-[9px] font-bold uppercase text-slate-600">Subtotal Labores</div>
+                  <div className="text-xs font-black text-slate-900 mt-0.5">
+                    USD {Math.round(fichaData.totalLaboreos).toLocaleString('es-AR')} (${Math.round(fichaData.totalLaboreos * tcDolar).toLocaleString('es-AR')} ARS)
+                  </div>
+                  <div className="text-[9.5px] text-slate-600">
+                    USD {Number(fichaData.laboreosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha (${Math.round((fichaData.laboreosHa || 0) * tcDolar).toLocaleString('es-AR')}/ha)
+                  </div>
+                </div>
+                <div className="p-2.5 border-2 border-slate-900 rounded-lg bg-white">
+                  <div className="text-[9px] font-black uppercase text-emerald-900">
+                    TOTAL INVERSIÓN DE LA ORDEN
+                  </div>
+                  <div className="text-sm font-black text-slate-950 mt-0.5">
+                    USD {Math.round(fichaData.totalInvertido).toLocaleString('es-AR')} · ${Math.round(fichaData.totalInvertido * tcDolar).toLocaleString('es-AR')} ARS
+                  </div>
+                  <div className="text-[9.5px] font-bold text-slate-700">
+                    USD {Number(fichaData.totalHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha (${Math.round((fichaData.totalHa || 0) * tcDolar).toLocaleString('es-AR')} ARS/ha)
+                  </div>
+                </div>
               </div>
             </div>
           )}
+
+          {/* Pie de Documento: Notas de Campo limpias + Firma/Control */}
+          {fichaData.notas && (
+            <div className="p-2.5 border border-slate-300 rounded-lg mb-4">
+              <div className="text-[9.5px] font-bold uppercase text-slate-600">Notas de Campo</div>
+              <div className="text-[10.5px] mt-0.5 whitespace-pre-line">{fichaData.notas}</div>
+            </div>
+          )}
+
+          <div className="pt-5 mt-4 border-t border-slate-300 grid grid-cols-2 gap-8 text-[10px] text-slate-600">
+            <div className="text-center">
+              <div className="border-b border-slate-400 mb-1 h-5" />
+              <div className="font-bold">Responsable de Campo / Contratista</div>
+            </div>
+            <div className="text-center">
+              <div className="border-b border-slate-400 mb-1 h-5" />
+              <div className="font-bold">V°B° Administración — Estancia San José</div>
+            </div>
+          </div>
         </div>
       )}
 

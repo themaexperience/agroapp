@@ -311,12 +311,12 @@ ${liveSnapshot}`;
 
   return (
     <>
-      {/* Botón flotante limpio en esquina inferior derecha */}
+      {/* Botón flotante limpio en esquina inferior derecha (oculto al imprimir) */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-[60] px-4 py-3 rounded-full bg-[#0B1915] hover:bg-emerald-950 text-white border border-emerald-500/40 shadow-xl flex items-center gap-2 text-xs font-extrabold cursor-pointer transition hover:scale-105 active:scale-95"
+          className="fixed bottom-5 right-5 z-[60] print:hidden px-4 py-3 rounded-full bg-[#0B1915] hover:bg-emerald-950 text-white border border-emerald-500/40 shadow-xl flex items-center gap-2 text-xs font-extrabold cursor-pointer transition hover:scale-105 active:scale-95"
           title="Abrir Copiloto IA de Estancia San José"
         >
           <Sparkles className="w-4 h-4 text-emerald-400" />
@@ -324,13 +324,13 @@ ${liveSnapshot}`;
         </button>
       )}
 
-      {/* Ventana de Chat (Compacta ↔ Pantalla Completa) */}
+      {/* Ventana de Chat (Compacta ↔ Pantalla Completa, oculta al imprimir) */}
       {open && (
         <div
           className={
             fullscreen
-              ? 'fixed inset-0 w-screen h-screen z-[80] bg-white flex flex-col'
-              : 'fixed bottom-5 right-5 z-[75] w-[400px] h-[540px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
+              ? 'fixed inset-0 w-screen h-screen z-[80] print:hidden bg-white flex flex-col'
+              : 'fixed bottom-5 right-5 z-[75] print:hidden w-[400px] h-[540px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
           }
         >
           {/* Cabecera */}
