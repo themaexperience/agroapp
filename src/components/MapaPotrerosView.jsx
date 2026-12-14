@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import MapaPanelInferior from './MapaPanelInferior.jsx';
+import { parseSiembraData } from '../utils/siembraUtils.js';
 import { LAS_FLORES_CENTER, parseGeoFileContent } from '../utils/geoParser';
 import { calcPermanenciaPotrero } from '../utils/pdfHelper';
 import { confirmAction } from './ConfirmDialog';
@@ -1573,33 +1574,9 @@ export default function MapaPotrerosView({
       return dateB - dateA;
     });
 
-    const extractLotes = (s) => {
-      try {
-        const obs = String(s.observaciones || '');
-        const m = obs.match(/__MULTI_POTRERO__:(\{.*?\})(?:\n|$)/);
-        if (m) {
-          const parsed = JSON.parse(m[1]);
-          if (Array.isArray(parsed.lotes_asignados) && parsed.lotes_asignados.length > 0) {
-            return parsed.lotes_asignados.map((l) => ({
-              potrero_numero: Number(l.potrero_numero),
-              hectareas_sembradas: Number(l.hectareas_sembradas) || 0,
-            }));
-          }
-        }
-      } catch {}
-      if (Number(s.potrero_numero)) {
-        return [
-          {
-            potrero_numero: Number(s.potrero_numero),
-            hectareas_sembradas: Number(s.ha_sembradas || s.hectareas || 0),
-          },
-        ];
-      }
-      return [];
-    };
-
     activas.forEach((s) => {
-      const lotes = extractLotes(s);
+      const parsedS = parseSiembraData(s, potreros);
+      const lotes = parsedS.lotesAsignados || [];
       const fechaMs = s.fecha ? new Date(`${String(s.fecha).slice(0, 10)}T00:00:00`).getTime() : NaN;
       const diasDesdeSiembra = !Number.isNaN(fechaMs)
         ? Math.max(0, Math.floor((hoyMs - fechaMs) / 86400000))
@@ -1623,7 +1600,7 @@ export default function MapaPotrerosView({
     });
 
     return { siembrasActivasMap: map, siembrasPorPotreroMap: listMap };
-  }, [siembras]);
+  }, [siembras, potreros]);
 
   const [infraGroupOpen, setInfraGroupOpen] = useState(true);
   const [pinningInfra, setPinningInfra] = useState(null);
@@ -1897,18 +1874,30 @@ export default function MapaPotrerosView({
     });
   }, [infraestructura, selectedPotrero, potreros]);
 
-  // Todas las siembras asociadas al potrero seleccionado (ordenadas de más reciente a más antigua)
+  // Todas las siembras asociadas al potrero seleccionado (incluye órdenes multi-potrero con sus hectáreas exactas)
   const siembrasEnPotreroSeleccionado = useMemo(() => {
     if (!selectedPotrero || !Array.isArray(siembras)) return [];
-    const list = siembras.filter(
-      (s) => Number(s.potrero_numero) === Number(selectedPotrero.numero)
-    );
+    const targetNum = Number(selectedPotrero.numero);
+    const list = [];
+    siembras.forEach((s) => {
+      const parsed = parseSiembraData(s, potreros);
+      const matchLote = (parsed.lotesAsignados || []).find(
+        (l) => Number(l.potrero_numero) === targetNum
+      );
+      if (matchLote) {
+        list.push({
+          ...s,
+          hectareas: matchLote.hectareas_sembradas || s.hectareas,
+          ha_sembradas: matchLote.hectareas_sembradas || s.ha_sembradas,
+        });
+      }
+    });
     return list.sort((a, b) => {
       const dateA = a.fecha ? new Date(a.fecha).getTime() : 0;
       const dateB = b.fecha ? new Date(b.fecha).getTime() : 0;
       return dateB - dateA;
     });
-  }, [selectedPotrero, siembras]);
+  }, [selectedPotrero, siembras, potreros]);
 
   // Siembras exclusivamente activas en el potrero
   const siembrasActivasEnPotrero = useMemo(() => {
