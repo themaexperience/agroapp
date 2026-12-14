@@ -51,6 +51,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import SimuladorEscenariosPanel from './SimuladorEscenariosPanel.jsx';
 import {
   formatFechaAR,
   getCampanaProductiva,
@@ -64,6 +65,7 @@ import {
   getGastoUsd,
   getSiembraCostoUsd,
   calcularMetricasVentas,
+  calcularPuntoEquilibrioGanadero,
   getMagPricesUSD,
   valuarRodeo,
 } from '../utils/valuationEngine';
@@ -1662,6 +1664,19 @@ Datos en vivo de San José:
 
         <button
           type="button"
+          onClick={() => setActiveSubTab('planificacion')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black transition flex items-center gap-2 cursor-pointer ${
+            activeSubTab === 'planificacion'
+              ? 'bg-emerald-950 text-emerald-300 shadow-md ring-1 ring-emerald-500/30'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+          }`}
+        >
+          <Sparkles className="w-4 h-4 text-emerald-500" />
+          <span>Planificación & Escenarios</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => {
             if (onOpenMesaIA) {
               onOpenMesaIA();
@@ -2409,6 +2424,55 @@ Datos en vivo de San José:
       {/* ==================================================================== */}
       {/* SOLAPA 2: COSTOS & EFICIENCIA GANADERA                               */}
       {/* ==================================================================== */}
+      {activeSubTab === 'planificacion' && (() => {
+        const tc = resolveDolarVenta(dolarRef);
+        const gastosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0);
+        const siembrasUsd = (laboresSiembras || []).reduce((acc, l) => acc + getSiembraCostoUsd(l, tc), 0);
+        const gastoTotalUsd = gastosUsd + siembrasUsd;
+        const gastoTotalArs = gastoTotalUsd * tc;
+        const metV = calcularMetricasVentas(ventas || [], tc);
+        const pe = calcularPuntoEquilibrioGanadero({
+          gastoTotalArs,
+          gastoTotalUsd,
+          ingresosNetosVentasArs: metV.ingresosNetosArs,
+          ingresosNetosVentasUsd: metV.ingresosNetosUsd,
+          cabezasVendidas: metV.cabezasTotales,
+          kilosVendidos: metV.kilosTotales,
+          dolarVenta: tc,
+        });
+        const totalHa = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
+        const totalCab = (rodeos || []).reduce(
+          (acc, r) =>
+            acc +
+            (Number(r.vacas) || 0) +
+            (Number(r.terneros) || 0) +
+            (Number(r.toros_padres) || 0) +
+            (Number(r.toritos) || 0) +
+            (Number(r.vacas_cut) || 0) +
+            (Number(r.vaquillonas_reposicion) || 0),
+          0
+        ) || 1996;
+        const vacasTot = (rodeos || []).reduce((acc, r) => acc + (Number(r.vacas) || 0), 0) || 978;
+
+        return (
+          <SimuladorEscenariosPanel
+            resumenFinanciero={{
+              gastoTotalUsd,
+              gastoTotalArs,
+              ingresosVentasUsd: metV.ingresosNetosUsd,
+              ingresosVentasArs: metV.ingresosNetosArs,
+              cabezasVendidas: metV.cabezasTotales,
+              puntoEquilibrio: pe,
+            }}
+            totalCabezasActivas={totalCab}
+            vacasActivas={vacasTot}
+            totalHectareas={totalHa}
+            dolarRef={tc}
+            notify={notify}
+          />
+        );
+      })()}
+
       {activeSubTab === 'costos_eficiencia' && (
         <div className="space-y-6">
           <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-sm space-y-6 text-slate-900">
@@ -3161,6 +3225,55 @@ Datos en vivo de San José:
       {/* ==================================================================== */}
       {/* 2. CARGA Y DESCANSO FORRAJERO & RADIOGRAFÍA ECONÓMICA (COSTOS)       */}
       {/* ==================================================================== */}
+      {activeSubTab === 'planificacion' && (() => {
+        const tc = resolveDolarVenta(dolarRef);
+        const gastosUsd = (gastos || []).reduce((acc, g) => acc + getGastoUsd(g, tc), 0);
+        const siembrasUsd = (laboresSiembras || []).reduce((acc, l) => acc + getSiembraCostoUsd(l, tc), 0);
+        const gastoTotalUsd = gastosUsd + siembrasUsd;
+        const gastoTotalArs = gastoTotalUsd * tc;
+        const metV = calcularMetricasVentas(ventas || [], tc);
+        const pe = calcularPuntoEquilibrioGanadero({
+          gastoTotalArs,
+          gastoTotalUsd,
+          ingresosNetosVentasArs: metV.ingresosNetosArs,
+          ingresosNetosVentasUsd: metV.ingresosNetosUsd,
+          cabezasVendidas: metV.cabezasTotales,
+          kilosVendidos: metV.kilosTotales,
+          dolarVenta: tc,
+        });
+        const totalHa = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
+        const totalCab = (rodeos || []).reduce(
+          (acc, r) =>
+            acc +
+            (Number(r.vacas) || 0) +
+            (Number(r.terneros) || 0) +
+            (Number(r.toros_padres) || 0) +
+            (Number(r.toritos) || 0) +
+            (Number(r.vacas_cut) || 0) +
+            (Number(r.vaquillonas_reposicion) || 0),
+          0
+        ) || 1996;
+        const vacasTot = (rodeos || []).reduce((acc, r) => acc + (Number(r.vacas) || 0), 0) || 978;
+
+        return (
+          <SimuladorEscenariosPanel
+            resumenFinanciero={{
+              gastoTotalUsd,
+              gastoTotalArs,
+              ingresosVentasUsd: metV.ingresosNetosUsd,
+              ingresosVentasArs: metV.ingresosNetosArs,
+              cabezasVendidas: metV.cabezasTotales,
+              puntoEquilibrio: pe,
+            }}
+            totalCabezasActivas={totalCab}
+            vacasActivas={vacasTot}
+            totalHectareas={totalHa}
+            dolarRef={tc}
+            notify={notify}
+          />
+        );
+      })()}
+
       {activeSubTab === 'costos_eficiencia' && (
         <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -52,7 +52,7 @@ import { confirmAction } from './ConfirmDialog.jsx';
 import GeminiBalanceContableModal from './GeminiBalanceContableModal.jsx';
 import FacturaDetalleModal from './FacturaDetalleModal.jsx';
 import NumericInput from './NumericInput.jsx';
-import SimuladorEscenariosPanel from './SimuladorEscenariosPanel.jsx';
+import FormattedNumberInput from './ui/FormattedNumberInput.jsx';
 import { exportarListadoGastosPDF } from '../utils/pdfHelper.js';
 import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
 
@@ -1768,13 +1768,10 @@ export default function CostosFinanzasView({
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Peso promedio mix (kg/cab)
             </label>
-            <input
-              type="number"
-              min="50"
-              max="800"
-              step="5"
+            <FormattedNumberInput
               value={simPesoMixKg}
-              onChange={(e) => setSimPesoMixKg(e.target.value)}
+              onChange={(val) => setSimPesoMixKg(val)}
+              allowDecimals={false}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
             />
             <p className="text-[11px] text-slate-500 mt-1">
@@ -1788,12 +1785,10 @@ export default function CostosFinanzasView({
             <label className="block text-xs font-bold text-slate-700 mb-1.5">
               Precio neto estimado ($/kg)
             </label>
-            <input
-              type="number"
-              min="100"
-              step="100"
+            <FormattedNumberInput
               value={simPrecioNetoKgArs}
-              onChange={(e) => setSimPrecioNetoKgArs(e.target.value)}
+              onChange={(val) => setSimPrecioNetoKgArs(val)}
+              allowDecimals={false}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
             />
             <p className="text-[11px] text-slate-500 mt-1">
@@ -1896,18 +1891,6 @@ export default function CostosFinanzasView({
           >
             <Sprout className="w-4 h-4" />
             5. Siembras ({laboresPeriodo.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('simulador')}
-            className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
-              subTab === 'simulador'
-                ? 'bg-emerald-950 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-950'
-            }`}
-          >
-            <Sparkles className="w-4 h-4" />
-            6. Simulador & Plan
           </button>
         </div>
 
@@ -3547,20 +3530,6 @@ export default function CostosFinanzasView({
         </div>
       )}
 
-      {/* ==================================================================== */}
-      {/* SUB-TAB 6: SIMULADOR DE ESCENARIOS & PLANIFICACIÓN (CORTO / LARGO PLAZO) */}
-      {/* ==================================================================== */}
-      {subTab === 'simulador' && (
-        <SimuladorEscenariosPanel
-          resumenFinanciero={resumenFinanciero}
-          totalCabezasActivas={totalCabezasActivas}
-          vacasActivas={calcResumenRodeosOficial(rodeos).vacas || 978}
-          totalHectareas={totalHectareas}
-          dolarRef={tcDefault}
-          notify={notify}
-        />
-      )}
-
       {/* Modal Tipo Comprobante / Factura Oficial Editable (Sprint L) */}
       {showFacturaModal && selectedGastoDetalle && (
         <FacturaDetalleModal
@@ -3717,27 +3686,21 @@ export default function CostosFinanzasView({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Monto *</label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    step="any"
+                  <FormattedNumberInput
                     value={capitalForm.monto}
-                    onChange={(e) => setCapitalForm((prev) => ({ ...prev, monto: e.target.value }))}
+                    onChange={(val) => setCapitalForm((prev) => ({ ...prev, monto: val }))}
                     placeholder="0"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Dólar Ref.</label>
-                  <input
-                    type="number"
-                    min="100"
-                    step="1"
+                  <FormattedNumberInput
                     value={capitalForm.cotizacion_usd}
-                    onChange={(e) =>
-                      setCapitalForm((prev) => ({ ...prev, cotizacion_usd: e.target.value }))
+                    onChange={(val) =>
+                      setCapitalForm((prev) => ({ ...prev, cotizacion_usd: val }))
                     }
+                    allowDecimals={false}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
                   />
                 </div>
