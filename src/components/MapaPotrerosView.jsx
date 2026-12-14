@@ -7071,7 +7071,7 @@ async function handleSaveSidePanel(e) {
             <button
               type="button"
               onClick={() => handleFitFieldBounds()}
-              className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-200 flex items-center gap-1.5 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium border border-slate-300 flex items-center gap-1.5 transition cursor-pointer"
               title="Ajustar zoom al total de los 34 potreros del campo (Vista General)"
             >
               <Target className="w-3.5 h-3.5 text-emerald-700" />
@@ -7091,10 +7091,10 @@ async function handleSaveSidePanel(e) {
                   'info'
                 );
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
                 dragMarkersEnabled
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                  ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
               }`}
               title="Permite arrastrar y soltar marcadores en el mapa para corregir su GPS"
             >
@@ -7108,13 +7108,13 @@ async function handleSaveSidePanel(e) {
                 setMapToolMode(mapToolMode === 'add_alerta' ? 'explore' : 'add_alerta');
                 setClickedCoords(null);
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
                 mapToolMode === 'add_alerta'
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                  ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
               }`}
             >
-              <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+              <StickyNote className={`w-3.5 h-3.5 ${mapToolMode === 'add_alerta' ? 'text-white' : 'text-amber-700'}`} />
               + Post-it
             </button>
 
@@ -7126,16 +7126,16 @@ async function handleSaveSidePanel(e) {
                   setShowQuickMarkMenu(!showQuickMarkMenu);
                   if (mapToolMode !== 'explore') setMapToolMode('explore');
                 }}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
                   quickMarkType
-                    ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                    ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
                 }`}
                 title="Colocar manualmente en el satélite: Tranquera, Tranquerón, Bebida o Monte"
               >
-                <Plus className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <Plus className={`w-3.5 h-3.5 shrink-0 ${quickMarkType ? 'text-white' : 'text-emerald-700'}`} />
                 <span>{quickMarkType ? `Marcando: ${quickMarkType === 'Monte / Sombra' ? 'Monte' : quickMarkType}` : '+ Marcar'}</span>
-                <span className="text-[10px] text-slate-400">▾</span>
+                <span className={`text-[10px] ${quickMarkType ? 'text-emerald-200' : 'text-slate-500'}`}>▾</span>
               </button>
 
               {showQuickMarkMenu && (
@@ -7199,31 +7199,50 @@ async function handleSaveSidePanel(e) {
                 setMapToolMode(mapToolMode === 'draw_camino' ? 'explore' : 'draw_camino');
                 setDrawingPoints([]);
               }}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
                 mapToolMode === 'draw_camino'
-                  ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                  ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
               }`}
             >
-              <Route className="w-3.5 h-3.5 text-emerald-700" />
+              <Route className={`w-3.5 h-3.5 ${mapToolMode === 'draw_camino' ? 'text-white' : 'text-emerald-700'}`} />
               Trazar Camino
             </button>
 
             <button
               type="button"
               onClick={() => onOpenCuadrilla && onOpenCuadrilla()}
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200/80 text-amber-950 border border-amber-400 transition cursor-pointer"
               title="Planificar día de cuadrilla y ruta óptima"
             >
-              <Truck className="w-3.5 h-3.5 text-amber-600" />
-              Cuadrilla
+              <Truck className="w-3.5 h-3.5 text-amber-800" />
+              Armar Cuadrilla
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLayersVisible((prev) => ({
+                  ...prev,
+                  etiquetas_marcadores: !(prev.etiquetas_marcadores ?? true),
+                }))
+              }
+              className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                Boolean(layersVisible.etiquetas_marcadores ?? true)
+                  ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
+              }`}
+              title="Activar o desactivar nombres de marcadores"
+            >
+              <Tags className="w-3.5 h-3.5" />
+              <span>{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres ON' : 'Nombres OFF'}</span>
             </button>
 
             {/* Botón de Ampliar Mapa / Pantalla Completa */}
             <button
               type="button"
               onClick={handleToggleExpand}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold border border-slate-900 flex items-center gap-1.5 transition shrink-0 whitespace-nowrap cursor-pointer"
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold border border-slate-900 flex items-center gap-1.5 transition shrink-0 whitespace-nowrap cursor-pointer"
               title={isExpanded ? 'Cerrar mapa ampliado (Esc)' : 'Ampliar mapa a pantalla completa'}
             >
               {isExpanded ? (
