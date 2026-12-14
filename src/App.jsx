@@ -2005,7 +2005,7 @@ export default function App() {
               />
               {isOnline ? 'Online' : 'Offline'}
             </span>
-            <span className="font-semibold text-slate-400 tracking-tight">v3.3 · Prod</span>
+            <span className="font-semibold text-slate-400 tracking-tight">v3.4 · Prod</span>
           </div>
         </div>
       </aside>

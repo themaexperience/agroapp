@@ -1,21 +1,134 @@
-import React from 'react';
-import { resolveDolarVenta } from '../utils/valuationEngine.js';
+import React, { useMemo } from 'react';
+import {
+  resolveDolarVenta,
+  getGastoUsd,
+  getSiembraCostoUsd,
+  calcularMetricasVentas,
+  calcularPuntoEquilibrioGanadero,
+} from '../utils/valuationEngine.js';
+
+const MESES_CAMPANA_DEF = [
+  { m: 9, label: 'Sep', pesoEstacional: 1.15, nota: 'Sanidad / Siembras' },
+  { m: 10, label: 'Oct', pesoEstacional: 1.1, nota: 'Pre-servicio / Siembras' },
+  { m: 11, label: 'Nov', pesoEstacional: 1.0, nota: 'Estructura / Servicio' },
+  { m: 12, label: 'Dic', pesoEstacional: 1.0, nota: 'Estructura / Verano' },
+  { m: 1, label: 'Ene', pesoEstacional: 0.9, nota: 'Estructura' },
+  { m: 2, label: 'Feb', pesoEstacional: 0.9, nota: 'Estructura / Reservas' },
+  { m: 3, label: 'Mar', pesoEstacional: 1.15, nota: 'Verdeos / Destete' },
+  { m: 4, label: 'Abr', pesoEstacional: 1.1, nota: 'Verdeos / Sanidad' },
+  { m: 5, label: 'May', pesoEstacional: 1.0, nota: 'Tacto / Sanidad' },
+  { m: 6, label: 'Jun', pesoEstacional: 0.9, nota: 'Invierno / Estructura' },
+  { m: 7, label: 'Jul', pesoEstacional: 0.9, nota: 'Invierno / Parición' },
+  { m: 8, label: 'Ago', pesoEstacional: 0.9, nota: 'Cierre Ejercicio' },
+];
 
 export default function CostosMargenesPanel({
   resumenEficiencia,
   campanaEficiencia = '2026/2027',
   dolarRef = 1600,
+  gastos = [],
+  laboresSiembras = [],
+  ventas = [],
+  fechaOperacion = '',
 }) {
   const tcRef = resolveDolarVenta(dolarRef);
+
+  const flujo12Meses = useMemo(() => {
+    const startYear = parseInt(String(campanaEficiencia || '2026/2027').split('/')[0], 10) || 2026;
+    const hoyStr = fechaOperacion || new Date().toISOString().slice(0, 10);
+    const hoyYm = hoyStr.slice(0, 7);
+
+    const byYm = {};
+    (gastos || []).forEach((g) => {
+      if (!g.fecha) return;
+      const ym = String(g.fecha).slice(0, 7);
+      byYm[ym] = (byYm[ym] || 0) + getGastoUsd(g, tcRef);
+    });
+    (laboresSiembras || []).forEach((l) => {
+      if (!l.fecha) return;
+      const ym = String(l.fecha).slice(0, 7);
+      byYm[ym] = (byYm[ym] || 0) + getSiembraCostoUsd(l, tcRef);
+    });
+
+    const mesesBase = MESES_CAMPANA_DEF.map((def) => {
+      const yr = def.m >= 9 ? startYear : startYear + 1;
+      const ym = `${yr}-${String(def.m).padStart(2, '0')}`;
+      const realUsd = Math.round((byYm[ym] || 0) * 100) / 100;
+      const isCerradoOActual = ym <= hoyYm;
+      return {
+        ...def,
+        yr,
+        ym,
+        realUsd,
+        isCerradoOActual,
+      };
+    });
+
+    const mesesTranscurridos = mesesBase.filter((m) => m.isCerradoOActual);
+    const totalEjecutadoUsd = mesesTranscurridos.reduce((acc, m) => acc + m.realUsd, 0);
+    const mesesConDato = mesesTranscurridos.filter((m) => m.realUsd > 0).length;
+    const divisor = Math.max(1, mesesConDato || mesesTranscurridos.length);
+    const promedioMensualUsd = totalEjecutadoUsd > 0
+      ? totalEjecutadoUsd / divisor
+      : (resumenEficiencia?.costoTotalActual || 0) / Math.max(1, mesesTranscurridos.length || 1);
+
+    const meses = mesesBase.map((m) => {
+      const montoUsd = m.isCerradoOActual
+        ? m.realUsd
+        : Math.round(promedioMensualUsd * m.pesoEstacional);
+      return {
+        ...m,
+        montoUsd,
+        montoArs: Math.round(montoUsd * tcRef),
+      };
+    });
+
+    const totalProyectado12mUsd = meses.reduce((acc, m) => acc + m.montoUsd, 0);
+    const maxMesUsd = Math.max(1, ...meses.map((m) => m.montoUsd));
+
+    return {
+      meses,
+      totalEjecutadoUsd:
+        totalEjecutadoUsd > 0 ? totalEjecutadoUsd : resumenEficiencia?.costoTotalActual || 0,
+      totalProyectado12mUsd,
+      mesesCerradosCount: mesesTranscurridos.length,
+      maxMesUsd,
+    };
+  }, [campanaEficiencia, gastos, laboresSiembras, tcRef, fechaOperacion, resumenEficiencia]);
+
+  const metricasFinancieras = useMemo(() => {
+    const metV = calcularMetricasVentas(ventas || [], tcRef);
+    const gastoAcumUsd = flujo12Meses.totalEjecutadoUsd;
+    const gastoAcumArs = Math.round(gastoAcumUsd * tcRef);
+    const proy12mUsd = flujo12Meses.totalProyectado12mUsd;
+    const proy12mArs = Math.round(proy12mUsd * tcRef);
+    const margenNetoUsd = metV.ingresosNetosUsd - gastoAcumUsd;
+    const margenNetoArs = Math.round(margenNetoUsd * tcRef);
+    const pe = calcularPuntoEquilibrioGanadero({
+      gastoTotalArs: gastoAcumArs,
+      gastoTotalUsd: gastoAcumUsd,
+      ingresosNetosVentasArs: metV.ingresosNetosArs,
+      ingresosNetosVentasUsd: metV.ingresosNetosUsd,
+      cabezasVendidas: metV.cabezasTotales,
+      kilosVendidos: metV.kilosTotales,
+      dolarVenta: tcRef,
+    });
+    return {
+      gastoAcumUsd,
+      gastoAcumArs,
+      proy12mUsd,
+      proy12mArs,
+      ingresosUsd: metV.ingresosNetosUsd,
+      margenNetoUsd,
+      margenNetoArs,
+      equilibrioCab: pe.cabezasPuntoEquilibrio || 0,
+    };
+  }, [ventas, tcRef, flujo12Meses]);
+
   const costoCabUsd = resumenEficiencia?.costoPorCabAno || 0;
   const costoCabArs = Math.round(costoCabUsd * tcRef);
   const costoKgUsd = resumenEficiencia?.costoPorKg || 0;
   const costoKgArs = Math.round(costoKgUsd * tcRef);
-  const precioKgUsd = resumenEficiencia?.precioPromedioVentaUsdKg || 0;
-  const precioKgArs = Math.round(precioKgUsd * tcRef);
-  const margenKgArs = precioKgArs - costoKgArs;
-  const margenHaUsd = resumenEficiencia?.margenBrutoHaUtil || 0;
-  const margenHaArs = Math.round(margenHaUsd * tcRef);
 
   const rubrosActivos = (resumenEficiencia?.rubrosComparativa || []).filter(
     (r) => (Number(r.actual) || 0) > 0
@@ -25,56 +138,126 @@ export default function CostosMargenesPanel({
 
   return (
     <div className="space-y-5">
-      {/* 3 TARJETAS KPI LIMPIAS CON DOBLE MONEDA (ARS + USD) */}
+      {/* 3 TARJETAS ECONÓMICAS LIMPIAS (ARS + USD) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1 tabular-nums">
+        {/* 1. Gasto Acumulado vs Proyección Anualizada 12M */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Costo Operativo por Cabeza
+            Gasto Acumulado vs. Proyección 12M
+          </div>
+          <div className="text-2xl font-black text-slate-950 tracking-tight">
+            ${metricasFinancieras.gastoAcumArs.toLocaleString('es-AR')}{' '}
+            <span className="text-xs font-bold text-slate-500">ARS</span>
+          </div>
+          <div className="text-xs font-bold text-slate-700">
+            Ejecutado: USD {Math.round(metricasFinancieras.gastoAcumUsd).toLocaleString('es-AR')}
+          </div>
+          <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-amber-800">
+            Proy. 12 meses: USD {Math.round(metricasFinancieras.proy12mUsd).toLocaleString('es-AR')} ($
+            {metricasFinancieras.proy12mArs.toLocaleString('es-AR')})
+          </div>
+        </div>
+
+        {/* 2. Costo Operativo por Cabeza/Año y Costo por Kilo Producido */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            Costo Operativo / Cabeza &amp; Kilo
           </div>
           <div className="text-2xl font-black text-slate-950 tracking-tight">
             ${costoCabArs.toLocaleString('es-AR')}{' '}
             <span className="text-xs font-bold text-slate-500">/cab/año</span>
           </div>
-          <div className="text-xs font-bold text-emerald-700">
-            USD {costoCabUsd.toFixed(1)}/cab · {Math.round(resumenEficiencia?.equivTerneroKg || 0)} kg ternero equiv.
+          <div className="text-xs font-bold text-sky-800">
+            USD {costoCabUsd.toFixed(1)}/cab/año · {Math.round(resumenEficiencia?.equivTerneroKg || 0)} kg ternero equiv.
+          </div>
+          <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-slate-700">
+            Costo por kg producido: ${costoKgArs.toLocaleString('es-AR')}/kg (USD {costoKgUsd.toFixed(2)}/kg)
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1 tabular-nums">
+        {/* 3. Margen Neto Operativo y Equilibrio en Cabezas */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Costo vs. Precio por Kilo
-          </div>
-          <div className="text-2xl font-black text-slate-950 tracking-tight">
-            ${costoKgArs.toLocaleString('es-AR')}{' '}
-            <span className="text-xs font-bold text-slate-500">vs</span> $
-            {precioKgArs.toLocaleString('es-AR')}
-            <span className="text-xs font-bold text-slate-500"> /kg</span>
-          </div>
-          <div
-            className={`text-xs font-bold ${
-              margenKgArs >= 0 ? 'text-emerald-700' : 'text-rose-700'
-            }`}
-          >
-            Margen: {margenKgArs >= 0 ? '+' : '-'}${Math.abs(margenKgArs).toLocaleString('es-AR')}/kg (USD{' '}
-            {precioKgUsd.toFixed(2)}/kg)
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1 tabular-nums">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Resultado Neto por Hectárea Útil
+            Margen Neto Operativo &amp; Equilibrio
           </div>
           <div
             className={`text-2xl font-black tracking-tight ${
-              margenHaUsd >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              metricasFinancieras.margenNetoUsd >= 0 ? 'text-emerald-700' : 'text-rose-700'
             }`}
           >
-            {margenHaArs >= 0 ? '+' : '-'}${Math.abs(margenHaArs).toLocaleString('es-AR')}{' '}
-            <span className="text-xs font-bold text-slate-500">/ha</span>
+            {metricasFinancieras.margenNetoArs >= 0 ? '+' : '-'}$
+            {Math.abs(metricasFinancieras.margenNetoArs).toLocaleString('es-AR')}{' '}
+            <span className="text-xs font-bold text-slate-500">ARS</span>
           </div>
-          <div className="text-xs font-bold text-slate-600">
-            {margenHaUsd >= 0 ? '+' : '-'}USD {Math.abs(margenHaUsd).toFixed(1)}/ha sobre 1.653 ha útiles
+          <div className="text-xs font-bold text-slate-700">
+            {metricasFinancieras.margenNetoUsd >= 0 ? '+' : '-'}USD{' '}
+            {Math.abs(Math.round(metricasFinancieras.margenNetoUsd)).toLocaleString('es-AR')} (Ventas − Gastos)
           </div>
+          <div className="pt-1.5 border-t border-slate-100 text-[11px] font-bold text-emerald-800">
+            Punto de Equilibrio: ~{metricasFinancieras.equilibrioCab.toLocaleString('es-AR')} cabezas/año
+          </div>
+        </div>
+      </div>
+
+      {/* BLOQUE PROTAGONISTA: FLUJO DE GASTOS EJECUTADOS & PROYECCIÓN A 12 MESES (SEP -> AGO) */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-950">
+              Flujo de Gastos Ejecutados &amp; Proyección a 12 Meses ({campanaEficiencia})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Meses cerrados con gasto real vs. meses proyectados según ritmo mensual y estacionalidad de rubros.
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] font-bold">
+            <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Real ({flujo12Meses.mesesCerradosCount}m)
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-slate-600">
+              <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 border border-dashed border-slate-500" /> Proyectado
+            </span>
+          </div>
+        </div>
+
+        {/* Gráfico de barras limpias 12 meses */}
+        <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 items-end h-40 pt-4 px-1 tabular-nums">
+          {flujo12Meses.meses.map((m) => {
+            const pctH = Math.max(8, Math.round((m.montoUsd / flujo12Meses.maxMesUsd) * 100));
+            return (
+              <div key={m.ym} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                <span className="text-[9.5px] font-bold text-slate-600">
+                  {m.montoUsd >= 1000
+                    ? `${(m.montoUsd / 1000).toFixed(1)}k`
+                    : Math.round(m.montoUsd)}
+                </span>
+                <div className="w-full flex-1 flex items-end justify-center">
+                  <div
+                    className={`w-full max-w-[28px] rounded-t-lg transition-all ${
+                      m.isCerradoOActual
+                        ? 'bg-emerald-700 hover:bg-emerald-800'
+                        : 'bg-slate-200 border border-dashed border-slate-400 hover:bg-slate-300'
+                    }`}
+                    style={{ height: `${pctH}%` }}
+                    title={`${m.label} ${m.yr} (${m.isCerradoOActual ? 'Real' : 'Proyectado'}): USD ${Math.round(m.montoUsd).toLocaleString('es-AR')} · ${m.nota}`}
+                  />
+                </div>
+                <span className="text-[10px] font-extrabold text-slate-700">{m.label}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+          <span className="font-semibold text-slate-600">
+            Total Proyectado 12 Meses (Sep → Ago):
+          </span>
+          <span className="font-black text-slate-950">
+            ${metricasFinancieras.proy12mArs.toLocaleString('es-AR')} ARS{' '}
+            <span className="text-emerald-800">
+              (USD {Math.round(metricasFinancieras.proy12mUsd).toLocaleString('es-AR')})
+            </span>
+          </span>
         </div>
       </div>
 
@@ -83,10 +266,10 @@ export default function CostosMargenesPanel({
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-extrabold text-slate-950">
-              Estructura de Costos por Rubro — Campaña {campanaEficiencia}
+              Distribución de Costos por Rubro — Campaña {campanaEficiencia}
             </h3>
             <p className="text-xs text-slate-500">
-              Desglose real del ejercicio en ARS y USD con participación porcentual.
+              Desglose real ejecutado del ejercicio en ARS y USD con participación porcentual.
             </p>
           </div>
           <span className="text-xs font-bold text-slate-700 tabular-nums shrink-0">
@@ -99,9 +282,9 @@ export default function CostosMargenesPanel({
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
                 <th className="py-3 px-5">Rubro</th>
-                <th className="py-3 px-4 text-right">Total ARS</th>
-                <th className="py-3 px-4 text-right">Total USD</th>
-                <th className="py-3 px-5 text-right w-48">Participación (%)</th>
+                <th className="py-3 px-4 text-right">Ejecutado ARS</th>
+                <th className="py-3 px-4 text-right">Ejecutado USD</th>
+                <th className="py-3 px-5 text-right w-48">% del Total</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

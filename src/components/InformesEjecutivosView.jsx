@@ -2336,6 +2336,10 @@ Datos en vivo de San José:
           resumenEficiencia={resumenEficiencia}
           campanaEficiencia={campanaEficiencia}
           dolarRef={dolarRef}
+          gastos={effectiveGastos}
+          laboresSiembras={laboresSiembras}
+          ventas={effectiveVentas}
+          fechaOperacion={fechaOperacion}
         />
       )}
 
@@ -2360,10 +2364,144 @@ Datos en vivo de San José:
       )}
 
       {/* ==================================================================== */}
-      {/* 2. CARGA Y DESCANSO FORRAJERO & RADIOGRAFÍA ECONÓMICA (COSTOS)       */}
+      {/* 2. EFICIENCIA PRODUCTIVA: CRUCE FORRAJERO (EV + SIEMBRAS), TAREAS,   */}
+      {/*    CARGA Y DESCANSO DE POTREROS Y BENCHMARK DE RODEOS                */}
       {/* ==================================================================== */}
-      {activeSubTab === 'costos_eficiencia' && (
+      {activeSubTab === 'dinamica_stock' && (
         <div className="space-y-6">
+          {(() => {
+            // Cruce Forrajero: EV totales vs Receptividad estimada (Siembras activas + Campo Natural útil)
+            const siembrasActivasList = (laboresSiembras || []).filter(
+              (s) => !(s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true)
+            );
+            const haSembradasActivas = siembrasActivasList.reduce(
+              (acc, s) => acc + (Number(s.ha_sembradas || s.hectareas || s.superficie_ha) || 0),
+              0
+            );
+            const evTotales = (benchmarkRodeos || []).reduce((acc, r) => acc + (Number(r.ev) || 0), 0);
+            const totalCabActivas = (benchmarkRodeos || []).reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+            const haTotalesCampo = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
+            const haUtiles = 1653;
+            const haCampoNaturalUtil = Math.max(0, haUtiles - haSembradasActivas);
+            const receptividadEv = Math.round((haSembradasActivas * 1.45 + haCampoNaturalUtil * 0.78) * 10) / 10;
+            const evPorHaUtil = haUtiles > 0 ? evTotales / haUtiles : 0;
+            const cabPorHaTotal = haTotalesCampo > 0 ? totalCabActivas / haTotalesCampo : 0;
+            const pctUsoReceptividad = receptividadEv > 0 ? Math.min(130, Math.round((evTotales / receptividadEv) * 100)) : 0;
+
+            // Cumplimiento Operativo por Rubro (Cuaderno de Campo)
+            const rubrosMap = {
+              'Campo & Mantenimiento': { total: 0, comp: 0 },
+              'Sanidad & Reprod.': { total: 0, comp: 0 },
+              Compras: { total: 0, comp: 0 },
+              Gestión: { total: 0, comp: 0 },
+            };
+            (tareas || []).forEach((t) => {
+              const txt = `${t.observaciones || ''} ${t.categoria || ''} ${t.titulo || ''}`.toLowerCase();
+              let bucket = 'Campo & Mantenimiento';
+              if (txt.includes('lista de compras') || txt.includes('compra')) bucket = 'Compras';
+              else if (txt.includes('gestión') || txt.includes('decision') || txt.includes('reunion')) bucket = 'Gestión';
+              else if (txt.includes('sanidad') || txt.includes('vacun') || txt.includes('tacto') || txt.includes('veterin')) bucket = 'Sanidad & Reprod.';
+              rubrosMap[bucket].total += 1;
+              if (t.completada || t.estado === 'completada') rubrosMap[bucket].comp += 1;
+            });
+            const rubrosTareas = Object.entries(rubrosMap).map(([label, st]) => ({
+              label,
+              ...st,
+              pct: st.total > 0 ? Math.round((st.comp / st.total) * 100) : 0,
+            }));
+
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Tarjeta 1: Cruce Forrajero (EV + Siembras + Carga Soportada) */}
+                <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-emerald-600 p-5 shadow-sm space-y-3 tabular-nums">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-950">
+                        Cruce Forrajero: EV, Siembras &amp; Carga Soportada
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Demanda animal actual vs. receptividad con verdeos/pasturas implantadas.
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-black border ${
+                        pctUsoReceptividad > 100
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}
+                    >
+                      {pctUsoReceptividad}% uso
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">EV Totales</div>
+                      <div className="text-lg font-black text-slate-950 mt-0.5">
+                        {evTotales.toLocaleString('es-AR', { maximumFractionDigits: 1 })}
+                      </div>
+                      <div className="text-[10px] text-slate-500">{evPorHaUtil.toFixed(2)} EV/ha útil</div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                      <div className="text-[10px] font-bold uppercase text-emerald-800">Receptividad Est.</div>
+                      <div className="text-lg font-black text-emerald-900 mt-0.5">
+                        {receptividadEv.toLocaleString('es-AR', { maximumFractionDigits: 1 })} EV
+                      </div>
+                      <div className="text-[10px] text-emerald-800">
+                        {cabPorHaTotal.toFixed(2)} cab/ha GIS
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-sky-50/60 border border-sky-200/80">
+                      <div className="text-[10px] font-bold uppercase text-sky-800">Siembras Activas</div>
+                      <div className="text-lg font-black text-sky-900 mt-0.5">
+                        {haSembradasActivas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                      </div>
+                      <div className="text-[10px] text-sky-800">{siembrasActivasList.length} lotes activos</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tarjeta 2: Cumplimiento Operativo por Rubro (Cuaderno de Campo) */}
+                <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-sky-600 p-5 shadow-sm space-y-3 tabular-nums">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-950">
+                        Cumplimiento Operativo por Rubro
+                      </h3>
+                      <p className="text-[11px] text-slate-500">
+                        Ejecución real de tareas completadas vs. totales del Cuaderno de Campo.
+                      </p>
+                    </div>
+                    <span className="text-xs font-bold text-slate-700">
+                      {(tareas || []).filter((t) => t.completada || t.estado === 'completada').length} /{' '}
+                      {(tareas || []).length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {rubrosTareas.map((rt) => (
+                      <div key={rt.label} className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-slate-800">{rt.label}</span>
+                          <span className="font-bold text-slate-700">
+                            {rt.comp} / {rt.total}{' '}
+                            <span className="text-emerald-700">({rt.pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full bg-sky-600 rounded-full"
+                            style={{ width: `${Math.max(rt.pct, rt.comp > 0 ? 4 : 0)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Gráfico Comparativo EV/ha vs Receptividad Objetivo */}
         <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-sm space-y-4">
