@@ -1926,130 +1926,83 @@ export default function App() {
           </div>
         </div>
 
-        {/* BLOQUE INFERIOR: OPERACIÓN & CONFIGURACIÓN */}
-        <div className="p-3 border-t border-white/10 space-y-2.5 bg-black/20 shrink-0">
-          {/* Tarjeta de Métricas GIS (visible en pantallas con espacio) */}
-          <div className="hidden xl:block p-2.5 rounded-xl bg-white/5 border border-white/10 space-y-1 text-xs text-slate-200">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-400 font-medium">Superficie GIS</span>
-              <span className="font-extrabold text-white">
-                {kpis.haCargadas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-400 font-medium">Rodeos Activos</span>
-              <span className="font-semibold text-white tabular-nums">
-                {kpis.haciendaActiva} cab. ({kpis.cargaGlobal} cab/ha)
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-400 font-medium">Infraestructura</span>
-              <span className="font-semibold text-emerald-400 tabular-nums">
-                {kpis.infraOperativa}/{kpis.totalInfra} Operativos
-              </span>
-            </div>
-          </div>
+        {/* FOOTER MINIMALISTA OSCURO */}
+        <div className="border-t border-white/10 py-3 px-3 space-y-2.5 bg-black/20 shrink-0">
+          {offlineQueueCount > 0 && (
+            <button
+              type="button"
+              onClick={handleSyncOfflineQueue}
+              disabled={isSyncingQueue}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition animate-pulse flex items-center justify-between cursor-pointer"
+              title="Hay registros pendientes de sincronizar con Supabase. Clic para sincronizar ahora."
+            >
+              <span>{offlineQueueCount} pendientes</span>
+              <span className="text-[10px] font-black uppercase">Sincronizar</span>
+            </button>
+          )}
 
-          <div className="space-y-1.5 pt-0.5">
-            {/* Estado de Conexión / Sincronización */}
-            <div className="w-full">
-              {offlineQueueCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleSyncOfflineQueue}
-                  disabled={isSyncingQueue}
-                  className="w-full py-1.5 px-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold shadow-2xs transition animate-pulse flex items-center justify-between cursor-pointer"
-                  title="Hay registros pendientes de sincronizar con Supabase. Clic para sincronizar ahora."
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-amber-900 animate-ping" />
-                    <span>{offlineQueueCount} pendientes</span>
-                  </span>
-                  <span className="bg-amber-950/15 text-[10px] px-1.5 py-0.5 rounded font-black">Sincronizar</span>
-                </button>
-              ) : isOnline ? (
-                <div className="py-1 px-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium flex items-center justify-between shadow-2xs">
-                  <span className="flex items-center gap-1.5">
-                    <Wifi className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span className="font-bold">Online</span>
-                  </span>
-                  <span className="text-[10px] text-emerald-700/80 font-semibold">Sincronizado</span>
-                </div>
-              ) : (
-                <div className="py-1 px-2.5 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold flex items-center justify-between shadow-2xs animate-pulse">
-                  <span className="flex items-center gap-1.5">
-                    <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                    <span>Modo Offline</span>
-                  </span>
-                  <span className="text-[10px] text-amber-800 font-semibold">Local</span>
-                </div>
-              )}
-            </div>
+          {deferredInstallPrompt && !isStandalone && (
+            <button
+              type="button"
+              onClick={handleInstallApp}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
+              title="Instalar Establecimiento San José en tu pantalla de inicio"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>Instalar App</span>
+            </button>
+          )}
 
-            {/* Utilidades discretas: Respaldos & Sandbox */}
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowSnapshotsModal(true)}
-                className="py-1.5 px-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-950 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
-                title="Puntos de Restauración y Respaldos en Supabase"
-              >
-                <Shield className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span>Respaldos</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleSandbox}
-                className={`py-1.5 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer ${
-                  isSandboxMode
-                    ? 'bg-amber-500 text-amber-950 border-amber-600'
-                    : 'bg-white hover:bg-amber-50 text-slate-700 border-slate-200'
-                }`}
-                title={
-                  isSandboxMode
-                    ? 'Modo Sandbox Activo: Clic para volver a producción.'
-                    : 'Activar Modo Sandbox para probar cambios sin alterar Supabase.'
-                }
-              >
-                <FlaskConical className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                <span>{isSandboxMode ? 'Sandbox ON' : 'Sandbox'}</span>
-              </button>
-            </div>
-
-            {/* PWA Instalación nativa si está disponible */}
-            {deferredInstallPrompt && !isStandalone && (
-              <button
-                type="button"
-                onClick={handleInstallApp}
-                className="w-full py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-emerald-800 to-emerald-700 hover:from-emerald-700 text-white text-xs font-bold shadow-2xs transition flex items-center justify-center gap-1.5 cursor-pointer"
-                title="Instalar Establecimiento San José en tu pantalla de inicio"
-              >
-                <Download className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>Instalar Aplicación</span>
-              </button>
-            )}
-
-            {/* Info Base de Datos y Versión */}
-            <div className="flex items-center justify-between px-1 text-[10px] text-slate-600 font-medium">
-              <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
-                <Database className="w-3 h-3" />
-                Supabase
-              </span>
-              <span className="font-semibold text-slate-500" title="Versión y Sprint de la aplicación">
-                {APP_VERSION_LABEL.split('—')[0].trim()}
-              </span>
-            </div>
-
-            {/* Botón Salir / Cerrar Sesión */}
+          {/* Fila 1: Utilidades discretas en 3 columnas */}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowSnapshotsModal(true)}
+              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              title="Puntos de Restauración y Respaldos en Supabase"
+            >
+              <Shield className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="truncate">Respaldos</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleSandbox}
+              className={`text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                isSandboxMode
+                  ? 'bg-amber-400 text-slate-950 font-bold'
+                  : 'bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white'
+              }`}
+              title={
+                isSandboxMode
+                  ? 'Modo Sandbox Activo: Clic para volver a producción.'
+                  : 'Activar Modo Sandbox para probar cambios sin alterar Supabase.'
+              }
+            >
+              <FlaskConical className="w-3 h-3 text-amber-400 shrink-0" />
+              <span className="truncate">{isSandboxMode ? 'ON' : 'Sandbox'}</span>
+            </button>
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full py-1.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 text-xs font-bold flex items-center justify-center gap-2 transition-colors duration-150 shadow-2xs cursor-pointer"
+              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-rose-300 text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer"
               title={`Cerrar sesión (${session?.user?.email || 'usuario'})`}
             >
-              <LogOut className="w-3.5 h-3.5 text-slate-400 group-hover:text-red-600" />
-              <span>Salir</span>
+              <LogOut className="w-3 h-3 shrink-0" />
+              <span className="truncate">Salir</span>
             </button>
+          </div>
+
+          {/* Fila 2: Estado de Sincronización y Versión Oficial v3.0 */}
+          <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+            <span className="inline-flex items-center font-medium">
+              <span
+                className={`w-2 h-2 rounded-full inline-block mr-1.5 ${
+                  isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                }`}
+              />
+              {isOnline ? 'Online' : 'Offline'}
+            </span>
+            <span className="font-semibold text-slate-400 tracking-tight">v3.0 · Prod</span>
           </div>
         </div>
       </aside>
