@@ -521,6 +521,8 @@ export default function SiembrasView({
     let haPasturas = 0;
     let haEstivales = 0;
     let haInviernoPerennes = 0;
+    let haSiembrasMod = 0;
+    let haPromocionesMod = 0;
     let haEnPastoreo = 0;
     let haEnCrecimiento = 0;
     let haPlanificadas = 0;
@@ -558,6 +560,9 @@ export default function SiembrasView({
         /sorgo|ma[ií]z|moha|soja|girasol/i.test(`${s.cultivo_variedad || ''} ${s.variedad_hibrido || ''}`);
       if (esEstival) haEstivales += ha;
       else haInviernoPerennes += ha;
+
+      if (meta.modalidad_agronomica === 'Promoción') haPromocionesMod += ha;
+      else haSiembrasMod += ha;
 
       if (porEstado[est] !== undefined) porEstado[est] += 1;
 
@@ -648,6 +653,8 @@ export default function SiembrasView({
       haPasturas,
       haEstivales,
       haInviernoPerennes,
+      haSiembrasMod,
+      haPromocionesMod,
       haEnPastoreo,
       haEnCrecimiento,
       loteMasProximoPastoreo,
@@ -749,15 +756,18 @@ export default function SiembrasView({
     });
   }
 
-  function resetFormNuevaSiembra() {
+  function resetFormNuevaSiembra(modalidad = 'Siembra') {
     clearNuevaSiembraDraft();
+    const esProm = modalidad === 'Promoción';
     const emptyForm = {
       id: null,
       potrero_numero: '',
       ha_sembradas: 0,
       lotes_asignados: [],
-      tipo_recurso: 'Verdeo Anual',
-      cultivo_variedad: '',
+      tipo_recurso: esProm ? 'Pastura Perenne' : 'Verdeo Anual',
+      modalidad_agronomica: esProm ? 'Promoción' : 'Siembra',
+      dias_clausura: esProm ? 45 : '',
+      cultivo_variedad: esProm ? 'Promoción Raigrás Naturalizado' : '',
       variedad_hibrido: '',
       fecha: todayIso,
       ventana_desde: '',
@@ -778,7 +788,12 @@ export default function SiembrasView({
   }
 
   function openNewDrawer() {
-    resetFormNuevaSiembra();
+    resetFormNuevaSiembra('Siembra');
+    setDrawerOpen(true);
+  }
+
+  function openNewPromocionDrawer() {
+    resetFormNuevaSiembra('Promoción');
     setDrawerOpen(true);
   }
 
@@ -1825,6 +1840,15 @@ export default function SiembrasView({
 
             <button
               type="button"
+              onClick={openNewPromocionDrawer}
+              className="px-3.5 py-2 rounded-xl bg-lime-50 hover:bg-lime-100 text-lime-950 border border-lime-300 font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition active:scale-95 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-lime-700" />
+              <span>🌿 Nueva Promoción / Manejo</span>
+            </button>
+
+            <button
+              type="button"
               onClick={openNewDrawer}
               className="px-4 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
             >
@@ -1961,7 +1985,7 @@ export default function SiembrasView({
                     />
                   </div>
                   <div className="text-[10px] text-slate-500 tabular-nums">
-                    Ejec: {ejecutadoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Plan: {kpis.haPlanificadas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Saldo: <strong className="text-slate-700">{saldoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>
+                    Siembras: {kpis.haSiembrasMod.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Promociones: {kpis.haPromocionesMod.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Saldo: <strong className="text-slate-700">{saldoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>
                   </div>
                 </div>
               );
@@ -2088,25 +2112,31 @@ export default function SiembrasView({
           <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
               type="button"
-              onClick={() => setSubVistaSiembras('activas')}
+              onClick={() => {
+                setSubVistaSiembras('activas');
+                if (estadoFilter === 'Planificada') setEstadoFilter('TODOS');
+              }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                 subVistaSiembras === 'activas'
                   ? 'bg-emerald-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🌱 Órdenes Activas / Sembradas
+              🌱 Ejecutadas / En Curso
             </button>
             <button
               type="button"
-              onClick={() => setSubVistaSiembras('planificacion')}
+              onClick={() => {
+                setSubVistaSiembras('planificacion');
+                setEstadoFilter('TODOS');
+              }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
                 subVistaSiembras === 'planificacion'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>🗓️ Planificación Próximas Siembras</span>
+              <span>🗓️ Planificación de Campaña</span>
               <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-black">
                 {kpis.planificadasCount}
               </span>
@@ -2149,22 +2179,24 @@ export default function SiembrasView({
             ))}
           </select>
 
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
-            {['TODOS', ...ESTADOS_CICLO].map((est) => (
-              <button
-                key={est}
-                type="button"
-                onClick={() => setEstadoFilter(est)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
-                  estadoFilter === est
-                    ? 'bg-emerald-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {est === 'TODOS' ? 'Todos' : est}
-              </button>
-            ))}
-          </div>
+          {subVistaSiembras === 'activas' && (
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
+              {['TODOS', ...ESTADOS_CICLO.filter((e) => e !== 'Planificada')].map((est) => (
+                <button
+                  key={est}
+                  type="button"
+                  onClick={() => setEstadoFilter(est)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
+                    estadoFilter === est
+                      ? 'bg-emerald-900 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {est === 'TODOS' ? 'Todos' : est}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* 4. LISTADO PRINCIPAL DE SIEMBRAS (Clic en tarjeta abre Ficha de Siembra) */}
@@ -2184,7 +2216,7 @@ export default function SiembrasView({
             .filter((s) => {
               const estNorm = normalizarEstadoSiembra(s.estado);
               if (subVistaSiembras === 'planificacion') return estNorm === 'Planificada';
-              return true;
+              return estNorm !== 'Planificada';
             })
             .map((s) => {
               const multiMeta = parseMultiPotreroMeta(s, potreros);
@@ -2317,7 +2349,7 @@ export default function SiembrasView({
                           className="px-2.5 py-1 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black cursor-pointer transition shadow-2xs"
                           title="Activar lote planificado y pasarlo a Orden Sembrada"
                         >
-                          ▶ Activar / Pasar a Siembra
+                          ▶ Ejecutar / Pasar a Curso
                         </button>
                       )}
                       <select

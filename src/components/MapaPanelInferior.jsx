@@ -364,9 +364,14 @@ export default function MapaPanelInferior({
                                         <div key={sb.id || sIdx} className="leading-snug">
                                           <div className="font-bold text-emerald-900 flex items-center gap-1.5 flex-wrap">
                                             <span>
-                                              🌱 {sb.cultivo}
+                                              {sb.modalidad === 'Promoción' ? '🌿' : '🌱'} {sb.cultivo}
                                               {sb.variedad ? ` (${sb.variedad})` : ''}
                                             </span>
+                                            {sb.modalidad === 'Promoción' && (
+                                              <span className="px-1.5 py-0.2 rounded bg-lime-50 border border-lime-300 text-[9.5px] font-extrabold text-lime-900">
+                                                Promoción
+                                              </span>
+                                            )}
                                             {sb.haSembradas > 0 && (
                                               <span className="px-1.5 py-0.2 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-black text-emerald-800 tabular-nums">
                                                 {sb.haSembradas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
