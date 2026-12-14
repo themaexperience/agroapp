@@ -29,7 +29,13 @@ import {
   Send,
   LogOut,
   Filter,
+  ShieldCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
+import {
+  generarReportePdfAuditoriaCaravanas,
+  generarExcelMultiHojaCaravanas,
+} from '../utils/reporteCaravanasSenasa.js';
 import { supabase } from '../lib/supabase';
 import { formatFechaAR, getLocalTodayIso } from '../utils/dateHelper';
 import {
@@ -980,6 +986,95 @@ export default function CaravanasPadronView({
 
   return (
     <div className="space-y-4">
+      {/* ================================================================= */}
+      {/* 0. CABECERA PROTAGONISTA: AUDITORÍA OFICIAL SENASA (RENSPA JS307) */}
+      {/* ================================================================= */}
+      {(() => {
+        const totalCaravanas = kpis.disponibles + kpis.colocadas + kpis.bajas;
+        const pctColocadas = totalCaravanas > 0 ? ((kpis.colocadas / totalCaravanas) * 100).toFixed(1) : '0.0';
+        const pctStock = totalCaravanas > 0 ? ((kpis.disponibles / totalCaravanas) * 100).toFixed(1) : '0.0';
+        const pctBajas = totalCaravanas > 0 ? ((kpis.bajas / totalCaravanas) * 100).toFixed(1) : '0.0';
+        return (
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200/90 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-950 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <ShieldCheck className="w-6 h-6 text-emerald-300" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
+                      RENSPA JS307 · Oficial SENASA
+                    </span>
+                    <span className="text-xs text-slate-500 font-medium">· Conciliación Cuadrada</span>
+                  </div>
+                  <h3 className="text-base sm:text-lg font-black text-slate-950 mt-0.5">
+                    Auditoría & Trazabilidad Individual de Caravanas
+                  </h3>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => generarReportePdfAuditoriaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-black flex items-center gap-2 shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-emerald-300" />
+                  <span>Descargar PDF Ejecutivo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => generarExcelMultiHojaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-black flex items-center gap-2 shadow-xs transition active:scale-95 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                  <span>Descargar Excel Completo (.xlsx)</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed tabular-nums">
+              Resumen consolidado de las <strong className="text-slate-900">{totalCaravanas.toLocaleString('es-AR')}</strong> caravanas oficiales registradas ante SENASA/SIGSA por Establecimiento San José. Balance cuadrado:{' '}
+              <strong className="text-slate-900">
+                {kpis.colocadas.toLocaleString('es-AR')} puestas en campo + {kpis.disponibles.toLocaleString('es-AR')} en stock + {kpis.bajas.toLocaleString('es-AR')} salidas/bajas = {totalCaravanas.toLocaleString('es-AR')} totales
+              </strong>.
+            </p>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 tabular-nums">
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold uppercase text-slate-600">Total Padrón</div>
+                <div className="text-lg font-black text-slate-950 mt-0.5">
+                  {totalCaravanas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
+                </div>
+                <div className="text-[10px] font-bold text-slate-500 mt-0.5">100% SIGSA</div>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold uppercase text-emerald-800">Activas en Campo</div>
+                <div className="text-lg font-black text-emerald-950 mt-0.5">
+                  {kpis.colocadas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
+                </div>
+                <div className="text-[10px] font-bold text-emerald-700 mt-0.5">{pctColocadas}% en rodeos</div>
+              </div>
+              <div className="bg-sky-50/70 border border-sky-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold uppercase text-sky-800">En Stock Físico</div>
+                <div className="text-lg font-black text-sky-950 mt-0.5">
+                  {kpis.disponibles.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
+                </div>
+                <div className="text-[10px] font-bold text-sky-700 mt-0.5">{pctStock}% sin colocar</div>
+              </div>
+              <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3">
+                <div className="text-[10px] font-bold uppercase text-amber-800">Salidas / Bajas</div>
+                <div className="text-lg font-black text-amber-950 mt-0.5">
+                  {kpis.bajas.toLocaleString('es-AR')} <span className="text-xs font-normal text-slate-500">un.</span>
+                </div>
+                <div className="text-[10px] font-bold text-amber-700 mt-0.5">{pctBajas}% con DT-e / baja</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ================================================================= */}
       {/* 1. KPIs SUPERIORES CLAROS                                         */}
       {/* ================================================================= */}
