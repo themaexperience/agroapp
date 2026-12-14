@@ -2584,7 +2584,7 @@ export default function SiembrasView({
                               <div className="flex items-center gap-1">
                                 <input
                                   type="number"
-                                  step="0.1"
+                                  step="any"
                                   min="0.1"
                                   max={lote.hectareas_totales_potrero || undefined}
                                   value={lote.hectareas_sembradas}

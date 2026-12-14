@@ -98,13 +98,16 @@ function parsePotrerosText(rawStr = '', potreros = []) {
           : haParcial
         : haTot;
 
+    const haSembClean = Number((haSemb || 0).toFixed(2));
+    const haTotClean = Number((haTot || haSemb || 0).toFixed(2));
+
     if (!lotes.some((l) => l.potrero_numero === pNum)) {
       lotes.push({
         potrero_id: potObj?.id ?? null,
         potrero_numero: pNum,
         potrero_nombre: potObj?.nombre || `Potrero ${pNum}`,
-        hectareas_sembradas: haSemb || 0,
-        hectareas_totales_potrero: haTot || haSemb || 0,
+        hectareas_sembradas: haSembClean,
+        hectareas_totales_potrero: haTotClean,
       });
     }
   });
