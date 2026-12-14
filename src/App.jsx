@@ -1577,9 +1577,9 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => navigateTab(item.id)}
-                        className={`w-full text-left px-3 py-2.5 rounded-xl transition flex items-center gap-2.5 border whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`w-full text-left px-3 py-2 rounded-xl transition flex items-center gap-2.5 border whitespace-nowrap shrink-0 cursor-pointer text-sm ${
                           isActive
-                            ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
+                            ? 'bg-emerald-950 text-white font-semibold border-emerald-950 shadow-xs'
                             : 'bg-white hover:bg-slate-50 text-slate-700 border-transparent hover:border-slate-200'
                         }`}
                       >
@@ -1905,9 +1905,9 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTab(item.id)}
-                    className={`w-full text-left px-3 py-2 rounded-xl transition-colors duration-150 flex items-center gap-2.5 border whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`w-full text-left px-3 py-2 rounded-xl transition-colors duration-150 flex items-center gap-2.5 border whitespace-nowrap shrink-0 cursor-pointer text-sm ${
                       isActive
-                        ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
+                        ? 'bg-emerald-950 text-white font-semibold border-emerald-950 shadow-xs'
                         : 'bg-transparent hover:bg-slate-100/90 text-slate-700 hover:text-slate-950 border-transparent'
                     }`}
                   >
