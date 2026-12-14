@@ -15,10 +15,10 @@ ESTADO: [Planificada | Sembrada | Emergida | En Pastoreo]
 CONTRATISTA: [Nombre del contratista o "Sembradora propia"]
 POTREROS: [Lista separada por coma. Si es superficie parcial indicar ": XX ha", ej: P9, P10: 25 ha, P13, P27]
 INSUMOS:
-- [Producto] | [dosis] [kg/ha | L/ha | cc/ha | bolsas/ha] | [precio unitario o "A definir"] [USD | ARS]
+- [Producto] | [Semilla | Fertilizante | Agroquímico/Coadyuvante] | [Dosis_por_ha] | [kg/ha | L/ha | bolsas/ha | cc/ha] | [Precio_Unitario] | [USD | ARS]
 CALDO: [Litros de agua/ha y orden de mezcla de productos]
 LABORES:
-- [Nombre de la labor] | [Propio | Contratista] | [costo por ha o "A definir"] [USD/ha | ARS/ha]
+- [Nombre_Labor] | [Propio | Contratista] | [YYYY-MM-DD] | [Costo_ha] [USD | ARS]
 NOTAS: [Observaciones operativas de campo]`;
 
 const PLANTILLA_BASE = `CULTIVO: Raigrás Anual
@@ -30,13 +30,13 @@ ESTADO: Planificada
 CONTRATISTA: Sembradora propia
 POTREROS: P9, P10: 25 ha, P13
 INSUMOS:
-- Semilla Raigrás | 25 kg/ha | 2.8 USD
-- Fosfato Diamónico | 60 kg/ha | 0.95 USD
-- Glifosato Full II | 2.5 L/ha | A definir
+- Semilla Raigrás | Semilla | 25 | kg/ha | 2.80 | USD
+- Fosfato Monoamónico 11-52-00 | Fertilizante | 50 | kg/ha | 1.11 | USD
+- Glifosato Full II | Agroquímico/Coadyuvante | 2.5 | L/ha | 4.50 | USD
 CALDO: 80 L agua/ha · Orden: corrector pH -> herbicida -> coadyuvante
 LABORES:
-- Pulverización | Propio | 12 USD/ha
-- Siembra Directa | Contratista | 42 USD/ha
+- Pulverización | Propio | 2026-03-10 | 12 USD
+- Siembra Directa | Contratista | 2026-03-15 | 42 USD
 NOTAS: Revisar humedad superficial antes de entrar.`;
 
 function safeParseJSON(rawText = '') {
@@ -150,32 +150,59 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
   const totalHa =
     Math.round(lotes.reduce((acc, l) => acc + (Number(l.hectareas_sembradas) || 0), 0) * 10) / 10;
 
+  const normalizeUnidad = (raw = '') => {
+    const u = String(raw || '').trim().toLowerCase();
+    if (/cc|ml/.test(u)) return 'cc/ha';
+    if (/bolsa/.test(u)) return 'bolsas/ha';
+    if (/unid/.test(u)) return 'unid/ha';
+    if (/\bl\b|l\/ha|litro/.test(u)) return 'L/ha';
+    return 'kg/ha';
+  };
+
+  const normalizeCategoria = (raw = '', prodName = '') => {
+    const s = `${raw} ${prodName}`.toLowerCase();
+    if (/semilla|raigras|avena|festuca|agropiro|maiz|sorgo|alfalfa|lotus|moha/.test(s)) return 'Semilla';
+    if (/fosfato|urea|fertiliz|pda|map|sps/.test(s)) return 'Fertilizante';
+    return 'Agroquímico/Coadyuvante';
+  };
+
   const insumos = insumosLines
     .map((ln) => {
       const segs = ln.split('|').map((s) => s.trim());
       const producto = segs[0] || '';
       if (!producto) return null;
-      const dosisSeg = segs[1] || '';
-      const dosis_ha = parseNumericSafe(dosisSeg);
-      let unidad = 'kg/ha';
-      if (/cc|ml/i.test(dosisSeg)) unidad = 'cc/ha';
-      else if (/bolsa/i.test(dosisSeg)) unidad = 'bolsas/ha';
-      else if (/\bl\b|l\/ha|litro/i.test(dosisSeg)) unidad = 'L/ha';
 
-      const precioSeg = segs[2] || '';
-      let precio_unitario = parseNumericSafe(precioSeg);
-      if (precio_unitario > 0 && /ars|\$/i.test(precioSeg) && !/usd/i.test(precioSeg) && tc > 0) {
+      let tipo = 'Agroquímico/Coadyuvante';
+      let dosis_ha = 0;
+      let unidad = 'kg/ha';
+      let precio_unitario = 0;
+      let moneda = 'USD';
+
+      if (segs.length >= 4) {
+        // Formato explícito 6 columnas: Producto | Categoria | Dosis_por_ha | Unidad | Precio_Unitario | Moneda
+        tipo = normalizeCategoria(segs[1] || '', producto);
+        dosis_ha = parseNumericSafe(segs[2] || '');
+        unidad = normalizeUnidad(segs[3] || segs[2] || '');
+        const precioSeg = segs[4] || '';
+        precio_unitario = parseNumericSafe(precioSeg);
+        const monedaSeg = segs[5] || precioSeg;
+        moneda = /ars|\$/i.test(monedaSeg) && !/usd/i.test(monedaSeg) ? 'ARS' : 'USD';
+      } else {
+        // Formato compacto 3 columnas: Producto | Dosis Unidad | Precio Moneda
+        const dosisSeg = segs[1] || '';
+        dosis_ha = parseNumericSafe(dosisSeg);
+        unidad = normalizeUnidad(dosisSeg);
+        const precioSeg = segs[2] || '';
+        precio_unitario = parseNumericSafe(precioSeg);
+        moneda = /ars|\$/i.test(precioSeg) && !/usd/i.test(precioSeg) ? 'ARS' : 'USD';
+        tipo = normalizeCategoria('', producto);
+      }
+
+      if (precio_unitario > 0 && moneda === 'ARS' && tc > 0) {
         precio_unitario = Math.round((precio_unitario / tc) * 100) / 100;
       }
 
-      const prodLow = producto.toLowerCase();
-      const tipo = /semilla|raigras|avena|festuca|agropiro|maiz|sorgo|alfalfa|lotus|moha/.test(prodLow)
-        ? 'Semilla'
-        : /fosfato|urea|fertiliz|pda|map|sps/.test(prodLow)
-        ? 'Fertilizante'
-        : 'Agroquímico/Coadyuvante';
-
-      return { producto, tipo, dosis_ha, unidad, precio_unitario };
+      return { producto, tipo, dosis_ha, unidad, precio_unitario, moneda };
     })
     .filter(Boolean);
 
@@ -184,13 +211,47 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
       const segs = ln.split('|').map((s) => s.trim());
       const labor = segs[0] || '';
       if (!labor) return null;
-      const modalidad = /contrat/i.test(segs[1] || '') ? 'Contratista' : 'Propio';
-      const costoSeg = segs[2] || segs[1] || '';
-      let costo_ha = parseNumericSafe(costoSeg);
-      if (costo_ha > 0 && /ars|\$/i.test(costoSeg) && !/usd/i.test(costoSeg) && tc > 0) {
+
+      let modalidad = 'Contratista';
+      let fecha = fields.FECHA || '';
+      let costo_ha = 0;
+      let moneda = 'USD';
+      let detalle = '';
+
+      const seg1IsNumeric = /^[\d.,\s$]+$/.test(segs[1] || '') && parseNumericSafe(segs[1] || '') > 0;
+
+      if (seg1IsNumeric) {
+        // Formato: Nombre_Labor | Costo_ha | Moneda | Detalle
+        costo_ha = parseNumericSafe(segs[1]);
+        moneda = /usd/i.test(segs[2] || '') ? 'USD' : 'ARS';
+        detalle = segs[3] || '';
+        modalidad = /propio|tractor|disco/i.test(`${labor} ${detalle}`) ? 'Propio' : 'Contratista';
+      } else if (segs.length >= 4 && /^\d{4}-\d{2}-\d{2}$/.test(segs[2] || '')) {
+        // Formato: Nombre_Labor | Modalidad | YYYY-MM-DD | Costo_ha [Moneda] | Detalle
+        modalidad = /propio|tractor/i.test(segs[1] || '') ? 'Propio' : 'Contratista';
+        fecha = segs[2];
+        const costoSeg = segs[3] || '';
+        costo_ha = parseNumericSafe(costoSeg);
+        const monHint = `${costoSeg} ${segs[4] || ''}`;
+        moneda = /usd/i.test(monHint)
+          ? 'USD'
+          : /ars|\$/i.test(monHint) || costo_ha > 500
+            ? 'ARS'
+            : 'USD';
+        detalle = segs[4] || '';
+      } else {
+        // Formato compacto: Nombre_Labor | Propio/Contratista | Costo_ha [USD/ARS]
+        modalidad = /contrat/i.test(segs[1] || '') ? 'Contratista' : 'Propio';
+        const costoSeg = segs[2] || segs[1] || '';
+        costo_ha = parseNumericSafe(costoSeg);
+        moneda = /ars|\$/i.test(costoSeg) && !/usd/i.test(costoSeg) ? 'ARS' : 'USD';
+      }
+
+      if (costo_ha > 0 && moneda === 'ARS' && tc > 0) {
         costo_ha = Math.round((costo_ha / tc) * 100) / 100;
       }
-      return { labor, modalidad, costo_ha };
+
+      return { labor, modalidad, fecha, costo_ha, moneda, detalle };
     })
     .filter(Boolean);
 
