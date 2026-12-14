@@ -121,6 +121,13 @@ export function parseSiembraData(siembra, potrerosList = []) {
       : Number(siembra?.ha_sembradas || siembra?.hectareas || 0);
 
   const tipoRecurso = multiObj?.tipo_recurso || siembra?.tipo_recurso || 'Verdeo Anual';
+  const modRaw =
+    multiObj?.modalidad_agronomica ||
+    siembra?.modalidad_agronomica ||
+    (/promoci[oó]n|regeneraci[oó]n/i.test(`${siembra?.cultivo_variedad || ''} ${obsRaw}`)
+      ? 'Promoción'
+      : 'Siembra');
+  const modalidadAgronomica = /promoci[oó]n/i.test(String(modRaw)) ? 'Promoción' : 'Siembra';
 
   return {
     lotesAsignados,
@@ -129,6 +136,8 @@ export function parseSiembraData(siembra, potrerosList = []) {
     superficie_total_ha: superficieTotalHa,
     tipoRecurso,
     tipo_recurso: tipoRecurso,
+    modalidadAgronomica,
+    modalidad_agronomica: modalidadAgronomica,
     caldo,
     equipo,
     notasLimpias,

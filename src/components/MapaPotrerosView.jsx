@@ -1591,6 +1591,7 @@ export default function MapaPotrerosView({
           id: s.id,
           cultivo: s.cultivo_variedad || 'Cultivo',
           variedad: s.variedad_hibrido || '',
+          modalidad: parsedS.modalidadAgronomica || 'Siembra',
           haSembradas: l.hectareas_sembradas,
           fecha: s.fecha || '',
           estado: s.estado || 'Planificada',
@@ -3063,17 +3064,40 @@ export default function MapaPotrerosView({
               }
             }
 
-            // Etiqueta compacta de 1 línea semitransparente para potreros en descanso
+            // Etiqueta compacta con soporte multi-cultivo (+N) y superficie trabajada sobre GIS
             const haCompact = ha > 0 ? `${Math.round(ha)} ha` : '';
-            const labelHtml = isResourceMode
-              ? `
-                <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.78);backdrop-filter:blur(2px);border:1px solid ${labelBorder};color:#f8fafc;border-radius:9999px;padding:1px 6px;font-size:10px;line-height:1.25;box-shadow:0 1px 3px rgba(0,0,0,0.45);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;user-select:none;">
+            const siembrasActivasLote = (siembrasPorPotreroMap[Number(p.numero)] || []).filter((s) =>
+              ['Sembrada', 'Emergida', 'En Pastoreo'].includes(String(s.estado || ''))
+            );
+            const extraCultivosCount = Math.max(0, siembrasActivasLote.length - 1);
+            const sumHaTrab = Number(
+              siembrasActivasLote.reduce((acc, s) => acc + (Number(s.haSembradas) || 0), 0).toFixed(1)
+            );
+            const primarySb = siembrasActivasLote[0] || null;
+            const multiBadgeHtml =
+              extraCultivosCount > 0
+                ? `<span style="background:#059669;color:#ffffff;font-weight:900;font-size:9px;padding:0 4px;border-radius:9999px;line-height:1.3;">+${extraCultivosCount}</span>`
+                : '';
+            const multiLabelText = primarySb
+              ? `${primarySb.cultivo} ${Number(primarySb.haSembradas || 0).toFixed(1)} ha`
+              : recursoLabel;
+            const haRatioHtml =
+              extraCultivosCount > 0 && ha > 0
+                ? `<span style="color:#94a3b8;font-weight:700;">·</span><span style="color:#e2e8f0;font-size:9.5px;font-weight:700;">${sumHaTrab}/${Number(ha).toFixed(1)} ha</span>`
+                : '';
+
+            const labelHtml =
+              isResourceMode || siembrasActivasLote.length > 0
+                ? `
+                <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.82);backdrop-filter:blur(2px);border:1px solid ${siembrasActivasLote.length > 0 ? '#10b981' : labelBorder};color:#f8fafc;border-radius:9999px;padding:1.5px 6.5px;font-size:10px;line-height:1.25;box-shadow:0 1px 3px rgba(0,0,0,0.45);white-space:nowrap;display:inline-flex;align-items:center;gap:3.5px;user-select:none;">
                   <span style="font-size:10.5px;font-weight:800;color:#ffffff;line-height:1;">P${numCode}</span>
                   <span style="color:#94a3b8;font-weight:700;">·</span>
-                  <span style="color:${labelColor};font-weight:700;font-size:10px;line-height:1;">${recursoLabel}</span>
+                  <span style="color:${siembrasActivasLote.length > 0 ? '#86efac' : labelColor};font-weight:700;font-size:10px;line-height:1;">${multiLabelText}</span>
+                  ${multiBadgeHtml}
+                  ${haRatioHtml}
                 </div>
               `
-              : `
+                : `
                 <div class="potrero-label-box label-compact" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.72);backdrop-filter:blur(2px);border:1px solid rgba(255,255,255,0.28);color:#e2e8f0;border-radius:9999px;padding:1px 6px;font-size:10px;line-height:1.25;box-shadow:0 1px 3px rgba(0,0,0,0.4);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;user-select:none;">
                   <span style="font-size:10.5px;font-weight:800;color:#f8fafc;line-height:1;letter-spacing:-0.1px;">P${numCode}</span>
                   ${haCompact ? `<span style="color:#94a3b8;font-weight:700;font-size:9.5px;">·</span><span style="font-size:9.5px;font-weight:600;color:#cbd5e1;line-height:1;">${haCompact}</span>` : ''}

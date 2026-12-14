@@ -9,6 +9,7 @@ A partir de los audios, fotos, PDFs, presupuestos o notas que te paso a continua
 CULTIVO: [Nombre del cultivo o pastura, ej: Raigrás Anual]
 VARIEDAD: [Variedad o híbrido, o vacío]
 TIPO: [Verdeo Anual | Verdeo Estival | Pastura Perenne | Grano/Silaje]
+MODALIDAD: [Siembra | Promoción]
 CAMPANA: [Ej: 2026/2027]
 FECHA: [YYYY-MM-DD]
 ESTADO: [Planificada | Sembrada | Emergida | En Pastoreo]
@@ -128,7 +129,7 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
     const line = rawLine.trim();
     if (!line) return;
     const tagMatch = line.match(
-      /^(CULTIVO|VARIEDAD|TIPO|CAMPA[ÑN]A|FECHA|ESTADO|CONTRATISTA|POTREROS|INSUMOS|CALDO|LABORES|NOTAS)\s*:\s*(.*)$/i
+      /^(CULTIVO|VARIEDAD|TIPO|MODALIDAD|CAMPA[ÑN]A|FECHA|ESTADO|CONTRATISTA|POTREROS|INSUMOS|CALDO|LABORES|NOTAS)\s*:\s*(.*)$/i
     );
     if (tagMatch) {
       const key = tagMatch[1].toUpperCase().replace('Ñ', 'N');
@@ -263,6 +264,7 @@ function parseStructuredLocal(text, potreros = [], tc = 1600) {
     cultivo: fields.CULTIVO || '',
     variedad: fields.VARIEDAD || '',
     tipo_recurso: fields.TIPO || 'Verdeo Anual',
+    modalidad_agronomica: /promoci[oó]n/i.test(fields.MODALIDAD || fields.CULTIVO || '') ? 'Promoción' : 'Siembra',
     campana: fields.CAMPANA || '2026/2027',
     fecha: fields.FECHA || '',
     estado: fields.ESTADO || 'Planificada',

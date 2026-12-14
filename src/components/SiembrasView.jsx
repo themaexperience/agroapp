@@ -127,6 +127,7 @@ function parseMultiPotreroMeta(siembra, potreros = []) {
 
   return {
     tipo_recurso: tipoRecurso,
+    modalidad_agronomica: parsed.modalidadAgronomica || 'Siembra',
     lotes_asignados: parsed.lotesAsignados,
     superficie_total_ha: parsed.superficieTotalHa,
     equipo: parsed.equipo,
@@ -353,6 +354,16 @@ export default function SiembrasView({
   }, [campanaGlobal]);
   const [estadoFilter, setEstadoFilter] = useState('TODOS');
   const [subVistaSiembras, setSubVistaSiembras] = useState('activas'); // 'activas' | 'planificacion'
+  const [superficieTrabajableHa, setSuperficieTrabajableHa] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('sanjose_superficie_trabajable_ha'));
+      return saved > 0 ? saved : 450;
+    } catch {
+      return 450;
+    }
+  });
+  const [editingMetaHa, setEditingMetaHa] = useState(false);
+  const [metaHaDraft, setMetaHaDraft] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [mostrarHistoricas, setMostrarHistoricas] = useState(false);
   const [menuAccionesOpen, setMenuAccionesOpen] = useState(false);
@@ -1505,6 +1516,70 @@ export default function SiembrasView({
               {' · '}
               Invierno/Perennes: <span className="font-bold text-slate-800">{kpis.haInviernoPerennes.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
             </div>
+            {/* Barra de avance hacia 100% de Superficie Trabajable Objetivo */}
+            {(() => {
+              const metaHa = Math.max(1, Number(superficieTrabajableHa) || 450);
+              const ejecutadoHa = Math.max(0, kpis.totalHa - kpis.haPlanificadas);
+              const comprometidoHa = kpis.totalHa;
+              const pctMeta = Math.min(100, Math.round((comprometidoHa / metaHa) * 100));
+              const saldoHa = Math.max(0, Number((metaHa - comprometidoHa).toFixed(1)));
+              return (
+                <div className="mt-2 pt-2 border-t border-slate-100 space-y-1">
+                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                    <span>
+                      Meta trabajable: {comprometidoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}/{metaHa} ha ({pctMeta}%)
+                    </span>
+                    {!editingMetaHa ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMetaHaDraft(String(metaHa));
+                          setEditingMetaHa(true);
+                        }}
+                        className="text-emerald-700 hover:underline cursor-pointer"
+                        title="Editar Superficie Trabajable Objetivo (ha)"
+                      >
+                        ✎ Meta
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        <input
+                          type="number"
+                          value={metaHaDraft}
+                          onChange={(e) => setMetaHaDraft(e.target.value)}
+                          className="w-14 px-1 py-0.5 rounded border border-emerald-400 text-[10px] text-right font-bold text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const v = Number(metaHaDraft);
+                            if (v > 0) {
+                              setSuperficieTrabajableHa(v);
+                              try {
+                                localStorage.setItem('sanjose_superficie_trabajable_ha', String(v));
+                              } catch {}
+                            }
+                            setEditingMetaHa(false);
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[9.5px] font-bold cursor-pointer"
+                        >
+                          OK
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 rounded-full transition-all"
+                      style={{ width: `${pctMeta}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-slate-500 tabular-nums">
+                    Ejec: {ejecutadoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Plan: {kpis.haPlanificadas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha · Saldo: <strong className="text-slate-700">{saldoHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</strong>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Tarjeta 2: Estado de Lotes y Días de Ciclo */}
@@ -1762,6 +1837,15 @@ export default function SiembrasView({
                         )}
                         <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800">
                           {multiMeta.tipo_recurso}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${
+                            multiMeta.modalidad_agronomica === 'Promoción'
+                              ? 'bg-lime-50 border-lime-300 text-lime-900'
+                              : 'bg-emerald-900/10 border-emerald-700/20 text-emerald-950'
+                          }`}
+                        >
+                          {multiMeta.modalidad_agronomica === 'Promoción' ? '🌿 Promoción' : '🌱 Siembra'}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">
                           {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales
