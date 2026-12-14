@@ -264,7 +264,12 @@ export default function PasteSiembraGeminiModal({
     const newEntries = [];
     for (const f of toProcess) {
       const lower = f.name.toLowerCase();
-      const isText = lower.endsWith('.txt') || lower.endsWith('.csv') || f.type.startsWith('text/');
+      const isText =
+        lower.endsWith('.txt') ||
+        lower.endsWith('.csv') ||
+        lower.endsWith('.json') ||
+        lower.endsWith('.md') ||
+        f.type.startsWith('text/');
       let textContent = '';
       if (isText) {
         try {
@@ -495,7 +500,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".txt,.csv,.pdf,.jpg,.jpeg,.png,.webp"
+                accept=".txt,.csv,.json,.md,.pdf,.jpg,.jpeg,.png,.webp"
                 onChange={handleFilesSelected}
                 className="hidden"
               />
@@ -564,14 +569,29 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
 
           {preview && (
             <div className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-200/70">
-                <div className="font-black text-emerald-950 text-sm">
-                  Vista Previa Detectada: {preview.cultivo || 'Sin cultivo'}{' '}
-                  {preview.variedad ? `(${preview.variedad})` : ''}
-                </div>
+              {/* Banner de Validación Lógica */}
+              <div className="px-3 py-2 rounded-xl bg-emerald-100/90 border border-emerald-300 text-emerald-950 text-xs font-extrabold flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  ✓ {preview.lotes_asignados.length}{' '}
+                  {preview.lotes_asignados.length === 1 ? 'potrero validado' : 'potreros validados'} (
+                  {Number(preview.superficie_total_ha || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha) ·{' '}
+                  {preview.insumos.length} insumos · {preview.laboreos.length} labores
+                </span>
                 <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-[10px] font-bold text-emerald-800">
                   {preview.source === 'local' ? '⚡ Parser Local (0ms)' : '✨ Gemini 2.5 Flash'}
                 </span>
+              </div>
+
+              {(preview.insumos.some((i) => !Number(i.precio_unitario)) ||
+                preview.laboreos.some((l) => !Number(l.costo_ha))) && (
+                <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                  ⚠️ Algunos ítems tienen precio en $0 ("A definir"). Podés completarlos al cargar el formulario.
+                </div>
+              )}
+
+              <div className="font-black text-emerald-950 text-sm">
+                {preview.cultivo || 'Sin cultivo'}{' '}
+                {preview.variedad ? `(${preview.variedad})` : ''}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 tabular-nums">

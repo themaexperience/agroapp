@@ -61,6 +61,7 @@ const ENABLE_GLOBAL_COPILOT = false;
 import CuadrillaPlannerModal from './components/CuadrillaPlannerModal';
 import SystemSnapshotsModal from './components/SystemSnapshotsModal';
 import ConfirmDialog from './components/ConfirmDialog';
+import CopilotoSanJose from './components/CopilotoSanJose.jsx';
 import NumericInput from './components/NumericInput';
 import AppStateProvider, {
   readUnifiedStateCache,
@@ -2931,6 +2932,21 @@ export default function App() {
           <Sparkles className="w-5 h-5 text-amber-300" />
         </button>
       )}
+      {/* COPILOTO IA FLOTANTE GLOBAL EXPANSIBLE A PANTALLA COMPLETA */}
+      <CopilotoSanJose
+        rodeos={rodeos}
+        potreros={potreros}
+        laboresSiembras={laboresSiembras}
+        tareas={tareas}
+        eventosSanitarios={eventosSanitarios}
+        gastos={gastosCampo}
+        ventas={ventasHacienda}
+        registrosLluvias={registrosLluvias}
+        dolarRef={dolarRef}
+        fechaOperacion={fechaOperacion}
+        appMode={appMode}
+      />
+
       {/* DIÁLOGO GLOBAL DE CONFIRMACIÓN PROPIO DE LA APP */}
       <ConfirmDialog />
     </div>

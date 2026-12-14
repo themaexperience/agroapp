@@ -39,7 +39,6 @@ import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, getSiembraCostoUsd } from '../u
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
-import GeminiPresupuestoSiembraModal from './GeminiPresupuestoSiembraModal.jsx';
 import PasteSiembraGeminiModal, { PROMPT_MAESTRO_SIEMBRA_IA } from './PasteSiembraGeminiModal.jsx';
 
 const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
@@ -1470,7 +1469,7 @@ export default function SiembrasView({
               className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-2xs"
             >
               <Sparkles className="w-4 h-4 text-emerald-700" />
-              <span>✨ Pegar / Subir Orden Completa</span>
+              <span>📋 Cargar Orden Digerida</span>
             </button>
 
             <button
@@ -2355,7 +2354,7 @@ export default function SiembrasView({
                     className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>✨ Pegar / Subir Orden Completa (hasta 10 archivos)</span>
+                    <span>📋 Cargar Orden Digerida</span>
                   </button>
                   <button
                     type="button"
@@ -2369,7 +2368,7 @@ export default function SiembrasView({
                     className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                   >
                     <Copy className="w-3.5 h-3.5 text-slate-600" />
-                    <span>📋 Copiar Prompt + Molde para Gemini</span>
+                    <span>✨ Copiar Molde para Gemini</span>
                   </button>
                   <button
                     type="button"
@@ -3244,15 +3243,6 @@ export default function SiembrasView({
           )}
         </div>
       )}
-
-      <GeminiPresupuestoSiembraModal
-        open={showPresupuestoIaModal}
-        onClose={() => setShowPresupuestoIaModal(false)}
-        potreros={potreros}
-        dolarRef={dolarRef}
-        onApplyToForm={handleApplyPresupuestoIa}
-        notify={notify}
-      />
 
       <PasteSiembraGeminiModal
         open={showPasteGeminiModal}
