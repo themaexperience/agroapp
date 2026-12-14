@@ -41,6 +41,7 @@ import {
   getGastoUsd,
   getSiembraCostoUsd,
   calcularMetricasVentas,
+  calcularPuntoEquilibrioGanadero,
 } from '../utils/valuationEngine.js';
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import GeminiFacturasBatchModal from './GeminiFacturasBatchModal.jsx';
@@ -125,6 +126,7 @@ export default function CostosFinanzasView({
   animales = [],
   fechaOperacion,
   dolarRef = 1600,
+  preciosHacienda = null,
   blueInfo = null,
   onChangeDolarRef,
   onActualizarBlue,
@@ -673,6 +675,18 @@ export default function CostosFinanzasView({
     const margenOperativoArs = ingresosVentasArs - gastoTotalArs;
     const margenOperativoUsd = ingresosVentasUsd - gastoTotalUsd;
 
+    // 5b. Punto de Equilibrio Ganadero (Cabezas para cubrir estructura)
+    const puntoEquilibrio = calcularPuntoEquilibrioGanadero({
+      gastoTotalArs,
+      gastoTotalUsd,
+      ingresosNetosVentasArs: ingresosVentasArs,
+      ingresosNetosVentasUsd: ingresosVentasUsd,
+      cabezasVendidas,
+      kilosVendidos,
+      magArs: preciosHacienda || {},
+      dolarVenta: tcRef,
+    });
+
     // 6. Distribución por Rubro (los 6 rubros de gastos_campo + Siembras y Labores Agrícolas)
     const rubrosMap = {};
     RUBROS_GASTOS.forEach((r) => {
@@ -720,6 +734,7 @@ export default function CostosFinanzasView({
       margenOperativoArs,
       margenOperativoUsd,
       distribucionRubros,
+      puntoEquilibrio,
     };
   }, [
     gastosPeriodoTodosRubros,
@@ -728,7 +743,44 @@ export default function CostosFinanzasView({
     totalCabezasActivas,
     totalHectareas,
     tcDefault,
+    preciosHacienda,
   ]);
+
+  // Simulador interactivo de Punto de Equilibrio & Mix
+  const [simPesoMixKg, setSimPesoMixKg] = useState(200);
+  const [simPrecioNetoKgArs, setSimPrecioNetoKgArs] = useState(4700);
+
+  useEffect(() => {
+    const pe = resumenFinanciero.puntoEquilibrio;
+    if (!pe) return;
+    setSimPesoMixKg(pe.usaVentasReales ? pe.pesoPromedioVentaKg : 200);
+    setSimPrecioNetoKgArs(pe.precioNetoKgArs || pe.precioPromedioMagArsKg || 4700);
+  }, [
+    selectedPeriod,
+    resumenFinanciero.puntoEquilibrio.usaVentasReales,
+    resumenFinanciero.puntoEquilibrio.pesoPromedioVentaKg,
+    resumenFinanciero.puntoEquilibrio.precioNetoKgArs,
+    resumenFinanciero.puntoEquilibrio.precioPromedioMagArsKg,
+  ]);
+
+  const simuladorEquilibrio = useMemo(() => {
+    const peso = Number(simPesoMixKg) || 0;
+    const precioKg = Number(simPrecioNetoKgArs) || 0;
+    const valorPorAnimalArs = peso * precioKg;
+    const cabezasNecesarias =
+      valorPorAnimalArs > 0 && resumenFinanciero.gastoTotalArs > 0
+        ? Math.ceil(resumenFinanciero.gastoTotalArs / valorPorAnimalArs)
+        : 0;
+    const pctRodeoActivo =
+      totalCabezasActivas > 0
+        ? Math.round((cabezasNecesarias / totalCabezasActivas) * 1000) / 10
+        : 0;
+    return {
+      valorPorAnimalArs: Math.round(valorPorAnimalArs),
+      cabezasNecesarias,
+      pctRodeoActivo,
+    };
+  }, [simPesoMixKg, simPrecioNetoKgArs, resumenFinanciero.gastoTotalArs, totalCabezasActivas]);
 
   // Guardar nuevo gasto en Supabase
   async function handleCreateGasto(e) {
@@ -1072,8 +1124,8 @@ export default function CostosFinanzasView({
         </div>
       </div>
 
-      {/* 5 TARJETAS KPI FINANCIERAS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      {/* 6 TARJETAS KPI FINANCIERAS */}
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         {/* KPI 1: Gasto Total (Gastos + Siembras) */}
         <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
           <div>
@@ -1211,6 +1263,42 @@ export default function CostosFinanzasView({
             Ventas Netas menos Gasto Total
           </div>
         </div>
+
+        {/* KPI 6: Equilibrio Estructura (Cabezas para cubrir gastos) */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                Equilibrio Estructura
+              </span>
+              <Scale className="w-4 h-4 text-emerald-700 shrink-0" />
+            </div>
+            <div className="text-xl sm:text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
+              {resumenFinanciero.puntoEquilibrio.cabezasPuntoEquilibrio.toLocaleString('es-AR')} cab.
+            </div>
+            <div className="text-[11px] font-semibold text-slate-600">
+              para cubrir gastos
+            </div>
+            <div className="text-[11px] font-bold text-slate-700 mt-1.5 tabular-nums">
+              {resumenFinanciero.puntoEquilibrio.usaVentasReales ? 'Prom:' : 'Ref MAG:'}{' '}
+              ${resumenFinanciero.puntoEquilibrio.valorPromedioCabezaArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}/cab ·{' '}
+              {resumenFinanciero.puntoEquilibrio.pesoPromedioVentaKg} kg
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] font-bold tabular-nums">
+            {resumenFinanciero.puntoEquilibrio.cabezasPuntoEquilibrio === 0 ? (
+              <span className="text-slate-500">Sin gastos en período</span>
+            ) : resumenFinanciero.puntoEquilibrio.cubierto ? (
+              <span className="text-emerald-700">
+                ✓ Cubierto (+{resumenFinanciero.puntoEquilibrio.cabezasExcedente.toLocaleString('es-AR')} cab. margen)
+              </span>
+            ) : (
+              <span className="text-amber-700">
+                Faltan {Math.abs(resumenFinanciero.puntoEquilibrio.cabezasExcedente).toLocaleString('es-AR')} cab. para empatar
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* GRÁFICO DE DISTRIBUCIÓN POR RUBRO (INCLUYENDO SIEMBRAS AUTOMÁTICAS) */}
@@ -1276,6 +1364,166 @@ export default function CostosFinanzasView({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* PUNTO DE EQUILIBRIO & SIMULADOR DE MIX */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-700">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-extrabold text-slate-950 tracking-tight">
+                Punto de Equilibrio & Simulador de Mix
+              </h3>
+              <p className="text-xs text-slate-600">
+                Cobertura real de gastos ({getMonthLabel(selectedPeriod)}) y sensibilidad según peso y precio neto por kg
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSimPesoMixKg(200);
+                setSimPrecioNetoKgArs(
+                  resumenFinanciero.puntoEquilibrio.precioNetoKgArs ||
+                    resumenFinanciero.puntoEquilibrio.precioPromedioMagArsKg
+                );
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
+            >
+              Usar mix estándar 200 kg
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const pe = resumenFinanciero.puntoEquilibrio;
+                setSimPesoMixKg(pe.usaVentasReales ? pe.pesoPromedioVentaKg : 200);
+                setSimPrecioNetoKgArs(pe.precioNetoKgArs || pe.precioPromedioMagArsKg);
+              }}
+              disabled={!resumenFinanciero.puntoEquilibrio.usaVentasReales}
+              className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Usar mix real ventas
+            </button>
+          </div>
+        </div>
+
+        {/* Barra visual de progreso de cobertura */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-bold text-slate-800 tabular-nums">
+              <span>
+                Equilibrio:{' '}
+                <strong className="text-slate-950">
+                  {resumenFinanciero.puntoEquilibrio.cabezasPuntoEquilibrio.toLocaleString('es-AR')} cab.
+                </strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                Vendidas en período:{' '}
+                <strong className="text-emerald-800">
+                  {resumenFinanciero.puntoEquilibrio.cabezasVendidas.toLocaleString('es-AR')} cab.
+                </strong>
+              </span>
+            </div>
+            <div className="font-extrabold tabular-nums">
+              {resumenFinanciero.puntoEquilibrio.cabezasPuntoEquilibrio === 0 ? (
+                <span className="text-slate-500">0%</span>
+              ) : resumenFinanciero.puntoEquilibrio.cubierto ? (
+                <span className="text-emerald-700">
+                  ✓ 100% cubierto (+{resumenFinanciero.puntoEquilibrio.cabezasExcedente.toLocaleString('es-AR')} cab. de margen libre)
+                </span>
+              ) : (
+                <span className="text-amber-700">
+                  {resumenFinanciero.puntoEquilibrio.pctCobertura}% cubierto (faltan{' '}
+                  {Math.abs(resumenFinanciero.puntoEquilibrio.cabezasExcedente).toLocaleString('es-AR')} cab.)
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                resumenFinanciero.puntoEquilibrio.cubierto ? 'bg-emerald-600' : 'bg-amber-500'
+              }`}
+              style={{ width: `${resumenFinanciero.puntoEquilibrio.pctCobertura}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Simulador rápido en 3 columnas en línea */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Peso promedio mix (kg/cab)
+            </label>
+            <input
+              type="number"
+              min="50"
+              max="800"
+              step="5"
+              value={simPesoMixKg}
+              onChange={(e) => setSimPesoMixKg(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {resumenFinanciero.puntoEquilibrio.usaVentasReales
+                ? `Promedio real ventas: ${resumenFinanciero.puntoEquilibrio.pesoPromedioVentaKg} kg/cab`
+                : 'Referencia estándar destete: 200 kg/cab'}
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Precio neto estimado ($/kg)
+            </label>
+            <input
+              type="number"
+              min="100"
+              step="100"
+              value={simPrecioNetoKgArs}
+              onChange={(e) => setSimPrecioNetoKgArs(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-bold text-slate-950 tabular-nums focus:outline-none focus:border-emerald-600"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {resumenFinanciero.puntoEquilibrio.usaVentasReales
+                ? `Neto real ventas: $${resumenFinanciero.puntoEquilibrio.precioNetoKgArs.toLocaleString('es-AR')}/kg`
+                : `Ref. MAG promedio: $${resumenFinanciero.puntoEquilibrio.precioPromedioMagArsKg.toLocaleString('es-AR')}/kg`}
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3.5 flex flex-col justify-between">
+            <div className="flex items-center justify-between text-xs text-slate-600">
+              <span className="font-semibold">Valor por animal resultante:</span>
+              <strong className="text-slate-950 font-extrabold tabular-nums">
+                ${simuladorEquilibrio.valorPorAnimalArs.toLocaleString('es-AR')}
+              </strong>
+            </div>
+            <div className="mt-2 pt-2 border-t border-slate-200/70 flex items-baseline justify-between gap-2">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Cabezas necesarias
+                </div>
+                <div className="text-2xl font-black text-emerald-800 tabular-nums tracking-tight">
+                  {simuladorEquilibrio.cabezasNecesarias.toLocaleString('es-AR')} cab.
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[11px] font-semibold text-slate-600">del rodeo activo</div>
+                <div className="text-sm font-extrabold text-slate-900 tabular-nums">
+                  {simuladorEquilibrio.pctRodeoActivo.toLocaleString('es-AR', {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })}%
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

@@ -46,6 +46,7 @@ import {
   calcularMetricasVentas,
   valuarRodeo,
   getMagPricesUSD,
+  calcularPuntoEquilibrioGanadero,
 } from '../utils/valuationEngine';
 import { calcResumenRodeosOficial } from './RodeosCaravanasView.jsx';
 import { exportarHojaTareasPDF, calcPermanenciaPotrero } from '../utils/pdfHelper';
@@ -248,6 +249,16 @@ export default function TableroInicioView({
 
     const valuacionHacienda = valuarRodeo(rodeos || [], preciosHacienda || {}, tc);
     const magUsd = getMagPricesUSD(preciosHacienda || {}, tc);
+    const puntoEquilibrio = calcularPuntoEquilibrioGanadero({
+      gastoTotalArs,
+      gastoTotalUsd,
+      ingresosNetosVentasArs: ventasNetasArs,
+      ingresosNetosVentasUsd: ventasNetasUsd,
+      cabezasVendidas: metVentas.cabezasTotales,
+      kilosVendidos: kgVendidos,
+      magArs: preciosHacienda || {},
+      dolarVenta: tc,
+    });
 
     return {
       gastoTotalArs,
@@ -266,6 +277,7 @@ export default function TableroInicioView({
       baseHa,
       valuacionHacienda,
       magUsd,
+      puntoEquilibrio,
     };
   }, [gastos, laboresSiembras, ventas, rodeos, preciosHacienda, dolarRef, totalCabezasActivas, totalHectareas]);
 
@@ -1513,16 +1525,31 @@ export default function TableroInicioView({
                 <DollarSign className="w-5 h-5" />
               </div>
             </div>
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 tabular-nums">
-              <span title="Costo Operativo USD / Cabezas Activas">
-                <strong>
-                  US$ {kpiEconomicos.costoPorCabezaUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                </strong>
-                /cab activa
-              </span>
-              <span className="text-emerald-800 font-bold" title="Costo Operativo USD / 1.653 ha útiles">
-                US$ {kpiEconomicos.costoPorHaUtilUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/ha útil
-              </span>
+            <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span title="Costo Operativo USD / Cabezas Activas">
+                  <strong>
+                    US$ {kpiEconomicos.costoPorCabezaUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  </strong>
+                  /cab activa
+                </span>
+                <span className="text-emerald-800 font-bold" title="Costo Operativo USD / 1.653 ha útiles">
+                  US$ {kpiEconomicos.costoPorHaUtilUsd.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/ha útil
+                </span>
+              </div>
+              {kpiEconomicos.puntoEquilibrio?.cabezasPuntoEquilibrio > 0 && (
+                <div className="text-[11px] font-semibold text-slate-600 truncate">
+                  Equilibrio:{' '}
+                  <strong className="text-slate-900">
+                    ~{kpiEconomicos.puntoEquilibrio.cabezasPuntoEquilibrio.toLocaleString('es-AR')} cab.
+                  </strong>{' '}
+                  (prom.{' '}
+                  {kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs >= 1_000_000
+                    ? `$${(kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs / 1_000_000).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}M`
+                    : `$${Math.round(kpiEconomicos.puntoEquilibrio.valorPromedioCabezaArs / 1000).toLocaleString('es-AR')}k`}
+                  /cab)
+                </div>
+              )}
             </div>
           </div>
         ) : (

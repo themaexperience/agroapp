@@ -378,6 +378,72 @@ export function valuarStockInsumosUsd(insumos = [], dolarVenta = DEFAULT_DOLAR_V
   return Math.round(totalUsd * 100) / 100;
 }
 
+/**
+ * Calcula el Punto de Equilibrio Ganadero (cantidad de cabezas promedio necesarias
+ * para cubrir el 100% de los gastos operativos + estructura + siembras del período).
+ */
+export function calcularPuntoEquilibrioGanadero({
+  gastoTotalArs = 0,
+  gastoTotalUsd = 0,
+  ingresosNetosVentasArs = 0,
+  ingresosNetosVentasUsd = 0,
+  cabezasVendidas = 0,
+  kilosVendidos = 0,
+  magArs = {},
+  dolarVenta = DEFAULT_DOLAR_VENTA,
+} = {}) {
+  const tc = resolveDolarVenta(dolarVenta, DEFAULT_DOLAR_VENTA);
+  const preciosMag = getMagPricesUSD(magArs, tc);
+  const precioPromedioMagArsKg = Math.round((preciosMag.terneroArsKg + preciosMag.vacaArsKg) / 2);
+
+  const cabVend = Number(cabezasVendidas) || 0;
+  const kgVend = Number(kilosVendidos) || 0;
+  const ingArs = Number(ingresosNetosVentasArs) || 0;
+  const ingUsd = Number(ingresosNetosVentasUsd) || 0;
+  const gastoArs = Number(gastoTotalArs) > 0 ? Number(gastoTotalArs) : (Number(gastoTotalUsd) || 0) * tc;
+
+  const usaVentasReales = cabVend > 0 && ingArs > 0;
+  const pesoPromedioVentaKg = usaVentasReales && kgVend > 0 ? kgVend / cabVend : 200;
+  const valorPromedioCabezaArs = usaVentasReales
+    ? ingArs / cabVend
+    : 200 * precioPromedioMagArsKg;
+  const valorPromedioCabezaUsd = usaVentasReales && ingUsd > 0
+    ? ingUsd / cabVend
+    : tc > 0
+      ? valorPromedioCabezaArs / tc
+      : 0;
+  const precioNetoKgArs = usaVentasReales
+    ? (kgVend > 0 ? ingArs / kgVend : valorPromedioCabezaArs / 200)
+    : precioPromedioMagArsKg;
+
+  const cabezasPuntoEquilibrio =
+    valorPromedioCabezaArs > 0 && gastoArs > 0
+      ? Math.ceil(gastoArs / valorPromedioCabezaArs)
+      : 0;
+  const cabezasExcedente = cabVend - cabezasPuntoEquilibrio;
+  const cubierto = cabezasPuntoEquilibrio > 0 && cabVend >= cabezasPuntoEquilibrio;
+  const pctCobertura =
+    cabezasPuntoEquilibrio > 0
+      ? Math.min(100, Math.round((cabVend / cabezasPuntoEquilibrio) * 100))
+      : cabVend > 0
+        ? 100
+        : 0;
+
+  return {
+    usaVentasReales,
+    valorPromedioCabezaArs: Math.round(valorPromedioCabezaArs),
+    valorPromedioCabezaUsd: Math.round(valorPromedioCabezaUsd * 100) / 100,
+    pesoPromedioVentaKg: Math.round(pesoPromedioVentaKg),
+    precioNetoKgArs: Math.round(precioNetoKgArs),
+    precioPromedioMagArsKg,
+    cabezasPuntoEquilibrio,
+    cabezasVendidas: cabVend,
+    cabezasExcedente,
+    cubierto,
+    pctCobertura,
+  };
+}
+
 export default {
   DEFAULT_DOLAR_VENTA,
   DEFAULT_MAG_ARS,
@@ -393,4 +459,5 @@ export default {
   calcularMetricasVentas,
   validarCoherenciaLiquidacion,
   valuarStockInsumosUsd,
+  calcularPuntoEquilibrioGanadero,
 };
