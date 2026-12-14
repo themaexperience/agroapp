@@ -1585,28 +1585,30 @@ export default function SiembrasView({
         y += 7;
       } else {
         fichaData.laboreos.forEach((lb, idx) => {
-          checkPage(7);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.5);
+          const laborLines = doc.splitTextToSize(String(lb.labor || ''), 82);
+          const rowH = Math.max(5.8, laborLines.length * 3.6 + 2.2);
+          checkPage(rowH + 1);
           if (idx % 2 === 1) {
             doc.setFillColor(248, 250, 252);
-            doc.rect(m, y, contentW, 5.8, 'F');
+            doc.rect(m, y, contentW, rowH, 'F');
           }
           doc.setDrawColor(226, 232, 240);
-          doc.line(m, y + 5.8, pageW - m, y + 5.8);
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.6);
+          doc.line(m, y + rowH, pageW - m, y + rowH);
           doc.setTextColor(15, 23, 42);
-          doc.text(String(lb.labor || '').slice(0, 44), m + 2, y + 4);
+          doc.text(laborLines, m + 2, y + 3.9);
           doc.setFont('helvetica', 'normal');
           doc.setTextColor(71, 85, 105);
-          doc.text(String(lb.modalidad || ''), m + 88, y + 4);
-          doc.text(lb.fecha ? formatFechaAR(lb.fecha) : '-', m + 128, y + 4);
+          doc.text(String(lb.modalidad || ''), m + 88, y + 3.9);
+          doc.text(lb.fecha ? formatFechaAR(lb.fecha) : '-', m + 128, y + 3.9);
           // Checkbox vectorial
           doc.setDrawColor(71, 85, 105);
           doc.setLineWidth(0.3);
           doc.rect(m + 152, y + 1.4, 3, 3);
           doc.setDrawColor(203, 213, 225);
           doc.line(m + 157, y + 4.2, pageW - m - 2, y + 4.2);
-          y += 5.8;
+          y += rowH;
         });
       }
       y += 6;
@@ -1656,64 +1658,86 @@ export default function SiembrasView({
         ];
 
         econRows.forEach((row, idx) => {
-          checkPage(6.5);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(7.3);
+          const conceptLines = doc.splitTextToSize(String(row.label || ''), 76);
+          const rowH = Math.max(5.5, conceptLines.length * 3.5 + 2);
+          checkPage(rowH + 1);
           if (idx % 2 === 1) {
             doc.setFillColor(248, 250, 252);
-            doc.rect(m, y, contentW, 5.5, 'F');
+            doc.rect(m, y, contentW, rowH, 'F');
           }
           doc.setDrawColor(226, 232, 240);
-          doc.line(m, y + 5.5, pageW - m, y + 5.5);
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.4);
+          doc.line(m, y + rowH, pageW - m, y + rowH);
           doc.setTextColor(15, 23, 42);
-          doc.text(String(row.label).slice(0, 46), m + 2, y + 3.8);
+          doc.text(conceptLines, m + 2, y + 3.7);
           doc.setTextColor(71, 85, 105);
-          doc.text(row.unit, m + 98, y + 3.8, { align: 'right' });
-          doc.text(`USD ${row.haUsd.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`, m + 126, y + 3.8, { align: 'right' });
+          doc.text(row.unit, m + 98, y + 3.7, { align: 'right' });
+          doc.text(`USD ${row.haUsd.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`, m + 126, y + 3.7, { align: 'right' });
           doc.setFont('helvetica', 'bold');
           doc.setTextColor(15, 23, 42);
-          doc.text(`USD ${Math.round(row.subUsd).toLocaleString('es-AR')}`, m + 154, y + 3.8, { align: 'right' });
+          doc.text(`USD ${Math.round(row.subUsd).toLocaleString('es-AR')}`, m + 154, y + 3.7, { align: 'right' });
           doc.setFont('helvetica', 'normal');
-          doc.text(`$${Math.round(row.subUsd * tcDolar).toLocaleString('es-AR')}`, pageW - m - 2, y + 3.8, { align: 'right' });
-          y += 5.5;
+          doc.text(`$${Math.round(row.subUsd * tcDolar).toLocaleString('es-AR')}`, pageW - m - 2, y + 3.7, { align: 'right' });
+          y += rowH;
         });
 
         y += 4;
 
-        // Caja Resumen Final Destacada
-        checkPage(22);
+        // Caja Resumen Final Destacada (ASCII limpio, 2 columnas alineadas sin desborde)
+        checkPage(24);
         doc.setFillColor(248, 250, 252);
         doc.setDrawColor(15, 23, 42);
         doc.setLineWidth(0.5);
-        doc.roundedRect(m, y, contentW, 20, 1.8, 1.8, 'FD');
+        doc.roundedRect(m, y, contentW, 21, 1.8, 1.8, 'FD');
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         doc.setTextColor(51, 65, 85);
         doc.text(
-          `Subtotal Insumos: USD ${Number(fichaData.insumosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha  ·  USD ${Math.round(fichaData.totalInsumos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInsumos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          `Subtotal Insumos: USD ${Number(fichaData.insumosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha`,
           m + 4,
           y + 5.5
         );
         doc.text(
-          `Subtotal Labores: USD ${Number(fichaData.laboreosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha  ·  USD ${Math.round(fichaData.totalLaboreos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalLaboreos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          `USD ${Math.round(fichaData.totalInsumos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInsumos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          pageW - m - 4,
+          y + 5.5,
+          { align: 'right' }
+        );
+
+        doc.text(
+          `Subtotal Labores: USD ${Number(fichaData.laboreosHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha`,
           m + 4,
           y + 10.5
+        );
+        doc.text(
+          `USD ${Math.round(fichaData.totalLaboreos).toLocaleString('es-AR')} ($${Math.round(fichaData.totalLaboreos * tcDolar).toLocaleString('es-AR')} ARS)`,
+          pageW - m - 4,
+          y + 10.5,
+          { align: 'right' }
         );
 
         doc.setDrawColor(203, 213, 225);
         doc.setLineWidth(0.25);
-        doc.line(m + 4, y + 12.6, pageW - m - 4, y + 12.6);
+        doc.line(m + 4, y + 12.8, pageW - m - 4, y + 12.8);
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
+        doc.setFontSize(8.5);
         doc.setTextColor(20, 83, 45);
         doc.text(
-          `INVERSIÓN TOTAL ORDEN: USD ${Number(fichaData.totalHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha ($${Math.round((fichaData.totalHa || 0) * tcDolar).toLocaleString('es-AR')} ARS/ha)  →  Total Lote: USD ${Math.round(fichaData.totalInvertido).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInvertido * tcDolar).toLocaleString('es-AR')} ARS)`,
+          `INVERSION TOTAL: USD ${Number(fichaData.totalHa || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 })}/ha ($${Math.round((fichaData.totalHa || 0) * tcDolar).toLocaleString('es-AR')} ARS/ha)`,
           m + 4,
-          y + 17.4
+          y + 17.8
         );
-        y += 24;
+        doc.setTextColor(15, 23, 42);
+        doc.text(
+          `Total Lote: USD ${Math.round(fichaData.totalInvertido).toLocaleString('es-AR')} ($${Math.round(fichaData.totalInvertido * tcDolar).toLocaleString('es-AR')} ARS)`,
+          pageW - m - 4,
+          y + 17.8,
+          { align: 'right' }
+        );
+        y += 25;
       }
 
       // Pie de Página: Notas de Campo limpias + Firma y Fecha de Emisión
