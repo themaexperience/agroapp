@@ -121,7 +121,9 @@ function calcRodeoHeads(r) {
 }
 
 function getMonthLabel(ym) {
-  if (!ym || ym === 'TODOS') return 'Todo el Historial Acumulado';
+  if (!ym || ym === 'TODOS') return 'Todo el Ejercicio';
+  if (ym === 'ULT_3M') return 'Últimos 3 Meses';
+  if (ym === 'ULT_30D') return 'Últimos 30 Días';
   if (ym === 'ANIO_ACTUAL') return `Año ${new Date().getFullYear()} Acumulado`;
   const [y, m] = ym.split('-');
   const nombres = [
@@ -386,6 +388,12 @@ export default function CostosFinanzasView({
   function matchesPeriod(fechaStr) {
     if (selectedPeriod === 'TODOS') return true;
     if (!fechaStr) return false;
+    if (selectedPeriod === 'ULT_3M' || selectedPeriod === 'ULT_30D') {
+      const refDate = new Date(`${defaultDate}T12:00:00`);
+      const days = selectedPeriod === 'ULT_30D' ? 30 : 90;
+      const cutoff = new Date(refDate.getTime() - days * 86400000).toISOString().slice(0, 10);
+      return String(fechaStr).slice(0, 10) >= cutoff;
+    }
     if (selectedPeriod === 'ANIO_ACTUAL') {
       const yr = defaultDate.slice(0, 4);
       return fechaStr.startsWith(yr);
@@ -1400,33 +1408,47 @@ export default function CostosFinanzasView({
           </div>
         </div>
 
-        {/* Selector de Período */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 bg-emerald-900/90 border border-emerald-700 rounded-xl px-3 py-2">
-            <Calendar className="w-4 h-4 text-emerald-300 shrink-0" />
-            <div className="text-xs">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
-                Período de Análisis
-              </div>
-              <select
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="bg-transparent text-white font-extrabold text-xs focus:outline-none cursor-pointer pr-2"
-              >
-                <option value="TODOS" className="text-slate-900">
-                  Todo el Historial Acumulado
-                </option>
-                <option value="ANIO_ACTUAL" className="text-slate-900">
-                  Año Actual ({defaultDate.slice(0, 4)})
-                </option>
-                {availableMonths.map((ym) => (
-                  <option key={ym} value={ym} className="text-slate-900">
-                    {getMonthLabel(ym)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+        {/* Barra de Píldoras Rápidas de Período */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'TODOS', label: 'Todo el Ejercicio' },
+            { id: 'ULT_3M', label: 'Últimos 3 Meses' },
+            { id: 'ULT_30D', label: 'Últimos 30 Días' },
+          ].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setSelectedPeriod(p.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                selectedPeriod === p.id
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-xs'
+                  : 'bg-emerald-900/80 hover:bg-emerald-800 text-emerald-100 border-emerald-700'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+
+          <select
+            value={
+              selectedPeriod !== 'TODOS' &&
+              selectedPeriod !== 'ULT_3M' &&
+              selectedPeriod !== 'ULT_30D'
+                ? selectedPeriod
+                : ''
+            }
+            onChange={(e) => setSelectedPeriod(e.target.value || 'TODOS')}
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-900/90 border border-emerald-700 text-emerald-100 font-bold text-xs focus:outline-none cursor-pointer"
+          >
+            <option value="" className="text-slate-900">
+              Por Mes ▾
+            </option>
+            {availableMonths.map((ym) => (
+              <option key={ym} value={ym} className="text-slate-900">
+                {getMonthLabel(ym)}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -1622,28 +1644,32 @@ export default function CostosFinanzasView({
                 Distribución de Costos por Rubro ({getMonthLabel(selectedPeriod)})
               </h3>
               <p className="text-xs text-slate-500">
-                Participación de los 6 rubros operativos y de estructura + costos automáticos
-                de Siembras & Labores
+                Hacé clic en cualquier rubro para filtrar el listado de comprobantes debajo.
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate && onNavigate('siembras')}
-            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <Sprout className="w-3.5 h-3.5 text-emerald-700" />
-            Ver Siembras & Labores ({laboresPeriodo.length})
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
         </div>
 
         <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5">
           {resumenFinanciero.distribucionRubros.map((item) => {
             const barColor = RUBRO_COLORS[item.rubro] || 'bg-emerald-700';
+            const isSelectedRubro = filterRubro === item.rubro;
             return (
-              <div key={item.rubro} className="space-y-1.5">
+              <div
+                key={item.rubro}
+                onClick={() => {
+                  if (item.rubro === 'Siembras y Labores Agrícolas') {
+                    setSubTab('siembras');
+                  } else {
+                    setFilterRubro(isSelectedRubro ? 'TODOS' : item.rubro);
+                    setSubTab('gastos');
+                  }
+                }}
+                className={`space-y-1.5 p-2 -m-2 rounded-xl transition cursor-pointer ${
+                  isSelectedRubro ? 'bg-emerald-50/70 ring-1 ring-emerald-300' : 'hover:bg-slate-50'
+                }`}
+                title="Clic para filtrar el listado por este rubro"
+              >
                 <div className="flex items-center justify-between text-xs gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${barColor}`} />
