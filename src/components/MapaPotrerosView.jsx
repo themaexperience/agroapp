@@ -3033,14 +3033,14 @@ export default function MapaPotrerosView({
             const haCompact = ha > 0 ? `${Math.round(ha)} ha` : '';
             const labelHtml = isResourceMode
               ? `
-                <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.74);backdrop-filter:blur(2px);border:1px solid ${labelBorder};color:#f8fafc;border-radius:9999px;padding:2px 7px;box-shadow:0 1px 4px rgba(0,0,0,0.45);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;user-select:none;">
+                <div class="potrero-label-box resource-pill" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.78);backdrop-filter:blur(2px);border:1px solid ${labelBorder};color:#f8fafc;border-radius:9999px;padding:1px 6px;font-size:10px;line-height:1.25;box-shadow:0 1px 3px rgba(0,0,0,0.45);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;user-select:none;">
                   <span style="font-size:10.5px;font-weight:800;color:#ffffff;line-height:1;">P${numCode}</span>
                   <span style="color:#94a3b8;font-weight:700;">·</span>
                   <span style="color:${labelColor};font-weight:700;font-size:10px;line-height:1;">${recursoLabel}</span>
                 </div>
               `
               : `
-                <div class="potrero-label-box label-compact" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.68);backdrop-filter:blur(2px);border:1px solid rgba(255,255,255,0.28);color:#e2e8f0;border-radius:9999px;padding:2px 7px;box-shadow:0 1px 4px rgba(0,0,0,0.4);white-space:nowrap;display:inline-flex;align-items:center;gap:4px;user-select:none;">
+                <div class="potrero-label-box label-compact" style="pointer-events:none;transform:translate(-50%, -50%);background:rgba(15,23,42,0.72);backdrop-filter:blur(2px);border:1px solid rgba(255,255,255,0.28);color:#e2e8f0;border-radius:9999px;padding:1px 6px;font-size:10px;line-height:1.25;box-shadow:0 1px 3px rgba(0,0,0,0.4);white-space:nowrap;display:inline-flex;align-items:center;gap:3px;user-select:none;">
                   <span style="font-size:10.5px;font-weight:800;color:#f8fafc;line-height:1;letter-spacing:-0.1px;">P${numCode}</span>
                   ${haCompact ? `<span style="color:#94a3b8;font-weight:700;font-size:9.5px;">·</span><span style="font-size:9.5px;font-weight:600;color:#cbd5e1;line-height:1;">${haCompact}</span>` : ''}
                 </div>
@@ -7199,110 +7199,49 @@ async function handleSaveSidePanel(e) {
                 setMapToolMode(mapToolMode === 'draw_camino' ? 'explore' : 'draw_camino');
                 setDrawingPoints([]);
               }}
-              className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition ${
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
                 mapToolMode === 'draw_camino'
-                  ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-lg'
-                  : 'bg-slate-900 hover:bg-slate-800 text-emerald-300 border-slate-700'
+                  ? 'bg-emerald-900 text-white border-emerald-950 shadow-xs'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
               }`}
             >
-              <Route className="w-4 h-4" />
-              + Trazar Camino / Eléctrico
+              <Route className="w-3.5 h-3.5 text-emerald-700" />
+              Trazar Camino
             </button>
 
             <button
               type="button"
               onClick={() => onOpenCuadrilla && onOpenCuadrilla()}
-              className="px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border border-amber-500/50 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 transition shadow-sm active:scale-95"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer"
               title="Planificar día de cuadrilla y ruta óptima"
             >
-              <Truck className="w-4 h-4 text-amber-400" />
-              🛻 Armar Cuadrilla
+              <Truck className="w-3.5 h-3.5 text-amber-600" />
+              Cuadrilla
             </button>
-
-            {/* Toggle Rápido Etiquetas ON/OFF */}
-            <button
-              type="button"
-              onClick={() =>
-                setLayersVisible((prev) => ({
-                  ...prev,
-                  etiquetas_marcadores: !(prev.etiquetas_marcadores ?? true),
-                }))
-              }
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${
-                Boolean(layersVisible.etiquetas_marcadores ?? true)
-                  ? 'bg-sky-950/80 text-sky-200 border-sky-600/70 shadow-sm'
-                  : 'bg-slate-900/90 text-slate-400 border-slate-700 hover:text-white'
-              }`}
-              title={
-                Boolean(layersVisible.etiquetas_marcadores ?? true)
-                  ? 'Nombres en marcadores activados (cápsula completa). Clic para compactar a solo íconos.'
-                  : 'Nombres en marcadores desactivados (solo íconos compactos). Clic para mostrar nombres.'
-              }
-            >
-              <Tags className={`w-3.5 h-3.5 ${Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'text-sky-400' : 'text-slate-500'}`} />
-              <span>{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres ON' : 'Nombres OFF'}</span>
-            </button>
-
-            {/* Selector de Mapa Base Satélite HD */}
-            <div className="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-700">
-              <button
-                type="button"
-                onClick={() => setMapStyle('google_hybrid')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition ${
-                  mapStyle === 'google_hybrid'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Satélite HD
-              </button>
-              <button
-                type="button"
-                onClick={() => setMapStyle('esri_sat')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
-                  mapStyle === 'esri_sat'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Esri
-              </button>
-              <button
-                type="button"
-                onClick={() => setMapStyle('osm')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
-                  mapStyle === 'osm'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Mapa Claro
-              </button>
-            </div>
 
             {/* Botón de Ampliar Mapa / Pantalla Completa */}
             <button
               type="button"
               onClick={handleToggleExpand}
-              className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold border border-slate-700 shadow-sm flex items-center gap-1.5 transition shrink-0 whitespace-nowrap cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold border border-slate-900 flex items-center gap-1.5 transition shrink-0 whitespace-nowrap cursor-pointer"
               title={isExpanded ? 'Cerrar mapa ampliado (Esc)' : 'Ampliar mapa a pantalla completa'}
             >
               {isExpanded ? (
                 <>
-                  <X className="w-4 h-4 text-red-400" />
-                  <span>✕ Cerrar mapa</span>
+                  <X className="w-3.5 h-3.5 text-rose-300" />
+                  <span>Cerrar</span>
                 </>
               ) : (
                 <>
-                  <Maximize2 className="w-4 h-4 text-emerald-400" />
-                  <span>Ampliar Mapa</span>
+                  <Maximize2 className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Ampliar</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
-        {/* Barra 2: Capas + Selector de Potreros + Leyenda unificada en 1 sola línea (Escritorio >= 768px) */}
+        {/* Barra 2: Capas + Satélite/Claro + Selector de Potreros + Leyenda unificada en 1 sola línea (Escritorio >= 768px) */}
         <div className="hidden md:flex px-4 py-2 bg-slate-50 border-b border-slate-200 flex-wrap items-center justify-between gap-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-bold text-slate-600 mr-0.5 flex items-center gap-1 text-[11px] uppercase tracking-wider">
@@ -7330,6 +7269,32 @@ async function handleSaveSidePanel(e) {
                 {m.label}
               </button>
             ))}
+
+            {/* Selector Satélite HD / Mapa Claro */}
+            <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 ml-1">
+              <button
+                type="button"
+                onClick={() => setMapStyle('google_hybrid')}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  mapStyle === 'google_hybrid' || mapStyle === 'esri_sat'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                Satélite HD
+              </button>
+              <button
+                type="button"
+                onClick={() => setMapStyle('osm')}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  mapStyle === 'osm'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+              >
+                Mapa Claro
+              </button>
+            </div>
 
             <select
               value={selectedPotreroNum || ''}
