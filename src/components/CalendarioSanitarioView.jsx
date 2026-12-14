@@ -174,7 +174,8 @@ export default function CalendarioSanitarioView({
   const [agendaMode, setAgendaMode] = useState('tarea'); // 'tarea' | 'proveedor' | 'sanidad' | 'vencimiento'
   const [agendaExtra, setAgendaExtra] = useState({
     hora: '',
-    responsable: 'Juan',
+    responsable: 'Admin',
+    proveedor_contratista: '',
     potrero_sector: '',
     lugar: 'Casco / Galpón',
   });
@@ -1009,6 +1010,7 @@ export default function CalendarioSanitarioView({
     if (!titulo) return null;
     if (agendaMode === 'sanidad') {
       return {
+        _targetTable: 'eventos_sanitarios',
         tipo: newEvento.tipo || 'Vacunación',
         nombre_protocolo: titulo,
         producto_sugerido: newEvento.producto_sugerido.trim() || null,
@@ -1029,6 +1031,7 @@ export default function CalendarioSanitarioView({
           : 'Tarea Operativa';
     const horaTxt = agendaExtra.hora ? `[${agendaExtra.hora}] ` : '';
     const extraMeta = [
+      agendaExtra.proveedor_contratista ? `Proveedor/Contratista: ${agendaExtra.proveedor_contratista}` : '',
       agendaMode === 'proveedor' && agendaExtra.lugar ? `Lugar: ${agendaExtra.lugar}` : '',
       agendaExtra.potrero_sector ? `Sector/Potrero: ${agendaExtra.potrero_sector}` : '',
       newEvento.observaciones.trim(),
@@ -1037,6 +1040,7 @@ export default function CalendarioSanitarioView({
       .join(' · ');
 
     return {
+      _targetTable: 'tareas_campo',
       tipo: tipoLabel,
       nombre_protocolo: `${horaTxt}${titulo}`,
       producto_sugerido: agendaMode === 'proveedor' ? (newEvento.producto_sugerido.trim() || null) : null,
@@ -1081,42 +1085,40 @@ export default function CalendarioSanitarioView({
     setSaving(true);
     try {
       const baseOrden = eventosSanitarios.length + 1;
-      const rows = itemsToInsert.map((it, idx) => ({
-        ...it,
-        orden: baseOrden + idx,
-      }));
-      const { error } = await supabase.from('eventos_sanitarios').insert(rows);
-      if (error) throw error;
-
-      // Sincronizar automáticamente eventos operativos / mantenimiento con Cuaderno de Campo
-      const tareasSync = rows
-        .filter((r) => /tarea|mantenimiento/i.test(String(r.tipo || '')))
+      const sanidadRows = itemsToInsert
+        .filter((it) => it._targetTable === 'eventos_sanitarios')
+        .map(({ _targetTable, ...rest }, idx) => ({ ...rest, orden: baseOrden + idx }));
+      const tareaRows = itemsToInsert
+        .filter((it) => it._targetTable !== 'eventos_sanitarios')
         .map((r) => ({
           titulo: r.nombre_protocolo,
           fecha_limite: r.fecha_programada || null,
-          responsable: r.rodeo_aplicado || 'Administración',
-          prioridad: 'Media',
+          responsable: r.rodeo_aplicado || 'Admin',
+          prioridad: r.tipo === 'Vencimiento / Pago' ? 'Alta' : 'Media',
           completada: false,
           estado: 'pendiente',
-          observaciones: `[Tipo: Campo & Mantenimiento]${r.observaciones ? ` ${r.observaciones}` : ''}`,
+          observaciones: `[Tipo: ${r.tipo === 'Vencimiento / Pago' ? 'Gestión & Decisiones' : 'Campo & Mantenimiento'}]${r.observaciones ? ` ${r.observaciones}` : ''}`,
         }));
-      if (tareasSync.length > 0) {
-        try {
-          await supabase.from('tareas_campo').insert(tareasSync);
-        } catch (errSync) {
-          console.warn('No se pudo sincronizar evento operativo con tareas_campo:', errSync);
-        }
+
+      if (sanidadRows.length > 0) {
+        const { error: errSan } = await supabase.from('eventos_sanitarios').insert(sanidadRows);
+        if (errSan) throw errSan;
       }
+      if (tareaRows.length > 0) {
+        const { error: errTar } = await supabase.from('tareas_campo').insert(tareaRows);
+        if (errTar) throw errTar;
+      }
+
       notify?.(
-        rows.length > 1
-          ? `Se agendaron ${rows.length} ítems para el día con éxito.`
-          : `"${rows[0].nombre_protocolo}" agendado con éxito.`,
+        itemsToInsert.length > 1
+          ? `Se agendaron ${itemsToInsert.length} ítems en Calendario y Cuaderno.`
+          : `"${itemsToInsert[0].nombre_protocolo}" agendado con éxito.`,
         'success'
       );
       setModalNewOpen(false);
       setAgendaBatchItems([]);
       setAgendaMode('tarea');
-      setAgendaExtra({ hora: '', responsable: 'Juan', potrero_sector: '', lugar: 'Casco / Galpón' });
+      setAgendaExtra({ hora: '', responsable: 'Admin', proveedor_contratista: '', potrero_sector: '', lugar: 'Casco / Galpón' });
       setNewEvento({
         tipo: 'Vacunación',
         nombre_protocolo: '',
@@ -1217,21 +1219,25 @@ export default function CalendarioSanitarioView({
   }
 
   async function handleDeleteEvento(item) {
-    if (item.source !== 'sanidad') return;
+    const isTarea = item.originTable === 'tareas_campo' || item.source === 'tarea';
+    const isSanidad = item.source === 'sanidad' || item.originTable === 'eventos_sanitarios';
+    if (!isTarea && !isSanidad) return;
+
     const ok = await confirmAction({
       title: `¿Eliminar "${item.title}"?`,
-      description: 'El protocolo será eliminado definitivamente del calendario sanitario.',
+      description: isTarea
+        ? 'La tarea será eliminada definitivamente del Calendario y del Cuaderno de Campo.'
+        : 'El evento será eliminado definitivamente del calendario.',
       confirmText: 'Sí, eliminar',
       variant: 'danger',
     });
     if (!ok) return;
     try {
-      const { error } = await supabase
-        .from('eventos_sanitarios')
-        .delete()
-        .eq('id', item.originalId);
+      const targetTable = isTarea ? 'tareas_campo' : 'eventos_sanitarios';
+      const targetId = item.originalId ?? item.raw?.id ?? item.id;
+      const { error } = await supabase.from(targetTable).delete().eq('id', targetId);
       if (error) throw error;
-      notify?.('Protocolo eliminado del calendario.', 'success');
+      notify?.('Evento eliminado con éxito.', 'success');
       setModalEventDetail(null);
       await onRefresh?.();
     } catch (err) {
@@ -2944,34 +2950,16 @@ export default function CalendarioSanitarioView({
                           <p className="text-[11px] text-slate-500 italic break-words">{ev.observaciones}</p>
                         )}
                         <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
-                          <div className="flex items-center gap-1 flex-wrap">
-                            <a
-                              href={buildGoogleCalendarUrl(ev, selectedDateStr)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
-                              title="Abrir en Google Calendar"
-                            >
-                              <span>📅 Google Calendar</span>
-                            </a>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const pinKey = ev.originTable === 'tareas_campo' ? String(ev.rawId || ev.id) : `cal-${ev.rawId || ev.id}`;
-                                const added = toggleMiDiaId(pinKey);
-                                notify?.(
-                                  added ? `"${ev.title}" sumado a ☀️ Mi Día.` : `"${ev.title}" quitado de Mi Día.`,
-                                  'info'
-                                );
-                              }}
-                              className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer transition"
-                              title="Sumar a Mi Día (Inicio)"
-                            >
-                              ☀️ Mi Día
-                            </button>
-                          </div>
+                          <a
+                            href={buildGoogleCalendarUrl(ev, selectedDateStr)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
+                            title="Abrir en Google Calendar"
+                          >
+                            <span>📅 Google Calendar</span>
+                          </a>
                           {canToggle && (
                             <button
                               type="button"
@@ -4265,14 +4253,14 @@ export default function CalendarioSanitarioView({
                   <>
                     <div>
                       <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                        Responsable
+                        Responsable Interno
                       </label>
                       <select
                         value={agendaExtra.responsable}
                         onChange={(e) => setAgendaExtra({ ...agendaExtra, responsable: e.target.value })}
                         className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-semibold focus:outline-none focus:border-emerald-600"
                       >
-                        {['Juan', 'Luis', 'Alex', 'Cabrera', 'Admin', 'Cuadrilla'].map((resp) => (
+                        {['Juan', 'Luis', 'Alex', 'Admin', 'Abuelo'].map((resp) => (
                           <option key={resp} value={resp}>
                             {resp}
                           </option>
@@ -4280,6 +4268,30 @@ export default function CalendarioSanitarioView({
                       </select>
                     </div>
                     <div>
+                      <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+                        Proveedor / Contratista (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ej: Cabrera / Agroservicios González..."
+                        value={agendaExtra.proveedor_contratista}
+                        onChange={(e) => setAgendaExtra({ ...agendaExtra, proveedor_contratista: e.target.value })}
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 focus:outline-none focus:border-emerald-600"
+                      />
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {['Cabrera', 'Agroservicios González', 'Coop. Rauch', 'Veterinaria'].map((sug) => (
+                          <button
+                            key={sug}
+                            type="button"
+                            onClick={() => setAgendaExtra({ ...agendaExtra, proveedor_contratista: sug })}
+                            className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 text-[9.5px] font-semibold cursor-pointer"
+                          >
+                            {sug}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="sm:col-span-2">
                       <label className="text-[11px] font-semibold text-slate-700 block mb-1">
                         Potrero / Sector (opcional)
                       </label>
