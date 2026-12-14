@@ -220,7 +220,8 @@ export default function PasteSiembraGeminiModal({
   notify,
 }) {
   const [rawText, setRawText] = useState('');
-  const [attachedFiles, setAttachedFiles] = useState([]);
+  const [batchFiles, setBatchFiles] = useState([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [preview, setPreview] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -228,6 +229,7 @@ export default function PasteSiembraGeminiModal({
 
   if (!open) return null;
   const tc = resolveDolarVenta(dolarRef);
+  const MAX_FILES = 10;
 
   function handleCopyTemplate() {
     navigator.clipboard?.writeText(PLANTILLA_BASE);
@@ -242,49 +244,76 @@ export default function PasteSiembraGeminiModal({
     );
   }
 
-  async function handleFilesSelected(e) {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+  async function processIncomingFiles(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
     setErrorMsg('');
-    const binaryFiles = [];
-    let appendedText = '';
 
-    for (const f of files) {
+    const remainingSlots = Math.max(0, MAX_FILES - batchFiles.length);
+    if (remainingSlots === 0) {
+      setErrorMsg(`Alcanzaste el tope máximo de ${MAX_FILES} archivos simultáneos.`);
+      return;
+    }
+
+    const toProcess = incoming.slice(0, remainingSlots);
+    if (incoming.length > remainingSlots) {
+      setErrorMsg(`Se agregaron ${remainingSlots} archivos (tope máximo: ${MAX_FILES} archivos).`);
+    }
+
+    const newEntries = [];
+    for (const f of toProcess) {
       const lower = f.name.toLowerCase();
-      if (lower.endsWith('.txt') || lower.endsWith('.csv') || f.type.startsWith('text/')) {
+      const isText = lower.endsWith('.txt') || lower.endsWith('.csv') || f.type.startsWith('text/');
+      let textContent = '';
+      if (isText) {
         try {
-          const txt = await f.text();
-          appendedText += (appendedText ? '\n\n' : '') + txt;
+          textContent = await f.text();
         } catch {
           setErrorMsg(`No se pudo leer el archivo de texto ${f.name}.`);
+          continue;
         }
-      } else {
-        binaryFiles.push(f);
       }
+      newEntries.push({
+        id: `${f.name}_${f.size}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        file: f,
+        name: f.name,
+        sizeLabel: f.size >= 1024 * 1024
+          ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(f.size / 1024))} KB`,
+        ext: (lower.split('.').pop() || 'doc').toUpperCase(),
+        isText,
+        textContent,
+      });
     }
 
-    if (appendedText) {
-      setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${appendedText}` : appendedText));
-      setPreview(null);
-    }
-    if (binaryFiles.length > 0) {
-      setAttachedFiles((prev) => [...prev, ...binaryFiles]);
+    if (newEntries.length > 0) {
+      setBatchFiles((prev) => [...prev, ...newEntries].slice(0, MAX_FILES));
       setPreview(null);
     }
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
+  async function handleFilesSelected(e) {
+    await processIncomingFiles(e.target.files);
+  }
+
   async function handleParseText() {
-    const txt = rawText.trim();
-    if (!txt && attachedFiles.length === 0) {
+    const textFilesContent = batchFiles
+      .filter((bf) => bf.isText && bf.textContent)
+      .map((bf) => bf.textContent.trim())
+      .join('\n\n');
+    const binaryFiles = batchFiles.filter((bf) => !bf.isText).map((bf) => bf.file);
+    const combinedText = [rawText.trim(), textFilesContent].filter(Boolean).join('\n\n');
+
+    if (!combinedText && binaryFiles.length === 0) {
       setErrorMsg('Pegá un texto o subí uno o más archivos antes de procesar.');
       return;
     }
     setErrorMsg('');
 
-    // 1. Parser local instantáneo en 0 ms (si hay texto con etiquetas y sin binarios pendientes)
-    if (txt && attachedFiles.length === 0) {
-      const localResult = parseStructuredLocal(txt, potreros, tc);
+    // 1. Parser local instantáneo en 0 ms (si solo hay texto / archivos .txt-.csv con etiquetas)
+    if (combinedText && binaryFiles.length === 0) {
+      const localResult = parseStructuredLocal(combinedText, potreros, tc);
       if (
         localResult &&
         (localResult.cultivo ||
@@ -296,7 +325,7 @@ export default function PasteSiembraGeminiModal({
       }
     }
 
-    // 2. Respaldo Gemini 2.5 Flash blindado (texto libre y/o múltiples PDFs/imágenes)
+    // 2. Respaldo Gemini 2.5 Flash blindado (texto libre y/o múltiples PDFs/imágenes unificados)
     setParsing(true);
     try {
       const potList = (potreros || [])
@@ -304,8 +333,8 @@ export default function PasteSiembraGeminiModal({
         .join(', ');
       const prompt = `Convertí esta información de siembra en JSON estricto para Estancia San José.
 Potreros reales del campo: ${potList}
-${txt ? `Texto pegado:\n"""\n${txt}\n"""` : 'Analizá los archivos adjuntos.'}
-Reglas: si un precio dice "A definir" o no figura, devolvé 0.
+${combinedText ? `Texto y archivos de texto adjuntos:\n"""\n${combinedText}\n"""` : 'Analizá los archivos adjuntos.'}
+Reglas: si un precio dice "A definir" o no figura, devolvé 0. Cruzá toda la información de los archivos (cotización, receta, laboreos, notas) en una sola orden unificada.
 Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
 {
   "cultivo": "string",
@@ -323,7 +352,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
 }`;
 
       const parts = [{ text: prompt }];
-      for (const f of attachedFiles) {
+      for (const f of binaryFiles) {
         const b64 = await fileToBase64(f);
         parts.push({
           inlineData: {
@@ -463,51 +492,85 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
             className="w-full p-3 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-xs font-mono text-slate-900 focus:outline-none focus:border-emerald-600"
           />
 
-          {/* Subida multi-archivo */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300">
-            <div className="flex items-center gap-2 text-slate-600">
-              <Upload className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>Subir uno o varios archivos juntos (TXT/CSV en UTF-8, PDFs, fotos):</span>
-            </div>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept=".txt,.csv,.pdf,.jpg,.jpeg,.png,.webp"
-              onChange={handleFilesSelected}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer"
-            >
-              + Seleccionar Archivos
-            </button>
-          </div>
-
-          {attachedFiles.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {attachedFiles.map((f, idx) => (
-                <span
-                  key={`${f.name}-${idx}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-bold"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span className="truncate max-w-[180px]">{f.name}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachedFiles((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="text-sky-600 hover:text-rose-600 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+          {/* Dropzone multi-archivo (hasta 10 archivos simultáneos) */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(true);
+            }}
+            onDragLeave={() => setIsDraggingFiles(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFiles(false);
+              if (e.dataTransfer?.files?.length) {
+                processIncomingFiles(e.dataTransfer.files);
+              }
+            }}
+            className={`p-3.5 rounded-xl border-2 border-dashed transition space-y-2.5 ${
+              isDraggingFiles
+                ? 'border-emerald-500 bg-emerald-50/70'
+                : 'border-slate-300 bg-slate-50/80'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-slate-700 font-medium">
+                <Upload className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  Arrastrá o seleccioná hasta <strong>{MAX_FILES} archivos</strong> (.txt, .csv, .pdf, .jpg, .png, .webp)
                 </span>
-              ))}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".txt,.csv,.pdf,.jpg,.jpeg,.png,.webp"
+                onChange={handleFilesSelected}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={batchFiles.length >= MAX_FILES}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 disabled:opacity-50 text-emerald-900 border border-emerald-300 text-[11px] font-bold cursor-pointer transition"
+              >
+                + Agregar más archivos ({batchFiles.length}/{MAX_FILES})
+              </button>
             </div>
-          )}
+
+            {batchFiles.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                {batchFiles.map((bf) => (
+                  <div
+                    key={bf.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px]"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <FileText
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          bf.isText ? 'text-emerald-700' : 'text-sky-700'
+                        }`}
+                      />
+                      <span className="font-bold text-slate-900 truncate">{bf.name}</span>
+                      <span className="text-[10px] text-slate-500 shrink-0 tabular-nums">
+                        {bf.ext} · {bf.sizeLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchFiles((prev) => prev.filter((item) => item.id !== bf.id));
+                        setPreview(null);
+                      }}
+                      className="p-0.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                      title="Quitar archivo"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
@@ -518,7 +581,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
           <div className="flex justify-end">
             <button
               type="button"
-              disabled={parsing || (!rawText.trim() && attachedFiles.length === 0)}
+              disabled={parsing || (!rawText.trim() && batchFiles.length === 0)}
               onClick={handleParseText}
               className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
             >
