@@ -2801,7 +2801,7 @@ export default function CalendarioSanitarioView({
             </div>
 
             {/* Días semana */}
-            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-slate-700 py-1 border-b border-slate-200">
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold bg-slate-100 border-y border-slate-200 text-slate-700 py-1.5 rounded-lg">
               {DIAS_SEMANA_CORTOS.map((d) => (
                 <div key={d}>{d}</div>
               ))}
@@ -2812,29 +2812,34 @@ export default function CalendarioSanitarioView({
               {calendarCells.map((cell, idx) => {
                 const isToday = cell.dateStr === hoyStr;
                 const isSelected = cell.dateStr === selectedDateStr;
+                const isWeekend = idx % 7 === 5 || idx % 7 === 6;
 
                 return (
                   <div
                     key={idx}
                     onClick={() => setSelectedDateStr(cell.dateStr)}
                     className={`min-h-[70px] sm:min-h-[82px] p-1 rounded-lg border flex flex-col justify-between transition cursor-pointer ${
-                      isSelected
+                      isToday
+                        ? 'ring-2 ring-emerald-600 border-emerald-600 bg-emerald-50/40'
+                        : isSelected
                         ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/40'
-                        : cell.isCurrentMonth
-                        ? 'bg-white border-slate-200 text-slate-800 hover:border-emerald-400'
-                        : 'bg-slate-50 border-slate-100 text-slate-400'
+                        : !cell.isCurrentMonth
+                        ? 'bg-slate-100/40 border-slate-100 text-slate-400'
+                        : isWeekend
+                        ? 'bg-slate-100/80 border-slate-200 text-slate-800 hover:border-emerald-400'
+                        : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-400'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-[11px] font-bold w-5 h-5 flex items-center justify-center rounded-md ${
+                        className={`text-[11px] font-bold flex items-center justify-center ${
                           isToday
-                            ? 'bg-emerald-700 text-white font-black'
+                            ? 'bg-emerald-700 text-white rounded-full px-2 py-0.5 font-black'
                             : isSelected
-                            ? 'bg-emerald-100 text-emerald-900 font-black'
+                            ? 'w-5 h-5 rounded-md bg-emerald-100 text-emerald-900 font-black'
                             : cell.isCurrentMonth
-                            ? 'text-slate-800'
-                            : 'text-slate-400'
+                            ? 'w-5 h-5 rounded-md text-slate-800'
+                            : 'w-5 h-5 rounded-md text-slate-400'
                         }`}
                       >
                         {cell.dayNumber}
