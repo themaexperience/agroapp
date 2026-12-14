@@ -2765,11 +2765,11 @@ export default function CalendarioSanitarioView({
         </div>
       )}
 
-      {/* MODO 3: ◫ MIXTA (Calendario a la izquierda + Tarjetas ejecutables a la derecha) */}
+      {/* MODO 3: ◫ MIXTA (Calendario Cron/Notion a la izquierda + Detalle del Día a la derecha) */}
       {viewMode === 'mixta' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Columna Izquierda: Calendario Mensual Luminoso */}
-          <div className="lg:col-span-7 bg-white border border-slate-300/80 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Columna Izquierda: Calendario Mensual con Contraste Temporal */}
+          <div className="xl:col-span-8 bg-white border border-slate-200/90 rounded-2xl shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2">
                 <button
@@ -2813,6 +2813,7 @@ export default function CalendarioSanitarioView({
                 const isToday = cell.dateStr === hoyStr;
                 const isSelected = cell.dateStr === selectedDateStr;
                 const isWeekend = idx % 7 === 5 || idx % 7 === 6;
+                const isPast = cell.isCurrentMonth && cell.dateStr < hoyStr;
 
                 return (
                   <div
@@ -2820,15 +2821,17 @@ export default function CalendarioSanitarioView({
                     onClick={() => setSelectedDateStr(cell.dateStr)}
                     className={`min-h-[70px] sm:min-h-[82px] p-1 rounded-lg border flex flex-col justify-between transition cursor-pointer ${
                       isToday
-                        ? 'ring-2 ring-emerald-600 border-emerald-600 bg-emerald-50/40'
+                        ? 'ring-2 ring-inset ring-emerald-600 border-emerald-600 bg-emerald-50/60'
                         : isSelected
-                        ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/40'
+                        ? 'bg-slate-900/[0.03] ring-2 ring-inset ring-slate-900 border-slate-900'
                         : !cell.isCurrentMonth
                         ? 'bg-slate-100/40 border-slate-100 text-slate-400'
+                        : isPast
+                        ? 'bg-slate-50/80 border-slate-200/80 text-slate-400 hover:border-slate-300'
                         : cell.events.length > 0
                         ? 'bg-emerald-50/40 border-emerald-200/80 text-slate-800 hover:border-emerald-400'
                         : isWeekend
-                        ? 'bg-slate-100/80 border-slate-200 text-slate-800 hover:border-emerald-400'
+                        ? 'bg-slate-100/90 border-slate-200 text-slate-800 hover:border-emerald-400'
                         : 'bg-white border-slate-200 text-slate-800 hover:border-emerald-400'
                     }`}
                   >
@@ -2874,7 +2877,7 @@ export default function CalendarioSanitarioView({
           </div>
 
           {/* Columna Derecha: Agenda del Día limpia */}
-          <div className="lg:col-span-5 bg-white border border-slate-300/80 rounded-2xl shadow-sm p-4 sm:p-5 space-y-3">
+          <div className="xl:col-span-4 bg-white border border-slate-200/90 rounded-2xl shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200">
               <div>
                 <span className="text-[10px] font-bold uppercase text-slate-600 block">

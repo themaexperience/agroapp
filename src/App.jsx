@@ -1856,8 +1856,8 @@ export default function App() {
         </div>
       )}
 
-      {/* MENÚ LATERAL ESCRITORIO / TABLET (Capa 1: Marco Oscuro Protagonista) */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-[#0E1E19] text-slate-200 border-r border-slate-800 shrink-0 justify-between lg:sticky lg:top-0 lg:h-screen z-40">
+      {/* MENÚ LATERAL ESCRITORIO / TABLET (Fijo a la izquierda, cero recorte) */}
+      <aside className="hidden lg:flex lg:fixed lg:inset-y-0 lg:left-0 lg:w-64 lg:translate-x-0 z-30 flex-col justify-between bg-[#0B1915] text-slate-200 border-r border-emerald-950/60">
         <div className="overflow-y-auto flex-1">
           <div className="p-3.5 border-b border-white/10 flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1954,11 +1954,11 @@ export default function App() {
           )}
 
           {/* Fila 1: Utilidades discretas en 3 columnas */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1">
             <button
               type="button"
               onClick={() => setShowSnapshotsModal(true)}
-              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white text-[11px] font-medium py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
               title="Puntos de Restauración y Respaldos en Supabase"
             >
               <Shield className="w-3 h-3 text-emerald-400 shrink-0" />
@@ -1967,7 +1967,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleToggleSandbox}
-              className={`text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+              className={`text-[11px] font-medium py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0 ${
                 isSandboxMode
                   ? 'bg-amber-400 text-slate-950 font-bold'
                   : 'bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white'
@@ -1984,7 +1984,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-rose-300 text-[11px] font-medium py-1.5 px-2 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              className="bg-white/5 hover:bg-white/10 text-slate-300 hover:text-rose-300 text-[11px] font-medium py-1.5 px-1.5 rounded-lg flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
               title={`Cerrar sesión (${session?.user?.email || 'usuario'})`}
             >
               <LogOut className="w-3 h-3 shrink-0" />
@@ -2008,8 +2008,8 @@ export default function App() {
       </aside>
 
       {/* CONTENIDO PRINCIPAL */}
-      <div className="flex-1 min-w-0 flex flex-col max-w-full pt-0">
-        <header className="hidden md:flex bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3.5 h-12 items-center justify-between gap-2 sticky top-0 z-30 shadow-xs max-w-full overflow-visible transition-all">
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen bg-[#E4E9F0] max-w-full pt-0">
+        <header className="hidden lg:flex bg-white/85 backdrop-blur-md border-b border-slate-200/90 px-4 h-12 items-center justify-between gap-2 sticky top-0 z-20 shadow-xs max-w-full overflow-visible transition-all">
           {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): FECHA AUTOMÁTICA, DÓLAR Y MAG */}
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {/* 1. FECHA ACTUAL DEL SISTEMA (SOLO LECTURA, SIN INPUT NI BORDE) */}
