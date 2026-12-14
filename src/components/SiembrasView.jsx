@@ -25,6 +25,8 @@ import {
   Tractor,
   ClipboardList,
   DollarSign,
+  Sparkles,
+  Copy,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -37,6 +39,7 @@ import { DEFAULT_DOLAR_VENTA, resolveDolarVenta } from '../utils/valuationEngine
 import { confirmAction } from './ConfirmDialog';
 import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
+import GeminiPresupuestoSiembraModal from './GeminiPresupuestoSiembraModal.jsx';
 
 const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
 
@@ -819,6 +822,96 @@ export default function SiembrasView({
     }
   }
 
+  const [showPresupuestoIaModal, setShowPresupuestoIaModal] = useState(false);
+
+  function handleApplyPresupuestoIa(parsed) {
+    const tc = resolveDolarVenta(dolarRef);
+    const monGlobal = String(parsed?.moneda_presupuesto || 'USD').toUpperCase();
+    const toUsd = (val, mon) => {
+      const n = Number(val) || 0;
+      return String(mon || monGlobal).toUpperCase() === 'ARS' ? Math.round((n / tc) * 100) / 100 : n;
+    };
+
+    // Match potrero
+    let matchedPotreroNum = '';
+    let matchedHa = Number(parsed?.hectareas) || 0;
+    if (parsed?.potrero_detectado) {
+      const numMatch = String(parsed.potrero_detectado).match(/\d+/);
+      if (numMatch) {
+        const pObj = (potreros || []).find((p) => Number(p.numero) === Number(numMatch[0]));
+        if (pObj) {
+          matchedPotreroNum = String(pObj.numero);
+          if (!matchedHa) matchedHa = Number(pObj.hectareas) || 0;
+        }
+      }
+    }
+
+    const mappedInsumos = (Array.isArray(parsed?.insumos) ? parsed.insumos : []).map((it, idx) => {
+      const dosis = Number(it.dosis_ha) || 0;
+      const precioUsd = toUsd(it.precio_unitario, it.moneda);
+      const totalLote = matchedHa > 0 ? Math.round(dosis * matchedHa * 100) / 100 : 0;
+      const costoHa = Math.round(dosis * precioUsd * 100) / 100;
+      return {
+        id: `ia_ins_${Date.now()}_${idx}`,
+        producto: it.producto || '',
+        tipo: TIPOS_INSUMO.includes(it.categoria) ? it.categoria : 'Agroquímico/Coadyuvante',
+        dosis_ha: dosis,
+        unidad: UNIDADES_DOSIS.includes(it.unidad) ? it.unidad : 'kg/ha',
+        precio_unitario: precioUsd,
+        total_lote: totalLote,
+        costo_ha: costoHa,
+        subtotal: Math.round(costoHa * matchedHa * 100) / 100,
+      };
+    });
+
+    const mappedLaboreos = (Array.isArray(parsed?.laboreos) ? parsed.laboreos : []).map((lb, idx) => {
+      const costoHaUsd = toUsd(lb.costo_ha, lb.moneda);
+      return {
+        id: `ia_lab_${Date.now()}_${idx}`,
+        labor: lb.labor || 'Siembra',
+        modalidad: parsed?.contratista ? 'Contratista' : 'Propio',
+        fecha: todayIso,
+        costo_ha: costoHaUsd,
+        subtotal: Math.round(costoHaUsd * matchedHa * 100) / 100,
+      };
+    });
+
+    setForm((prev) => ({
+      ...prev,
+      id: null,
+      potrero_numero: matchedPotreroNum || prev.potrero_numero,
+      superficie_ha: matchedHa > 0 ? String(matchedHa) : prev.superficie_ha,
+      cultivo: parsed?.cultivo || prev.cultivo,
+      variedad: parsed?.variedad || prev.variedad,
+      campana: parsed?.campana || prev.campana,
+      estado: 'Planificada',
+      insumos: mappedInsumos.length > 0 ? mappedInsumos : prev.insumos,
+      indicaciones_caldo: parsed?.indicaciones_caldo || prev.indicaciones_caldo,
+      laboreos: mappedLaboreos.length > 0 ? mappedLaboreos : prev.laboreos,
+      observaciones: parsed?.notas_campo || prev.observaciones,
+    }));
+    setDrawerOpen(true);
+  }
+
+  function handleCopyFichaWhatsApp() {
+    if (!fichaData) return;
+    const s = fichaData.siembra;
+    const lines = [
+      `*FICHA TÉCNICA DE SIEMBRA — ESTANCIA SAN JOSÉ*`,
+      `📍 Potrero: P#${s.potrero_numero || '-'} (${fichaData.ha} ha)`,
+      `🌱 Cultivo: ${s.cultivo || s.cultivo_variedad || '-'}${s.variedad ? ` (${s.variedad})` : ''}`,
+      `📅 Fecha: ${formatFechaAR(s.fecha)} · Campaña ${s.campana || '2026/2027'}`,
+      ``,
+      `*INSUMOS A RETIRAR DEL GALPÓN:*`,
+      ...(fichaData.insumos || []).map(
+        (it) => `• ${it.producto}: ${it.dosis_ha} ${it.unidad} → *${Number(it.total_lote || 0).toLocaleString('es-AR')} totales*`
+      ),
+      fichaData.caldo ? `\n*INDICACIONES DE CALDO / MEZCLA:*\n${fichaData.caldo}` : '',
+    ].filter(Boolean);
+    navigator.clipboard?.writeText(lines.join('\n'));
+    notify?.('Ficha Técnica copiada al portapapeles para WhatsApp.', 'success');
+  }
+
   // Imprimir Ficha limpia (@media print)
   function handlePrintFicha() {
     if (typeof window === 'undefined') return;
@@ -903,7 +996,16 @@ export default function SiembrasView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowPresupuestoIaModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 text-emerald-700" />
+              <span>Importar Presupuesto / Receta IA</span>
+            </button>
+
             <button
               type="button"
               onClick={openNewDrawer}
@@ -1239,6 +1341,14 @@ export default function SiembrasView({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyFichaWhatsApp}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>WhatsApp</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handlePrintFicha}
@@ -2418,6 +2528,15 @@ export default function SiembrasView({
           )}
         </div>
       )}
+
+      <GeminiPresupuestoSiembraModal
+        open={showPresupuestoIaModal}
+        onClose={() => setShowPresupuestoIaModal(false)}
+        potreros={potreros}
+        dolarRef={dolarRef}
+        onApplyToForm={handleApplyPresupuestoIa}
+        notify={notify}
+      />
     </>
   );
 }
