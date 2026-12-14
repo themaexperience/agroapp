@@ -746,7 +746,8 @@ export default function SiembrasView({
     });
   }
 
-  function openNewDrawer() {
+  function resetFormNuevaSiembra() {
+    clearNuevaSiembraDraft();
     const emptyForm = {
       id: null,
       potrero_numero: '',
@@ -767,32 +768,14 @@ export default function SiembrasView({
       notas: '',
       laboreos: [],
     };
-
-    let restoredForm = emptyForm;
-    try {
-      const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
-      if (rawDraft) {
-        const parsed = JSON.parse(rawDraft);
-        const hasContent =
-          parsed &&
-          parsed.id == null &&
-          (parsed.potrero_numero ||
-            (Array.isArray(parsed.lotes_asignados) && parsed.lotes_asignados.length > 0) ||
-            parsed.cultivo_variedad ||
-            (Array.isArray(parsed.insumos) && parsed.insumos.length > 0) ||
-            (Array.isArray(parsed.laboreos) && parsed.laboreos.length > 0) ||
-            parsed.indicaciones_caldo ||
-            parsed.notas);
-        if (hasContent) {
-          restoredForm = { ...emptyForm, ...parsed, id: null };
-          notify?.('Se recuperó el borrador temporal de tu Orden de Siembra.', 'info');
-        }
-      }
-    } catch {}
-
     setSelectedPotreroToAdd('');
-    setForm(restoredForm);
+    setForm(emptyForm);
     setInitialFormSnapshot(JSON.stringify(emptyForm));
+    return emptyForm;
+  }
+
+  function openNewDrawer() {
+    resetFormNuevaSiembra();
     setDrawerOpen(true);
   }
 
@@ -842,9 +825,7 @@ export default function SiembrasView({
       const ok = window.confirm('Tenés cambios sin guardar. ¿Querés salir y descartarlos?');
       if (!ok) return;
     }
-    if (form.id == null) {
-      clearNuevaSiembraDraft();
-    }
+    resetFormNuevaSiembra();
     setDrawerOpen(false);
   }
 

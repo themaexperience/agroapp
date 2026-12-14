@@ -293,6 +293,19 @@ export default function PasteSiembraGeminiModal({
   const tc = resolveDolarVenta(dolarRef);
   const MAX_FILES = 10;
 
+  function resetImportador() {
+    setRawText('');
+    setBatchFiles([]);
+    setPreview(null);
+    setErrorMsg('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  function handleCloseModal() {
+    resetImportador();
+    onClose?.();
+  }
+
   function handleCopyTemplate() {
     navigator.clipboard?.writeText(PLANTILLA_BASE);
     notify?.('Plantilla base copiada al portapapeles.', 'success');
@@ -487,7 +500,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -691,7 +704,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
           >
             Cancelar
@@ -702,7 +715,7 @@ Devolvé SOLO un JSON válido (sin markdown ni texto extra) con esta estructura:
             onClick={() => {
               if (!preview) return;
               onApplyParsed?.(preview);
-              onClose?.();
+              handleCloseModal();
             }}
             className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
           >
