@@ -1,5 +1,15 @@
 import React, { useState, useMemo } from 'react';
-import { Sparkles, Save, FileDown, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  Sparkles,
+  Save,
+  FileDown,
+  RefreshCw,
+  Trash2,
+  RotateCcw,
+  AlertTriangle,
+  CheckCircle2,
+  ShieldAlert,
+} from 'lucide-react';
 import { safeNum, safeDiv, resolveDolarVenta } from '../utils/valuationEngine.js';
 import { callGeminiApi } from '../lib/geminiService.js';
 import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
@@ -7,10 +17,28 @@ import FormattedNumberInput from './ui/FormattedNumberInput.jsx';
 
 const STORAGE_KEY = 'san_jose_escenarios_simulador_v1';
 
-const POLITICAS_RODEO = [
-  { id: 'mantener', label: 'Mantener Stock Actual', factorStock: 1.0, factorVacas: 1.0 },
-  { id: 'crecer', label: 'Crecer +10% Vientres', factorStock: 1.06, factorVacas: 1.1 },
-  { id: 'achicar', label: 'Achicar -10% Carga', factorStock: 0.9, factorVacas: 0.9 },
+const OBJETIVOS_RODEO = [
+  {
+    id: 'estabilizar',
+    label: 'Estabilizar Rodeo',
+    sub: 'Repone ~15% refugo anual',
+    retencionSobreHembras: 0.36, // ~15% de vacas
+    alerta: null,
+  },
+  {
+    id: 'crecer',
+    label: 'Retener para Crecer',
+    sub: '+10% vientres/año',
+    retencionSobreHembras: 0.62,
+    alerta: null,
+  },
+  {
+    id: 'liquidar',
+    label: 'Liquidar Destete',
+    sub: 'Máxima caja corta (sin reposición)',
+    retencionSobreHembras: 0,
+    alerta: 'Sin retención de vaquillonas: el plantel de vientres se reducirá ~15% anual.',
+  },
 ];
 
 export default function SimuladorEscenariosPanel({
@@ -27,17 +55,30 @@ export default function SimuladorEscenariosPanel({
   const baseGastoUsd = Math.max(Math.round(safeNum(resumenFinanciero?.gastoTotalUsd, 75516)), 1000);
   const baseIngresoUsd = Math.round(safeNum(resumenFinanciero?.ingresosVentasUsd, 0));
   const baseVentasCab = Math.round(safeNum(resumenFinanciero?.cabezasVendidas, 0));
+  const basePesoKg =
+    peActual.usaVentasReales && peActual.pesoPromedioVentaKg > 0
+      ? peActual.pesoPromedioVentaKg
+      : 200;
   const basePrecioKgArs = peActual.precioNetoKgArs || peActual.precioPromedioMagArsKg || 6774;
 
-  // Producción anual vendible real estimada (~terneros destetados no retenidos + refugo vacas ~15% ≈ 650 cab.)
-  const prodVendibleAnual = Math.max(Math.round(vacasActivas * 0.665), 250);
+  const defaultDestete = 82;
+  const calcProdSostenible = (vacas, destetePct, objId) => {
+    const obj = OBJETIVOS_RODEO.find((o) => o.id === objId) || OBJETIVOS_RODEO[0];
+    const terneros = Math.round(vacas * (destetePct / 100));
+    const hembrasRetenidas = Math.round(terneros * 0.5 * obj.retencionSobreHembras);
+    const refugoVacas = Math.round(vacas * 0.15);
+    return Math.max(0, terneros - hembrasRetenidas + refugoVacas);
+  };
 
-  const [presetActivo, setPresetActivo] = useState('equilibrio');
+  const [fuenteDatos, setFuenteDatos] = useState('reales'); // 'reales' | 'libre'
+  const [objetivoRodeo, setObjetivoRodeo] = useState('estabilizar');
+  const [pctDestete, setPctDestete] = useState(defaultDestete);
   const [estructuraUsd, setEstructuraUsd] = useState(baseGastoUsd);
-  const [cabezasVentaAnio, setCabezasVentaAnio] = useState(prodVendibleAnual);
-  const [pesoMixKg, setPesoMixKg] = useState(200);
+  const [cabezasVentaAnio, setCabezasVentaAnio] = useState(() =>
+    calcProdSostenible(vacasActivas, defaultDestete, 'estabilizar')
+  );
+  const [pesoMixKg, setPesoMixKg] = useState(basePesoKg);
   const [precioNetoKgArs, setPrecioNetoKgArs] = useState(basePrecioKgArs);
-  const [politicaRodeo, setPoliticaRodeo] = useState('mantener');
 
   const [loadingIa, setLoadingIa] = useState(false);
   const [dictamenIa, setDictamenIa] = useState(null);
@@ -54,42 +95,37 @@ export default function SimuladorEscenariosPanel({
 
   const cargaActual = Math.round(safeDiv(totalCabezasActivas, totalHectareas, 0) * 100) / 100;
 
-  const presetLabels = {
-    conservador: 'Conservador',
-    equilibrio: 'Equilibrio',
-    expansion: 'Expansión',
-  };
-
-  function aplicarPreset(tipo) {
-    setPresetActivo(tipo);
-    if (tipo === 'conservador') {
-      setEstructuraUsd(Math.round(baseGastoUsd * 1.05));
-      setCabezasVentaAnio(Math.round(prodVendibleAnual * 0.88));
-      setPesoMixKg(190);
-      setPrecioNetoKgArs(Math.round(basePrecioKgArs * 0.92));
-      setPoliticaRodeo('achicar');
-    } else if (tipo === 'equilibrio') {
-      setEstructuraUsd(baseGastoUsd);
-      setCabezasVentaAnio(prodVendibleAnual);
-      setPesoMixKg(200);
-      setPrecioNetoKgArs(basePrecioKgArs);
-      setPoliticaRodeo('mantener');
-    } else {
-      setEstructuraUsd(Math.round(baseGastoUsd * 1.08));
-      setCabezasVentaAnio(Math.round(prodVendibleAnual * 0.94));
-      setPesoMixKg(215);
-      setPrecioNetoKgArs(Math.round(basePrecioKgArs * 1.05));
-      setPoliticaRodeo('crecer');
-    }
+  function cargarValoresReales() {
+    setFuenteDatos('reales');
+    setEstructuraUsd(baseGastoUsd);
+    setPesoMixKg(basePesoKg);
+    setPrecioNetoKgArs(basePrecioKgArs);
+    setCabezasVentaAnio(calcProdSostenible(vacasActivas, safeNum(pctDestete, 82), objetivoRodeo));
     setDictamenIa(null);
   }
 
+  function cargarUltimosValoresVenta() {
+    setPesoMixKg(basePesoKg);
+    setPrecioNetoKgArs(basePrecioKgArs);
+    setDictamenIa(null);
+  }
+
+  function handleChangeObjetivo(objId) {
+    setObjetivoRodeo(objId);
+    const prodSost = calcProdSostenible(vacasActivas, safeNum(pctDestete, 82), objId);
+    setCabezasVentaAnio(prodSost);
+    setDictamenIa(null);
+  }
+
+  // Cálculo paso a paso Año 1, Año 2, Año 3
   const sim = useMemo(() => {
     const estUsd = Math.max(safeNum(estructuraUsd, 0), 0);
     const estArs = estUsd * tc;
     const cabVenta = Math.max(safeNum(cabezasVentaAnio, 0), 0);
     const peso = Math.max(safeNum(pesoMixKg, 0), 0);
     const precioKg = Math.max(safeNum(precioNetoKgArs, 0), 0);
+    const destete = Math.min(Math.max(safeNum(pctDestete, 82), 40), 100);
+    const obj = OBJETIVOS_RODEO.find((o) => o.id === objetivoRodeo) || OBJETIVOS_RODEO[0];
 
     const valorAnimalArs = peso * precioKg;
     const ingresoAnualArs = cabVenta * valorAnimalArs;
@@ -100,19 +136,54 @@ export default function SimuladorEscenariosPanel({
       valorAnimalArs > 0 && estArs > 0 ? Math.ceil(safeDiv(estArs, valorAnimalArs, 0)) : 0;
     const cabezasLibres = cabVenta - cabezasEquilibrio;
 
-    const pol = POLITICAS_RODEO.find((p) => p.id === politicaRodeo) || POLITICAS_RODEO[0];
-    const stockResultante = Math.round(totalCabezasActivas * pol.factorStock);
-    const vacasResultantes = Math.round(vacasActivas * pol.factorVacas);
-    const cargaCabHa = Math.round(safeDiv(stockResultante, totalHectareas, 0) * 100) / 100;
-    const evTotal = Math.round(vacasResultantes * 1.0 + Math.max(stockResultante - vacasResultantes, 0) * 0.55);
-    const cargaEvHa = Math.round(safeDiv(evTotal, totalHectareas, 0) * 100) / 100;
+    const prodSostenible = calcProdSostenible(vacasActivas, destete, objetivoRodeo);
+    const descapitalizacionCab = cabVenta - prodSostenible;
 
+    const anios = [];
+    let stockInicio = totalCabezasActivas;
+    let vacasInicio = vacasActivas > 0 ? vacasActivas : Math.round(totalCabezasActivas * 0.49);
+
+    for (let y = 1; y <= 3; y++) {
+      const ternerosLogrados = Math.round(vacasInicio * (destete / 100));
+      const hembrasRetenidas = Math.round(ternerosLogrados * 0.5 * obj.retencionSobreHembras);
+      const refugoVacas = Math.round(vacasInicio * 0.15);
+      const mortandad = Math.round(stockInicio * 0.02);
+      const stockCierre = Math.max(100, Math.round(stockInicio + ternerosLogrados - cabVenta - mortandad));
+      const vacasCierre = Math.max(
+        100,
+        Math.round(vacasInicio + hembrasRetenidas - refugoVacas - Math.round(vacasInicio * 0.02))
+      );
+      const cargaCabHa = Math.round(safeDiv(stockCierre, totalHectareas, 0) * 100) / 100;
+      const evTotal = Math.round(vacasCierre * 1.0 + Math.max(stockCierre - vacasCierre, 0) * 0.55);
+      const cargaEvHa = Math.round(safeDiv(evTotal, totalHectareas, 0) * 100) / 100;
+
+      anios.push({
+        anio: y,
+        stockCierre,
+        vacasCierre,
+        ventas: cabVenta,
+        margenUsd: Math.round(margenAnualUsd),
+        cargaCabHa,
+        cargaEvHa,
+      });
+
+      stockInicio = stockCierre;
+      vacasInicio = vacasCierre;
+    }
+
+    const finalAnio = anios[2];
     const estadoCarga =
-      cargaCabHa > 1.1
+      finalAnio.cargaCabHa > 1.15
         ? { label: 'Sobrecarga', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
-        : cargaCabHa > 1.0
+        : finalAnio.cargaCabHa > 1.0
         ? { label: 'Ajustada', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
         : { label: 'Óptima', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
+
+    // Sensibilidad rápida: -15% precio y +10% estructura
+    const eqStressPrecio =
+      valorAnimalArs * 0.85 > 0 && estArs > 0 ? Math.ceil(safeDiv(estArs, valorAnimalArs * 0.85, 0)) : 0;
+    const eqStressEstructura =
+      valorAnimalArs > 0 && estArs * 1.1 > 0 ? Math.ceil(safeDiv(estArs * 1.1, valorAnimalArs, 0)) : 0;
 
     return {
       estUsd,
@@ -120,19 +191,22 @@ export default function SimuladorEscenariosPanel({
       margenAnualUsd: Math.round(margenAnualUsd),
       cabezasEquilibrio,
       cabezasLibres,
-      stockResultante,
-      vacasResultantes,
-      cargaCabHa,
-      cargaEvHa,
+      prodSostenible,
+      descapitalizacionCab,
+      anios,
+      finalAnio,
       estadoCarga,
-      politicaLabel: pol.label,
+      objetivoObj: obj,
+      eqStressPrecio,
+      eqStressEstructura,
     };
   }, [
     estructuraUsd,
     cabezasVentaAnio,
     pesoMixKg,
     precioNetoKgArs,
-    politicaRodeo,
+    pctDestete,
+    objetivoRodeo,
     tc,
     totalCabezasActivas,
     vacasActivas,
@@ -143,28 +217,47 @@ export default function SimuladorEscenariosPanel({
     setLoadingIa(true);
     try {
       const promptCompacto = [
-        `ESCENARIO: ${presetLabels[presetActivo]} · Política: ${sim.politicaLabel}`,
-        `HOY REAL: ${totalCabezasActivas} cab (${vacasActivas} vacas, ${cargaActual} cab/ha en ${Math.round(totalHectareas)} ha). Estructura USD ${baseGastoUsd}/año. Ventas acumuladas: ${baseVentasCab} cab (USD ${baseIngresoUsd}).`,
-        `PROYECTADO: Estructura USD ${sim.estUsd}/año. Ventas ${cabezasVentaAnio} cab × ${pesoMixKg} kg a $${precioNetoKgArs}/kg = Ingreso USD ${sim.ingresoAnualUsd}/año. Margen USD ${sim.margenAnualUsd}/año. Equilibrio ${sim.cabezasEquilibrio} cab (${sim.cabezasLibres} cab libres). Stock resultante: ${sim.stockResultante} cab (${sim.cargaCabHa} cab/ha · ${sim.cargaEvHa} EV/ha · ${sim.estadoCarga.label}).`,
-        `Respondé en español rioplatense en EXACTAMENTE 3 puntos concretos (1-2 líneas cada uno):`,
-        `1. Caja y Punto de Equilibrio:`,
-        `2. Pasto y Carga Animal:`,
-        `3. Acción Concreta Recomendada:`,
+        `CAMPO: Estancia San José (Cuenca del Salado, Las Flores, Bs. As., ${Math.round(totalHectareas)} ha).`,
+        `HOY REAL: ${totalCabezasActivas} cab (${vacasActivas} vacas, ${cargaActual} cab/ha). Estructura USD ${baseGastoUsd}/año. Ref últimas ventas: ${basePesoKg} kg/cab a $${basePrecioKgArs}/kg.`,
+        `ESCENARIO SIMULADO: Objetivo "${sim.objetivoObj.label}", Destete ${pctDestete}%. Estructura USD ${sim.estUsd}/año. Ventas ${cabezasVentaAnio} cab/año (Prod. sostenible: ${sim.prodSostenible} cab/año, desvío: ${sim.descapitalizacionCab} cab). Mix ${pesoMixKg} kg a $${precioNetoKgArs}/kg -> Ingreso USD ${sim.ingresoAnualUsd}/año, Margen USD ${sim.margenAnualUsd}/año. Equilibrio ${sim.cabezasEquilibrio} cab (${sim.cabezasLibres} libres). Stress -15% precio => equilibrio ${sim.eqStressPrecio} cab; Stress +10% estructura => equilibrio ${sim.eqStressEstructura} cab. Stock Año 3: ${sim.finalAnio.stockCierre} cab (${sim.finalAnio.cargaCabHa} cab/ha, ${sim.finalAnio.cargaEvHa} EV/ha).`,
+        `Devolvé ÚNICAMENTE un JSON válido (sin markdown ni texto extra) con esta estructura exacta:`,
+        `{`,
+        `  "semaforo": "solido" | "ajustado" | "riesgo",`,
+        `  "titular": "1 frase directa y crítica de diagnóstico",`,
+        `  "caja_y_sensibilidad": "Análisis numérico de qué pasa si el precio baja 15% o estructura sube 10% (2-3 líneas)",`,
+        `  "balance_hacienda_pasto": "Si la extracción es sostenible respecto al destete y si la carga resiste el invierno en Las Flores (2-3 líneas)",`,
+        `  "decisiones_concretas": ["Decisión 1 accionable sobre categorías/peso", "Decisión 2 accionable", "Decisión 3 accionable"]`,
+        `}`,
       ].join('\n');
 
       const res = await callGeminiApi({
         prompt: promptCompacto,
         systemPrompt:
-          'Sos asesor ganadero-financiero de Estancia San José (Las Flores, Bs. As.). Directo, numérico y sin relleno.',
+          'Sos un asesor económico-ganadero senior especialista en Cuenca del Salado (Las Flores, Bs. As.). Sé crítico, numérico y riguroso. Evitá frases vacías o aduladoras.',
         model: 'gemini-2.5-flash',
+        responseJson: true,
         temperature: 0.3,
-        maxOutputTokens: 600,
+        maxOutputTokens: 700,
         tools: null,
       });
 
-      setDictamenIa(typeof res === 'string' ? res : res?.text || JSON.stringify(res));
+      const rawText = typeof res === 'string' ? res : res?.text || JSON.stringify(res);
+      let parsed = null;
+      try {
+        const cleaned = rawText.replace(/```json|```/gi, '').trim();
+        parsed = JSON.parse(cleaned);
+      } catch {
+        parsed = {
+          semaforo: sim.margenAnualUsd > 0 && sim.descapitalizacionCab <= 0 ? 'solido' : 'ajustado',
+          titular: 'Diagnóstico generado sobre el escenario actual',
+          caja_y_sensibilidad: rawText,
+          balance_hacienda_pasto: `Carga proyectada Año 3: ${sim.finalAnio.cargaCabHa} cab/ha (${sim.finalAnio.cargaEvHa} EV/ha).`,
+          decisiones_concretas: [],
+        };
+      }
+      setDictamenIa(parsed);
     } catch (err) {
-      notify?.(`No se pudo evaluar el plan con IA: ${err?.message || err}`, 'error');
+      notify?.(`No se pudo generar el diagnóstico IA: ${err?.message || err}`, 'error');
     } finally {
       setLoadingIa(false);
     }
@@ -173,15 +266,16 @@ export default function SimuladorEscenariosPanel({
   function handleGuardarEscenario() {
     const nuevo = {
       id: `esc_${Date.now()}`,
-      nombre: `${presetLabels[presetActivo]} (${sim.politicaLabel.split(' ')[0]})`,
+      nombre: `${sim.objetivoObj.label} (${safeNum(cabezasVentaAnio, 0)} cab.)`,
       estructuraUsd: sim.estUsd,
       cabezasVentaAnio: safeNum(cabezasVentaAnio, 0),
       pesoMixKg: safeNum(pesoMixKg, 200),
       precioNetoKgArs: safeNum(precioNetoKgArs, 0),
-      politicaRodeo,
+      pctDestete: safeNum(pctDestete, 82),
+      objetivoRodeo,
       margenAnualUsd: sim.margenAnualUsd,
       cabezasEquilibrio: sim.cabezasEquilibrio,
-      cargaCabHa: sim.cargaCabHa,
+      cargaCabHa: sim.finalAnio.cargaCabHa,
     };
     setEscenariosGuardados((prev) => {
       const next = [nuevo, ...prev].slice(0, 6);
@@ -197,8 +291,8 @@ export default function SimuladorEscenariosPanel({
 
   async function handleExportarPDF() {
     await exportarReporteEjecutivoEcoPDF({
-      title: `PLANIFICADOR DE ESCENARIOS — ${presetLabels[presetActivo].toUpperCase()}`,
-      subtitle: `Establecimiento San José · Política: ${sim.politicaLabel} · Dólar Ref: $${tc.toLocaleString('es-AR')}`,
+      title: `PLANIFICADOR DE ESCENARIOS — ${sim.objetivoObj.label.toUpperCase()}`,
+      subtitle: `Establecimiento San José · Destete ${pctDestete}% · Dólar Ref: $${tc.toLocaleString('es-AR')}`,
       kpis: [
         {
           label: 'Margen Neto Anual',
@@ -211,38 +305,48 @@ export default function SimuladorEscenariosPanel({
           sub: `${sim.cabezasLibres >= 0 ? `+${sim.cabezasLibres} cab. libres` : `Faltan ${Math.abs(sim.cabezasLibres)} cab.`}`,
         },
         {
-          label: 'Carga Resultante',
-          value: `${sim.cargaCabHa} cab/ha`,
-          sub: `${sim.cargaEvHa} EV/ha · ${sim.stockResultante.toLocaleString('es-AR')} cab. (${sim.estadoCarga.label})`,
+          label: 'Carga Año 3',
+          value: `${sim.finalAnio.cargaCabHa} cab/ha`,
+          sub: `${sim.finalAnio.cargaEvHa} EV/ha · ${sim.finalAnio.stockCierre.toLocaleString('es-AR')} cab.`,
         },
       ],
       columns: [
-        { header: 'Indicador', width: 70, align: 'left' },
-        { header: 'Hoy (Real)', width: 56, align: 'right' },
-        { header: 'Escenario Proyectado', width: 56, align: 'right' },
+        { header: 'Horizonte', width: 26, align: 'left' },
+        { header: 'Stock Cierre', width: 38, align: 'right' },
+        { header: 'Ventas (cab)', width: 32, align: 'right' },
+        { header: 'Margen USD', width: 44, align: 'right' },
+        { header: 'Carga (cab/ha)', width: 42, align: 'right' },
       ],
-      rows: [
-        ['Estructura Anual (USD)', `USD ${baseGastoUsd.toLocaleString('es-AR')}`, `USD ${sim.estUsd.toLocaleString('es-AR')}`],
-        ['Ingresos Ventas (USD)', `USD ${baseIngresoUsd.toLocaleString('es-AR')}`, `USD ${sim.ingresoAnualUsd.toLocaleString('es-AR')}`],
-        ['Ventas Anuales (cabezas)', `${baseVentasCab.toLocaleString('es-AR')} cab.`, `${safeNum(cabezasVentaAnio, 0).toLocaleString('es-AR')} cab.`],
-        ['Stock Total (cabezas)', `${totalCabezasActivas.toLocaleString('es-AR')} cab.`, `${sim.stockResultante.toLocaleString('es-AR')} cab.`],
-        ['Carga Animal (cab/ha)', `${cargaActual} cab/ha`, `${sim.cargaCabHa} cab/ha (${sim.cargaEvHa} EV/ha)`],
-      ],
+      rows: sim.anios.map((a) => [
+        `Año ${a.anio}`,
+        `${a.stockCierre.toLocaleString('es-AR')} cab.`,
+        `${a.ventas.toLocaleString('es-AR')}`,
+        `${a.margenUsd >= 0 ? '+' : '-'}USD ${Math.abs(a.margenUsd).toLocaleString('es-AR')}`,
+        `${a.cargaCabHa} cab/ha`,
+      ]),
       notify,
     });
   }
 
   const maxUsdBar = Math.max(baseIngresoUsd, baseGastoUsd, sim.ingresoAnualUsd, sim.estUsd, 1);
-  const maxVentasBar = Math.max(baseVentasCab, safeNum(cabezasVentaAnio, 0), 1);
-  const maxCargaBar = Math.max(cargaActual, sim.cargaCabHa, 1.3);
+  const maxVentasBar = Math.max(baseVentasCab, safeNum(cabezasVentaAnio, 0), sim.prodSostenible, 1);
+  const maxCargaBar = Math.max(cargaActual, sim.finalAnio.cargaCabHa, 1.3);
+
+  const semaforoStyle =
+    dictamenIa?.semaforo === 'riesgo'
+      ? { label: 'Riesgo Detectado', cls: 'bg-rose-100 text-rose-900 border-rose-300', icon: ShieldAlert }
+      : dictamenIa?.semaforo === 'ajustado'
+      ? { label: 'Escenario Ajustado', cls: 'bg-amber-100 text-amber-900 border-amber-300', icon: AlertTriangle }
+      : { label: 'Plan Sólido', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300', icon: CheckCircle2 };
 
   return (
     <div className="space-y-5">
-      {/* SPLIT-VIEW 2 COLUMNAS: PANEL OSCURO (5) + TABLERO BLANCO (7) */}
+      {/* SPLIT-VIEW 2 COLUMNAS: PANEL OSCURO (5) + TABLERO BLANCO INTEGRADO (7) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* COLUMNA IZQUIERDA (5 cols): Panel de Control Oscuro */}
         <div className="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-6 space-y-5 shadow-md">
-          <div className="space-y-3">
+          {/* Selector de Fuente de Datos */}
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">
                 Planificador de Escenarios
@@ -252,37 +356,47 @@ export default function SimuladorEscenariosPanel({
               </span>
             </div>
 
-            {/* 3 Botones Rápidos */}
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['conservador', 'equilibrio', 'expansion']).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => aplicarPreset(p)}
-                  className={`py-1.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    presetActivo === p
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                      : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
-                  }`}
-                >
-                  {presetLabels[p]}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-1.5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+              <button
+                type="button"
+                onClick={cargarValoresReales}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  fuenteDatos === 'reales'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Datos Reales (Período)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFuenteDatos('libre')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                  fuenteDatos === 'libre'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Simulación Libre
+              </button>
             </div>
           </div>
 
-          {/* 4 Inputs limpios con FormattedNumberInput (puntos de miles) */}
+          {/* Inputs con FormattedNumberInput (puntos de miles en vivo) */}
           <div className="space-y-3.5">
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <label className="font-semibold text-slate-200">1. Estructura Anual Estimada (USD)</label>
+                <label className="font-semibold text-slate-200">1. Estructura Anual (USD)</label>
                 <span className="text-[11px] text-slate-400 tabular-nums">
-                  Hoy: {baseGastoUsd.toLocaleString('es-AR')}
+                  Real: USD {baseGastoUsd.toLocaleString('es-AR')}
                 </span>
               </div>
               <FormattedNumberInput
                 value={estructuraUsd}
-                onChange={(val) => setEstructuraUsd(val)}
+                onChange={(val) => {
+                  setFuenteDatos('libre');
+                  setEstructuraUsd(val);
+                }}
                 allowDecimals={false}
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm font-bold tabular-nums focus:outline-none focus:border-emerald-400"
               />
@@ -290,27 +404,38 @@ export default function SimuladorEscenariosPanel({
 
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <label className="font-semibold text-slate-200">2. Cabezas a Vender en el Año</label>
+                <label className="font-semibold text-slate-200">2. Cabezas a Vender / Año</label>
                 <span className="text-[11px] text-emerald-400 tabular-nums">
-                  Prod. anual: ~{prodVendibleAnual.toLocaleString('es-AR')} cab.
+                  Prod. sostenible: {sim.prodSostenible.toLocaleString('es-AR')} cab./año
                 </span>
               </div>
               <FormattedNumberInput
                 value={cabezasVentaAnio}
-                onChange={(val) => setCabezasVentaAnio(val)}
+                onChange={(val) => {
+                  setFuenteDatos('libre');
+                  setCabezasVentaAnio(val);
+                }}
                 allowDecimals={false}
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm font-bold tabular-nums focus:outline-none focus:border-emerald-400"
               />
+              {sim.descapitalizacionCab > 0 && (
+                <p className="text-[11px] text-amber-300 mt-1 tabular-nums">
+                  ⚠ +{sim.descapitalizacionCab.toLocaleString('es-AR')} cab. por encima de la producción sostenible (descapitalización)
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-200 mb-1">
-                  3. Peso Mix (kg/cab)
+                  3. Peso Promedio (kg/cab)
                 </label>
                 <FormattedNumberInput
                   value={pesoMixKg}
-                  onChange={(val) => setPesoMixKg(val)}
+                  onChange={(val) => {
+                    setFuenteDatos('libre');
+                    setPesoMixKg(val);
+                  }}
                   allowDecimals={false}
                   className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm font-bold tabular-nums focus:outline-none focus:border-emerald-400"
                 />
@@ -321,41 +446,78 @@ export default function SimuladorEscenariosPanel({
                 </label>
                 <FormattedNumberInput
                   value={precioNetoKgArs}
-                  onChange={(val) => setPrecioNetoKgArs(val)}
+                  onChange={(val) => {
+                    setFuenteDatos('libre');
+                    setPrecioNetoKgArs(val);
+                  }}
                   allowDecimals={false}
                   className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm font-bold tabular-nums focus:outline-none focus:border-emerald-400"
                 />
               </div>
             </div>
 
-            {/* Selector simple de Política de Rodeo */}
+            {/* Referencia últimas ventas + botón 1 clic */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-800/70 border border-slate-700/80 text-[11px]">
+              <span className="text-slate-300 tabular-nums">
+                Ref. últimas ventas: <strong className="text-white">{basePesoKg} kg/cab</strong> ·{' '}
+                <strong className="text-white">${basePrecioKgArs.toLocaleString('es-AR')}/kg</strong>
+              </span>
+              <button
+                type="button"
+                onClick={cargarUltimosValoresVenta}
+                className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-bold cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Cargar últimos valores
+              </button>
+            </div>
+
+            {/* % Destete Esperado */}
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <label className="font-semibold text-slate-200">5. % Destete Esperado</label>
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  Sobre {vacasActivas.toLocaleString('es-AR')} vacas
+                </span>
+              </div>
+              <FormattedNumberInput
+                value={pctDestete}
+                onChange={(val) => {
+                  setFuenteDatos('libre');
+                  setPctDestete(val);
+                }}
+                allowDecimals={false}
+                className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white text-sm font-bold tabular-nums focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+
+            {/* Objetivo de Rodeo (Reposición) */}
             <div>
               <label className="block text-xs font-semibold text-slate-200 mb-1.5">
-                Política de Rodeo
+                6. Objetivo de Rodeo (Reposición)
               </label>
               <div className="space-y-1.5">
-                {POLITICAS_RODEO.map((pol) => (
+                {OBJETIVOS_RODEO.map((obj) => (
                   <button
-                    key={pol.id}
+                    key={obj.id}
                     type="button"
-                    onClick={() => setPoliticaRodeo(pol.id)}
-                    className={`w-full px-3 py-2 rounded-xl text-xs font-semibold text-left border transition cursor-pointer flex items-center justify-between ${
-                      politicaRodeo === pol.id
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
+                    onClick={() => handleChangeObjetivo(obj.id)}
+                    className={`w-full px-3 py-2 rounded-xl text-left border transition cursor-pointer ${
+                      objetivoRodeo === obj.id
+                        ? 'bg-emerald-500/20 text-emerald-200 border-emerald-500/70'
                         : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800'
                     }`}
                   >
-                    <span>
-                      {pol.id === 'mantener'
-                        ? `Mantener Stock Actual (${totalCabezasActivas.toLocaleString('es-AR')} cab.)`
-                        : pol.label}
-                    </span>
-                    <span className="text-[11px] tabular-nums opacity-80">
-                      {Math.round(totalCabezasActivas * pol.factorStock).toLocaleString('es-AR')} cab.
-                    </span>
+                    <div className="text-xs font-bold">{obj.label}</div>
+                    <div className="text-[11px] opacity-80">{obj.sub}</div>
                   </button>
                 ))}
               </div>
+              {sim.objetivoObj.alerta && (
+                <div className="mt-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-[11px] text-amber-200">
+                  ⚠ {sim.objetivoObj.alerta}
+                </div>
+              )}
             </div>
           </div>
 
@@ -368,7 +530,7 @@ export default function SimuladorEscenariosPanel({
               className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold w-full py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
             >
               {loadingIa ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              <span>{loadingIa ? 'Evaluando plan...' : 'Evaluar Plan con IA'}</span>
+              <span>{loadingIa ? 'Analizando sensibilidad...' : 'Evaluar Plan con IA'}</span>
             </button>
 
             <div className="flex items-center justify-center gap-5 text-xs text-slate-400 pt-1">
@@ -393,7 +555,7 @@ export default function SimuladorEscenariosPanel({
           </div>
         </div>
 
-        {/* COLUMNA DERECHA (7 cols): Tablero Blanco */}
+        {/* COLUMNA DERECHA (7 cols): Tablero Blanco Unificado */}
         <div className="lg:col-span-7 space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-6">
             {/* 3 BIG NUMBERS CON DIVISORES VERTICALES */}
@@ -436,24 +598,24 @@ export default function SimuladorEscenariosPanel({
               <div className="pt-4 sm:pt-0 sm:pl-5">
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Carga Resultante
+                    Carga Año 3
                   </span>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${sim.estadoCarga.cls}`}>
                     {sim.estadoCarga.label}
                   </span>
                 </div>
                 <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
-                  {sim.cargaCabHa.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                  {sim.finalAnio.cargaCabHa.toLocaleString('es-AR', { minimumFractionDigits: 2 })}{' '}
                   <span className="text-xs font-bold text-slate-600">cab/ha</span>
                 </div>
                 <div className="text-xs font-semibold text-slate-600 mt-0.5 tabular-nums">
-                  {sim.cargaEvHa.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EV/ha ·{' '}
-                  {sim.stockResultante.toLocaleString('es-AR')} cab.
+                  {sim.finalAnio.cargaEvHa.toLocaleString('es-AR', { minimumFractionDigits: 2 })} EV/ha ·{' '}
+                  {sim.finalAnio.stockCierre.toLocaleString('es-AR')} cab.
                 </div>
               </div>
             </div>
 
-            {/* COMPARACIÓN VISUAL EN BARRAS HORIZONTALES: HOY REAL vs ESCENARIO PROYECTADO */}
+            {/* BARRAS COMPARATIVAS: HOY REAL vs ESCENARIO PROYECTADO */}
             <div className="pt-5 border-t border-slate-100 space-y-4">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-extrabold text-slate-900">Hoy Real vs. Escenario Proyectado</span>
@@ -464,12 +626,11 @@ export default function SimuladorEscenariosPanel({
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600" />
-                    Escenario Proyectado
+                    Proyectado
                   </span>
                 </div>
               </div>
 
-              {/* Barra 1: Ingresos vs Estructura (USD) */}
               <div className="space-y-1.5 text-xs tabular-nums">
                 <div className="flex justify-between font-semibold text-slate-700">
                   <span>Ingresos vs. Estructura (USD)</span>
@@ -479,96 +640,148 @@ export default function SimuladorEscenariosPanel({
                   </span>
                 </div>
                 <div className="space-y-1">
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-slate-400 rounded-full"
-                      style={{ width: `${Math.min(100, (sim.estUsd / maxUsdBar) * 100)}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-slate-400 rounded-full" style={{ width: `${Math.min(100, (sim.estUsd / maxUsdBar) * 100)}%` }} />
                   </div>
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-600 rounded-full transition-all"
-                      style={{ width: `${Math.min(100, (sim.ingresoAnualUsd / maxUsdBar) * 100)}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-emerald-600 rounded-full transition-all" style={{ width: `${Math.min(100, (sim.ingresoAnualUsd / maxUsdBar) * 100)}%` }} />
                   </div>
                 </div>
               </div>
 
-              {/* Barra 2: Ventas (cabezas) */}
               <div className="space-y-1.5 text-xs tabular-nums">
                 <div className="flex justify-between font-semibold text-slate-700">
-                  <span>Ventas (cabezas)</span>
+                  <span>Ventas Proyectadas vs. Producción Sostenible</span>
                   <span>
-                    Hoy {baseVentasCab.toLocaleString('es-AR')} cab. →{' '}
+                    Sost. {sim.prodSostenible.toLocaleString('es-AR')} →{' '}
                     <strong className="text-slate-950">{safeNum(cabezasVentaAnio, 0).toLocaleString('es-AR')} cab.</strong>
                   </span>
                 </div>
                 <div className="space-y-1">
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-slate-300 rounded-full"
-                      style={{ width: `${Math.min(100, (baseVentasCab / maxVentasBar) * 100)}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-slate-300 rounded-full" style={{ width: `${Math.min(100, (sim.prodSostenible / maxVentasBar) * 100)}%` }} />
                   </div>
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-sky-600 rounded-full transition-all"
-                      style={{ width: `${Math.min(100, (safeNum(cabezasVentaAnio, 0) / maxVentasBar) * 100)}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-sky-600 rounded-full transition-all" style={{ width: `${Math.min(100, (safeNum(cabezasVentaAnio, 0) / maxVentasBar) * 100)}%` }} />
                   </div>
                 </div>
               </div>
 
-              {/* Barra 3: Carga Animal (cab/ha) */}
               <div className="space-y-1.5 text-xs tabular-nums">
                 <div className="flex justify-between font-semibold text-slate-700">
                   <span>Carga Animal (cab/ha)</span>
                   <span>
                     Hoy {cargaActual.toLocaleString('es-AR', { minimumFractionDigits: 2 })} →{' '}
                     <strong className="text-slate-950">
-                      {sim.cargaCabHa.toLocaleString('es-AR', { minimumFractionDigits: 2 })} cab/ha
+                      {sim.finalAnio.cargaCabHa.toLocaleString('es-AR', { minimumFractionDigits: 2 })} cab/ha
                     </strong>
                   </span>
                 </div>
                 <div className="space-y-1">
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-slate-300 rounded-full"
-                      style={{ width: `${Math.min(100, (cargaActual / maxCargaBar) * 100)}%` }}
-                    />
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-slate-300 rounded-full" style={{ width: `${Math.min(100, (cargaActual / maxCargaBar) * 100)}%` }} />
                   </div>
-                  <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
-                        sim.cargaCabHa > 1.1
+                        sim.finalAnio.cargaCabHa > 1.15
                           ? 'bg-rose-500'
-                          : sim.cargaCabHa > 1.0
+                          : sim.finalAnio.cargaCabHa > 1.0
                           ? 'bg-amber-500'
                           : 'bg-emerald-600'
                       }`}
-                      style={{ width: `${Math.min(100, (sim.cargaCabHa / maxCargaBar) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (sim.finalAnio.cargaCabHa / maxCargaBar) * 100)}%` }}
                     />
                   </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* DICTAMEN IA LIMPIO */}
-          {dictamenIa && (
-            <div className="border-l-4 border-l-emerald-600 bg-slate-50 p-4 rounded-r-xl space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-950 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-                  Dictamen Estratégico IA — {presetLabels[presetActivo]}
-                </span>
-                <span className="text-[10px] font-semibold text-slate-500">Gemini 2.5 Flash</span>
-              </div>
-              <div className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                {dictamenIa}
-              </div>
+            {/* TABLA MINIMALISTA DE EVOLUCIÓN (Año 1 · Año 2 · Año 3) */}
+            <div className="pt-4 border-t border-slate-100">
+              <table className="w-full text-left border-collapse text-xs tabular-nums">
+                <thead>
+                  <tr className="text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+                    <th className="py-2">Horizonte</th>
+                    <th className="py-2 text-right">Stock Cierre</th>
+                    <th className="py-2 text-right">Vientres</th>
+                    <th className="py-2 text-right">Ventas</th>
+                    <th className="py-2 text-right">Margen USD</th>
+                    <th className="py-2 text-right">Carga</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sim.anios.map((a) => (
+                    <tr key={a.anio} className={a.anio === 3 ? 'bg-slate-50/80 font-bold' : ''}>
+                      <td className="py-2.5 text-slate-900 font-bold">Año {a.anio}</td>
+                      <td className="py-2.5 text-right text-slate-800">{a.stockCierre.toLocaleString('es-AR')} cab.</td>
+                      <td className="py-2.5 text-right text-slate-700">{a.vacasCierre.toLocaleString('es-AR')}</td>
+                      <td className="py-2.5 text-right text-slate-700">{a.ventas.toLocaleString('es-AR')}</td>
+                      <td className={`py-2.5 text-right font-bold ${a.margenUsd >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {a.margenUsd >= 0 ? '+' : '-'}USD {Math.abs(a.margenUsd).toLocaleString('es-AR')}
+                      </td>
+                      <td className="py-2.5 text-right text-slate-800">{a.cargaCabHa} cab/ha</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          )}
+
+            {/* DIAGNÓSTICO EJECUTIVO IA INTEGRADO DENTRO DE LA TARJETA BLANCA (GRILLA 2x2) */}
+            {dictamenIa && (
+              <div className="pt-5 border-t border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-700" />
+                    <h4 className="text-sm font-black text-slate-950">Diagnóstico Ejecutivo IA</h4>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                      Análisis de Sensibilidad
+                    </span>
+                  </div>
+                  <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${semaforoStyle.cls}`}>
+                    {semaforoStyle.label}
+                  </span>
+                </div>
+
+                {dictamenIa.titular && (
+                  <p className="text-sm font-bold text-slate-900 leading-snug">
+                    {dictamenIa.titular}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Caja & Sensibilidad (-15% precio / +10% est.)
+                    </div>
+                    <p className="text-slate-800 leading-relaxed">{dictamenIa.caja_y_sensibilidad}</p>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                      Balance Hacienda & Pasto (Las Flores)
+                    </div>
+                    <p className="text-slate-800 leading-relaxed">{dictamenIa.balance_hacienda_pasto}</p>
+                  </div>
+
+                  {Array.isArray(dictamenIa.decisiones_concretas) && dictamenIa.decisiones_concretas.length > 0 && (
+                    <div className="md:col-span-2 p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-1.5">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900">
+                        Decisiones Concretas Recomendadas
+                      </div>
+                      <ul className="space-y-1 text-slate-800 list-disc pl-4">
+                        {dictamenIa.decisiones_concretas.map((dec, idx) => (
+                          <li key={idx} className="leading-snug font-medium">
+                            {dec}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* ESCENARIOS GUARDADOS COMPACTOS */}
           {escenariosGuardados.length > 0 && (
@@ -578,11 +791,13 @@ export default function SimuladorEscenariosPanel({
                 <div
                   key={esc.id}
                   onClick={() => {
+                    setFuenteDatos('libre');
                     setEstructuraUsd(esc.estructuraUsd);
                     setCabezasVentaAnio(esc.cabezasVentaAnio);
                     setPesoMixKg(esc.pesoMixKg);
                     setPrecioNetoKgArs(esc.precioNetoKgArs);
-                    setPoliticaRodeo(esc.politicaRodeo || 'mantener');
+                    setPctDestete(esc.pctDestete || 82);
+                    setObjetivoRodeo(esc.objetivoRodeo || 'estabilizar');
                     setDictamenIa(null);
                   }}
                   className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 hover:border-emerald-600 text-xs font-semibold text-slate-800 cursor-pointer transition"
