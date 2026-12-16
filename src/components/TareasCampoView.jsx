@@ -1154,6 +1154,14 @@ export default function TareasCampoView({
       recomendaciones: '',
       observaciones: '',
       transcripcion_ia: '',
+      cabezas_pasadas: '',
+      prenadas: '',
+      vacias: '',
+      condicion_corporal: '',
+      pactar_movimiento: false,
+      mov_destino_nombre: '',
+      mov_cantidad: '',
+      mov_descripcion: '',
     });
     setShowVetModal(true);
   };
@@ -1314,6 +1322,19 @@ export default function TareasCampoView({
     e.preventDefault();
     try {
       const rodeoObj = rodeos.find((r) => String(r.id) === String(vetForm.rodeo_id));
+      const hasMetrics =
+        Number(vetForm.cabezas_pasadas) > 0 ||
+        Number(vetForm.prenadas) > 0 ||
+        Number(vetForm.vacias) > 0 ||
+        Boolean(vetForm.condicion_corporal);
+      const vetMetaTag = hasMetrics
+        ? ` [VET_META:${JSON.stringify({
+            cabezas_pasadas: Number(vetForm.cabezas_pasadas) || 0,
+            prenadas: Number(vetForm.prenadas) || 0,
+            vacias: Number(vetForm.vacias) || 0,
+            condicion_corporal: vetForm.condicion_corporal ? parseFloat(vetForm.condicion_corporal) : null,
+          })}]`
+        : '';
       const payload = {
         fecha: vetForm.fecha,
         veterinario: vetForm.veterinario?.trim() || 'Médico Veterinario',
@@ -1324,7 +1345,7 @@ export default function TareasCampoView({
         tratamiento_indicado: vetForm.tratamiento_indicado?.trim() || null,
         medicamentos_usados: vetForm.medicamentos_usados?.trim() || null,
         recomendaciones: vetForm.recomendaciones?.trim() || null,
-        observaciones: vetForm.observaciones?.trim() || null,
+        observaciones: `${vetForm.observaciones?.trim() || ''}${vetMetaTag}`.trim() || null,
         transcripcion_ia: vetForm.transcripcion_ia || null,
         updated_at: new Date().toISOString(),
       };
@@ -1339,6 +1360,20 @@ export default function TareasCampoView({
       } else {
         const { error } = await supabase.from('cuaderno_veterinario').insert(payload);
         if (error) throw error;
+        if (vetForm.pactar_movimiento && (vetForm.mov_descripcion?.trim() || vetForm.mov_destino_nombre)) {
+          await supabase.from('movimientos_pactados').insert({
+            fecha_programada: vetForm.fecha,
+            titulo:
+              vetForm.mov_descripcion?.trim() ||
+              `Aparte ${vetForm.mov_cantidad ? `${vetForm.mov_cantidad} cab. ` : ''}hacia ${
+                vetForm.mov_destino_nombre || 'rodeo destino'
+              }`,
+            rodeo_origen_nombre: rodeoObj?.nombre || vetForm.rodeo_nombre || null,
+            rodeo_destino_nombre: vetForm.mov_destino_nombre || null,
+            estado: 'Pendiente',
+            observaciones: `Derivado de ${vetForm.tipo_labor}`,
+          });
+        }
         notify?.('Nueva indicación veterinaria guardada.', 'success');
       }
       setShowVetModal(false);
@@ -4058,6 +4093,102 @@ export default function TareasCampoView({
                     ))}
                   </select>
                 </div>
+
+                {/* Métricas opcionales de Tacto / Ecografía / CC */}
+                <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">Cabezas pasadas</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={vetForm.cabezas_pasadas || ''}
+                      onChange={(e) => setVetForm({ ...vetForm, cabezas_pasadas: e.target.value })}
+                      placeholder="Ej. 120"
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-700 mb-0.5">Preñadas</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={vetForm.prenadas || ''}
+                      onChange={(e) => setVetForm({ ...vetForm, prenadas: e.target.value })}
+                      placeholder="Ej. 108"
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-rose-700 mb-0.5">Vacías</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={vetForm.vacias || ''}
+                      onChange={(e) => setVetForm({ ...vetForm, vacias: e.target.value })}
+                      placeholder="Ej. 12"
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-amber-800 mb-0.5">CC (1–5)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="1"
+                      max="5"
+                      value={vetForm.condicion_corporal || ''}
+                      onChange={(e) => setVetForm({ ...vetForm, condicion_corporal: e.target.value })}
+                      placeholder="Ej. 2.8"
+                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Bloque colapsable: Pactar movimiento de hacienda derivado */}
+                {!editingVetItem && (
+                  <div className="sm:col-span-2 p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-indigo-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(vetForm.pactar_movimiento)}
+                        onChange={(e) => setVetForm({ ...vetForm, pactar_movimiento: e.target.checked })}
+                        className="rounded border-indigo-400 text-indigo-700"
+                      />
+                      <span>⇄ Pactar movimiento de hacienda derivado</span>
+                    </label>
+                    {vetForm.pactar_movimiento && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                        <select
+                          value={vetForm.mov_destino_nombre || ''}
+                          onChange={(e) => setVetForm({ ...vetForm, mov_destino_nombre: e.target.value })}
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-semibold"
+                        >
+                          <option value="">Rodeo destino…</option>
+                          {rodeos.map((r) => (
+                            <option key={r.id} value={r.nombre}>
+                              {r.nombre}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min="1"
+                          value={vetForm.mov_cantidad || ''}
+                          onChange={(e) => setVetForm({ ...vetForm, mov_cantidad: e.target.value })}
+                          placeholder="Cant. cabezas"
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={vetForm.mov_descripcion || ''}
+                          onChange={(e) => setVetForm({ ...vetForm, mov_descripcion: e.target.value })}
+                          placeholder="Ej. Pasar vacías a Cola Corta"
+                          className="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">

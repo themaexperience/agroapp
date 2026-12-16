@@ -1942,6 +1942,85 @@ export default function RodeosCaravanasView({
   }
 
   // Abrir modal de notas de un rodeo (ocultando metadata técnica de parición)
+  const [bitacoraRodeoVet, setBitacoraRodeoVet] = useState([]);
+  const [bitacoraRodeoMovs, setBitacoraRodeoMovs] = useState([]);
+  const [loadingBitacoraRodeo, setLoadingBitacoraRodeo] = useState(false);
+
+  useEffect(() => {
+    if (!notasRodeoModal) {
+      setBitacoraRodeoVet([]);
+      setBitacoraRodeoMovs([]);
+      return;
+    }
+    let active = true;
+    (async () => {
+      setLoadingBitacoraRodeo(true);
+      try {
+        const nombreNorm = String(notasRodeoModal.nombre || '').trim().toLowerCase();
+        const [{ data: vetData }, { data: movData }] = await Promise.all([
+          supabase
+            .from('cuaderno_veterinario')
+            .select('*')
+            .order('fecha', { ascending: false })
+            .limit(40),
+          supabase
+            .from('movimientos_pactados')
+            .select('*')
+            .eq('estado', 'Pendiente')
+            .order('fecha_programada', { ascending: true })
+            .limit(40),
+        ]);
+        if (!active) return;
+        setBitacoraRodeoVet(
+          (vetData || []).filter(
+            (v) =>
+              String(v.rodeo_id || '') === String(notasRodeoModal.id || '') ||
+              (nombreNorm && String(v.rodeo_nombre || '').toLowerCase().includes(nombreNorm))
+          )
+        );
+        setBitacoraRodeoMovs(
+          (movData || []).filter((m) => {
+            const o = String(m.rodeo_origen_nombre || '').toLowerCase();
+            const d = String(m.rodeo_destino_nombre || '').toLowerCase();
+            const t = String(m.titulo || '').toLowerCase();
+            return nombreNorm && (o.includes(nombreNorm) || d.includes(nombreNorm) || t.includes(nombreNorm));
+          })
+        );
+      } catch {
+        // Fallback silencioso
+      } finally {
+        if (active) setLoadingBitacoraRodeo(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [notasRodeoModal]);
+
+  async function handleEjecutarMovPactadoDesdeRodeo(mov) {
+    try {
+      const { error } = await supabase
+        .from('movimientos_pactados')
+        .update({ estado: 'Ejecutado' })
+        .eq('id', mov.id);
+      if (error) throw error;
+      await supabase.from('movimientos_hacienda').insert({
+        fecha: fechaOperacion || new Date().toISOString().slice(0, 10),
+        tipo_movimiento: 'Movimiento Pactado Ejecutado',
+        rodeo_id: notasRodeoModal?.id || null,
+        rodeo_nombre: notasRodeoModal?.nombre || mov.rodeo_origen_nombre || 'Rodeo',
+        motivo_observaciones: `${mov.titulo || 'Aparte / Traslado'}${
+          mov.rodeo_destino_nombre ? ` → ${mov.rodeo_destino_nombre}` : ''
+        }`,
+      });
+      setBitacoraRodeoMovs((prev) => prev.filter((x) => x.id !== mov.id));
+      notify?.('✓ Movimiento pactado marcado como Ejecutado y asentado en Línea de Tiempo.', 'success');
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error al ejecutar movimiento: ${err.message}`, 'error');
+    }
+  }
+
   function openNotasModal(rodeo) {
     if (!rodeo) return;
     const currentEdit = editedRodeos[rodeo.id] || rodeo;
@@ -10053,18 +10132,18 @@ export default function RodeosCaravanasView({
       )}
 
       {/* ==================================================================== */}
-      {/* MODAL: LECTURA Y EDICIÓN RÁPIDA DE NOTAS DEL RODEO                  */}
+      {/* MODAL: BITÁCORA & PENDIENTES DEL RODEO (CONECTADO CON VET Y MOVS)    */}
       {/* ==================================================================== */}
       {notasRodeoModal && (
         <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-amber-300 shadow-2xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-amber-300 shadow-2xl max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
                   <FileText className="w-4 h-4 text-amber-400" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm leading-tight">Notas del Rodeo</h3>
+                  <h3 className="font-extrabold text-sm leading-tight">Bitácora & Pendientes del Rodeo</h3>
                   <p className="text-[11px] text-emerald-400 font-bold">{notasRodeoModal.nombre}</p>
                 </div>
               </div>
@@ -10077,47 +10156,117 @@ export default function RodeosCaravanasView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveNotasRodeo} className="p-4 space-y-4 text-xs">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
-                  Novedades, observaciones y notas de campo
-                </label>
-                <textarea
-                  rows={5}
-                  autoFocus
-                  placeholder="Escribí aquí las notas u observaciones de este rodeo (ej: 3 vacas negras en este lote, revisar ubre en próxima manga, lote preñado a revisar en tacto)..."
-                  value={notasRodeoModal.observaciones || ''}
-                  onChange={(e) =>
-                    setNotasRodeoModal({ ...notasRodeoModal, observaciones: e.target.value })
-                  }
-                  className="w-full p-3 rounded-xl border border-slate-300 text-slate-900 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition leading-relaxed bg-slate-50/50"
-                />
-                <p className="text-[10px] text-slate-500 mt-1.5 font-medium">
-                  Se sincroniza automáticamente en el sistema y se visualiza en los informes ejecutivos de rodeo.
-                </p>
+            <div className="p-4 overflow-y-auto space-y-4 text-xs">
+              {/* Sección 1: Movimientos Pactados Vinculados */}
+              <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black uppercase tracking-wide text-indigo-950">
+                    ⇄ Movimientos Pactados Vinculados ({bitacoraRodeoMovs.length})
+                  </span>
+                </div>
+                {loadingBitacoraRodeo ? (
+                  <p className="text-[11px] text-slate-500">Cargando movimientos…</p>
+                ) : bitacoraRodeoMovs.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 italic">Sin movimientos pendientes para este rodeo.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {bitacoraRodeoMovs.map((mov) => (
+                      <div
+                        key={mov.id}
+                        className="bg-white rounded-lg border border-indigo-200 p-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900">{mov.titulo}</div>
+                          <div className="text-[11px] text-slate-600">
+                            {mov.rodeo_origen_nombre || 'Origen'} → {mov.rodeo_destino_nombre || 'Destino'}
+                            {mov.fecha_programada ? ` · ${formatFechaAR(String(mov.fecha_programada).slice(0, 10))}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleEjecutarMovPactadoDesdeRodeo(mov)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer transition"
+                        >
+                          ✓ Marcar como Ejecutado
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                {notasRodeoModal.observaciones ? (
-                  <button
-                    type="button"
-                    onClick={() => setNotasRodeoModal({ ...notasRodeoModal, observaciones: '' })}
-                    className="text-xs text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
-                  >
-                    Borrar notas
-                  </button>
+              {/* Sección 2: Últimas Intervenciones Veterinarias */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200 space-y-2">
+                <span className="text-[11px] font-black uppercase tracking-wide text-emerald-950 block">
+                  🩺 Últimas Intervenciones Veterinarias ({bitacoraRodeoVet.length})
+                </span>
+                {loadingBitacoraRodeo ? (
+                  <p className="text-[11px] text-slate-500">Cargando historial veterinario…</p>
+                ) : bitacoraRodeoVet.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 italic">Sin registros veterinarios vinculados a este rodeo.</p>
                 ) : (
-                  <span />
+                  <div className="space-y-2">
+                    {bitacoraRodeoVet.slice(0, 5).map((v) => (
+                      <div key={v.id} className="bg-white rounded-lg border border-emerald-200 p-2.5 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">
+                            {v.fecha ? formatFechaAR(String(v.fecha).slice(0, 10)) : 'Sin fecha'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900">
+                            {v.tipo_labor || 'Sanidad'}
+                          </span>
+                          {v.veterinario && <span className="text-[10.5px] text-slate-500">{v.veterinario}</span>}
+                        </div>
+                        {v.diagnostico && <div className="text-[11.5px] text-slate-800">{v.diagnostico}</div>}
+                        {v.recomendaciones && (
+                          <div className="text-[11px] text-emerald-900 font-semibold">
+                            → {v.recomendaciones}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setNotasRodeoModal(null)}
-                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 transition cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
+              </div>
+
+              {/* Sección 3: Notas Fijas del Rodeo */}
+              <form onSubmit={handleSaveNotasRodeo} className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-black uppercase tracking-wide text-slate-700 mb-1.5">
+                    📝 Notas Fijas del Rodeo
+                  </label>
+                  <textarea
+                    rows={4}
+                    placeholder="Escribí aquí las notas u observaciones fijas de este rodeo (ej: Planilla 30/10/2026, 3 vacas negras, revisar ubre)..."
+                    value={notasRodeoModal.observaciones || ''}
+                    onChange={(e) =>
+                      setNotasRodeoModal({ ...notasRodeoModal, observaciones: e.target.value })
+                    }
+                    className="w-full p-3 rounded-xl border border-slate-300 text-slate-900 text-xs focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition leading-relaxed bg-slate-50/50"
+                  />
+                </div>
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                  {notasRodeoModal.observaciones ? (
+                    <button
+                      type="button"
+                      onClick={() => setNotasRodeoModal({ ...notasRodeoModal, observaciones: '' })}
+                      className="text-xs text-rose-600 hover:text-rose-800 font-bold cursor-pointer"
+                    >
+                      Borrar notas
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNotasRodeoModal(null)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 font-bold hover:bg-slate-100 transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
                     type="submit"
                     disabled={saving}
                     className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
@@ -10128,6 +10277,7 @@ export default function RodeosCaravanasView({
                 </div>
               </div>
             </form>
+            </div>
           </div>
         </div>
       )}

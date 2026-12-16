@@ -4922,7 +4922,7 @@ Devolvé ÚNICAMENTE un objeto JSON válido con esta estructura:
     }
   ]
 }
-Si no hay movimiento/aparte en un bloque, devolvé "movimiento_detectado": null.`;
+Si el texto menciona CUALQUIER aparte o traslado entre lotes (ej. "se sacaron 7 y se pasaron al rodeo Cabeza Negra", "vacías quedaron en Cola Corta", "apartar cola"), completá SIEMPRE "movimiento_detectado" con descripcion, rodeo_origen, rodeo_destino y cantidad. Si no hay movimiento/aparte en un bloque, devolvé "movimiento_detectado": null.`;
 
   const parsed = await callGeminiApi({
     prompt,
