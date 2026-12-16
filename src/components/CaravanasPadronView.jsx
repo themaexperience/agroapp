@@ -77,6 +77,8 @@ export default function CaravanasPadronView({
   const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
   const [filterCajaId, setFilterCajaId] = useState(null);
   const [showCajasPanel, setShowCajasPanel] = useState(true);
+  const [showHistorialBajas, setShowHistorialBajas] = useState(false);
+  const [expandedBajaKey, setExpandedBajaKey] = useState(null);
   const [page, setPage] = useState(1);
 
   // Selección rápida de filas del padrón
@@ -1017,6 +1019,36 @@ export default function CaravanasPadronView({
   }
 
   // =========================================================================
+  // HISTORIAL AGRUPADO DE SALIDAS / BAJAS SENASA
+  // =========================================================================
+  const historialBajasAgrupado = useMemo(() => {
+    const map = new Map();
+    for (const a of animales || []) {
+      if (getEstadoCaravanaCanonico(a) !== 'BAJA') continue;
+      const fecha = a.fecha_salida ? String(a.fecha_salida).slice(0, 10) : 'Sin fecha';
+      const motivo = String(a.motivo_salida || getMotivoBajaLabel(a) || 'Baja').trim();
+      const dte = String(a.dte_numero || '').trim();
+      const obs = String(a.observaciones || '');
+      const compMatch = obs.match(/Comprador:\s*([^·|]+)/i);
+      const comprador = (a.comprador || (compMatch ? compMatch[1] : '') || '').trim();
+      const key = `${fecha}|${motivo}|${dte}|${comprador}`;
+      const existing = map.get(key) || {
+        key,
+        fecha,
+        motivo,
+        dte,
+        comprador,
+        codigos: [],
+      };
+      existing.codigos.push(a.caravana);
+      map.set(key, existing);
+    }
+    return Array.from(map.values())
+      .map((g) => ({ ...g, codigos: g.codigos.sort() }))
+      .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  }, [animales]);
+
+  // =========================================================================
   // ELIMINAR CAJA O CARAVANA INDIVIDUAL
   // =========================================================================
   async function handleDeleteCaja(caja) {
@@ -1424,6 +1456,115 @@ export default function CaravanasPadronView({
                             </div>
                           </td>
                         </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* ================================================================= */}
+      {/* 3B. HISTORIAL AGRUPADO DE SALIDAS Y BAJAS SENASA (Colapsable)     */}
+      {/* ================================================================= */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowHistorialBajas((prev) => !prev)}
+          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-50 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <FileText className="w-4 h-4 text-amber-700" />
+            <span className="text-sm font-black text-slate-900">
+              📋 Historial de Salidas y Bajas SENASA ({historialBajasAgrupado.length} eventos)
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+            <span>{showHistorialBajas ? 'Ocultar' : 'Mostrar'}</span>
+            {showHistorialBajas ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </div>
+        </button>
+
+        {showHistorialBajas && (
+          <div className="border-t border-slate-100">
+            {historialBajasAgrupado.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                Todavía no hay salidas ni bajas SENASA registradas.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-extrabold border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-2.5">Fecha</th>
+                      <th className="px-4 py-2.5">Motivo</th>
+                      <th className="px-4 py-2.5">N° DT-e</th>
+                      <th className="px-4 py-2.5">Comprador / Destino</th>
+                      <th className="px-4 py-2.5 text-right">Cantidad</th>
+                      <th className="px-4 py-2.5 text-right">Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {historialBajasAgrupado.map((ev) => {
+                      const isOpen = expandedBajaKey === ev.key;
+                      return (
+                        <React.Fragment key={ev.key}>
+                          <tr className="hover:bg-slate-50/70">
+                            <td className="px-4 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                              {ev.fecha !== 'Sin fecha' ? formatFechaAR(ev.fecha) : 'Sin fecha'}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                                {ev.motivo}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-slate-700">
+                              {ev.dte || '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-700">
+                              {ev.comprador || '—'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-black text-slate-900 tabular-nums whitespace-nowrap">
+                              {ev.codigos.length} un.
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedBajaKey((prev) => (prev === ev.key ? null : ev.key))
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer"
+                              >
+                                {isOpen ? 'Ocultar' : 'Ver listado'}
+                              </button>
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr className="bg-slate-50/80">
+                              <td colSpan={6} className="px-4 py-3">
+                                <div className="text-[11px] font-bold text-slate-600 mb-1.5">
+                                  Caravanas SENASA ({ev.codigos.length}):
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {ev.codigos.map((code) => (
+                                    <span
+                                      key={code}
+                                      className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] font-semibold text-slate-800"
+                                    >
+                                      {code}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>

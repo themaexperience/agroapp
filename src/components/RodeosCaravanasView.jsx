@@ -3494,8 +3494,28 @@ export default function RodeosCaravanasView({
       });
 
       const totalCabezas = totalesRodeos.total || 0;
+      // Balance vigente de caravanas para trazabilidad histórica en el corte
+      let carColocadas = 0;
+      let carDisponibles = 0;
+      let carBajas = 0;
+      (animales || []).forEach((a) => {
+        const st = getEstadoCaravanaCanonico(a);
+        if (st === 'COLOCADA') carColocadas += 1;
+        else if (st === 'DISPONIBLE') carDisponibles += 1;
+        else if (st === 'BAJA') carBajas += 1;
+      });
+      const caravanasTag = ` [CARAVANAS:${JSON.stringify({
+        colocadas: carColocadas,
+        disponibles: carDisponibles,
+        bajas: carBajas,
+      })}]`;
       // Timestamp real completo en ISO para guardar hora y minutos exactos
       const fechaCorte = new Date().toISOString();
+      const obsBase =
+        obsCustom ||
+        (origen === 'export_pdf'
+          ? `Corte registrado automáticamente al exportar Planilla de Campo PDF (${totalCabezas.toLocaleString('es-AR')} cab.)`
+          : `Corte de stock manual guardado por el usuario (${totalCabezas.toLocaleString('es-AR')} cab.)`);
 
       const { data, error } = await supabase
         .from('planillas_hacienda_snapshots')
@@ -3503,11 +3523,7 @@ export default function RodeosCaravanasView({
           fecha_corte: fechaCorte,
           total_cabezas: totalCabezas,
           detalle_rodeos: detalle,
-          observaciones:
-            obsCustom ||
-            (origen === 'export_pdf'
-              ? `Corte registrado automáticamente al exportar Planilla de Campo PDF (${totalCabezas.toLocaleString('es-AR')} cab.)`
-              : `Corte de stock manual guardado por el usuario (${totalCabezas.toLocaleString('es-AR')} cab.)`),
+          observaciones: `${obsBase}${caravanasTag}`,
           origen: origen,
         })
         .select()
@@ -8711,7 +8727,7 @@ export default function RodeosCaravanasView({
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
                             <span>
                               📅 {formatFechaHoraCorteAR(snap.fecha_corte)}
                             </span>
@@ -8719,6 +8735,21 @@ export default function RodeosCaravanasView({
                             <span className="font-semibold text-slate-700">
                               {Array.isArray(snap.detalle_rodeos) ? `${snap.detalle_rodeos.length} rodeos` : ''}
                             </span>
+                            {(() => {
+                              const m = String(snap.observaciones || '').match(/\[CARAVANAS:(\{.*?\})\]/);
+                              if (!m) return null;
+                              try {
+                                const c = JSON.parse(m[1]);
+                                return (
+                                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-50 text-amber-900 border border-amber-200">
+                                    🏷 {c.colocadas} caravanas puestas · {c.disponibles} en caja
+                                    {c.bajas > 0 ? ` · ${c.bajas} bajas` : ''}
+                                  </span>
+                                );
+                              } catch {
+                                return null;
+                              }
+                            })()}
                           </div>
                         </div>
                       </div>
