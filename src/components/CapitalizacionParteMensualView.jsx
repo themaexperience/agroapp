@@ -236,13 +236,17 @@ export default function CapitalizacionParteMensualView({
         const f = String(t.fecha_limite || t.created_at || '').slice(0, 7);
         return f === ym;
       });
-      const completadas = list.filter(
+      const esObra = (t) =>
+        /obra\s*\/\s*proyecto/i.test(`${t.tipo_registro || ''} ${t.categoria || ''} ${t.observaciones || ''}`);
+      const tareasRapidas = list.filter((t) => !esObra(t));
+      const completadas = tareasRapidas.filter(
         (t) => t.completada === true || String(t.estado || '').toLowerCase() === 'completada'
       );
-      const pendientes = list.length - completadas.length;
-      const pctCumplimiento = list.length > 0 ? Math.round((completadas.length / list.length) * 100) : 0;
+      const pendientes = tareasRapidas.length - completadas.length;
+      const pctCumplimiento =
+        tareasRapidas.length > 0 ? Math.round((completadas.length / tareasRapidas.length) * 100) : 0;
 
-      // Tiempo promedio de resolución en días
+      // Tiempo promedio de resolución en días (excluyendo Obras / Proyectos)
       let sumDias = 0;
       let countDias = 0;
       completadas.forEach((t) => {
@@ -257,7 +261,7 @@ export default function CapitalizacionParteMensualView({
       });
       const diasProm = countDias > 0 ? Number((sumDias / countDias).toFixed(1)) : null;
 
-      return { total: list.length, completadas, pendientes, pctCumplimiento, diasProm };
+      return { total: tareasRapidas.length, completadas, pendientes, pctCumplimiento, diasProm };
     };
 
     const mesActual = calcTareasMes(selectedMonth);
@@ -314,6 +318,35 @@ export default function CapitalizacionParteMensualView({
         ),
     };
 
+    const obrasProyectos = (tareas || [])
+      .filter((t) =>
+        /obra\s*\/\s*proyecto/i.test(`${t.tipo_registro || ''} ${t.categoria || ''} ${t.observaciones || ''}`)
+      )
+      .map((t) => {
+        const m = String(t.observaciones || '').match(/\[OBRA:(\{.*?\})\]/i);
+        let meta = 0;
+        let avance = 0;
+        let unidad = 'etapas';
+        if (m) {
+          try {
+            const parsed = JSON.parse(m[1]);
+            meta = Number(parsed.meta) || 0;
+            avance = Number(parsed.avance) || 0;
+            unidad = parsed.unidad || 'etapas';
+          } catch {}
+        }
+        const pct = meta > 0 ? Math.min(100, Math.round((avance / meta) * 100)) : t.completada ? 100 : 0;
+        return {
+          id: t.id,
+          titulo: t.titulo || 'Obra / Proyecto',
+          unidad,
+          meta,
+          avance,
+          pct,
+          completada: Boolean(t.completada || String(t.estado || '').toLowerCase() === 'completada'),
+        };
+      });
+
     return {
       mesActual,
       mesPrev,
@@ -321,6 +354,7 @@ export default function CapitalizacionParteMensualView({
       rodeosEnMeta,
       pctRotacion,
       logros,
+      obrasProyectos,
     };
   }, [selectedMonth, tareas, rodeos, movimientosHacienda, eventosSanitarios, laboresSiembras, ventas, todayIso]);
 
@@ -667,6 +701,37 @@ export default function CapitalizacionParteMensualView({
             </div>
           </div>
         </div>
+
+        {/* Sección dedicada: Obras e Infraestructura en Curso / Finalizadas */}
+        {bloque2.obrasProyectos && bloque2.obrasProyectos.length > 0 && (
+          <div className="pt-2 border-t border-slate-100">
+            <h5 className="text-xs font-black uppercase tracking-wider text-slate-500 mb-3">
+              🏗️ Obras e Infraestructura en Curso / Finalizadas ({bloque2.obrasProyectos.length})
+            </h5>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {bloque2.obrasProyectos.map((ob) => (
+                <div key={ob.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 truncate">{ob.titulo}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900">
+                      {ob.completada ? 'Finalizada' : `${ob.pct}%`}
+                    </span>
+                  </div>
+                  {ob.meta > 0 && (
+                    <div className="space-y-1">
+                      <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
+                        <div className="h-full bg-amber-600 rounded-full" style={{ width: `${ob.pct}%` }} />
+                      </div>
+                      <div className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                        {ob.avance.toLocaleString('es-AR')} / {ob.meta.toLocaleString('es-AR')} {ob.unidad}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Resumen Consolidado "Lo que se hizo en el mes" */}
         <div>

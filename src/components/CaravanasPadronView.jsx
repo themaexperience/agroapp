@@ -2379,6 +2379,7 @@ export default function CaravanasPadronView({
                     <option value="Muerte">Muerte</option>
                     <option value="Consumo">Consumo</option>
                     <option value="Traslado">Traslado</option>
+                    <option value="Corrección / Ajuste de carga">Corrección / Ajuste de carga</option>
                   </select>
                 </div>
                 <div>

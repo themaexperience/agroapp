@@ -390,6 +390,7 @@ export function confirmarEscrituraEjercicioCerrado(fechaIso, campanaActiva = nul
 
 export const TIPOS_REGISTRO_CUADERNO = [
   'Campo & Mantenimiento',
+  'Obra / Proyecto',
   'Lista de Compras',
   'Gestión & Decisiones',
   'Consultas & Notas',

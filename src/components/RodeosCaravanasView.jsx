@@ -8706,12 +8706,16 @@ export default function RodeosCaravanasView({
                             <span className="text-slate-300">·</span>
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
-                                ev.tipo === 'Compra Caja'
+                                /correcci[oó]n|ajuste de carga|regularizaci[oó]n/i.test(ev.motivo || '')
+                                  ? 'bg-slate-200 text-slate-700 border-slate-300'
+                                  : ev.tipo === 'Compra Caja'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : 'bg-amber-50 text-amber-900 border-amber-200'
                               }`}
                             >
-                              {ev.motivo}
+                              {/correcci[oó]n|ajuste de carga|regularizaci[oó]n/i.test(ev.motivo || '')
+                                ? 'Regularización'
+                                : ev.motivo}
                             </span>
                             {ev.dte && (
                               <>
@@ -8803,6 +8807,13 @@ export default function RodeosCaravanasView({
                             <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-800">
                               {m.tipo_movimiento || 'Movimiento'}
                             </span>
+                            {/correcci[oó]n|ajuste de carga|regularizaci[oó]n/i.test(
+                              `${m.tipo_movimiento || ''} ${m.motivo_observaciones || ''}`
+                            ) && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                                Regularización
+                              </span>
+                            )}
                             <span className="font-semibold text-slate-700">{m.rodeo_nombre || ''}</span>
                             {m.motivo_observaciones && (
                               <span className="text-slate-500 truncate max-w-md">{m.motivo_observaciones}</span>
