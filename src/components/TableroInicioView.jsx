@@ -1068,7 +1068,7 @@ export default function TableroInicioView({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowAvisosPopover(false)}
                 />
-                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-[360px] sm:w-[400px] max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
                       🔔 Avisos & Decisiones Activas
@@ -1293,6 +1293,135 @@ export default function TableroInicioView({
         </div>
       )}
 
+      {/* PULSO RÁPIDO DEL CAMPO: 4 TARJETAS KPI EN EL PRIMER PANTALLAZO */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 1. Hacienda Activa */}
+        <div
+          onClick={() => onNavigate('rodeos')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Hacienda Activa
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {totalCabezasActivas.toLocaleString('es-AR')}{' '}
+                <span className="text-sm font-bold text-slate-500">cab.</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
+              <Tags className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-medium tabular-nums truncate">
+            <strong className="text-slate-900">{resumenRodeos.vacas}</strong> vacas ·{' '}
+            <strong className="text-slate-900">{resumenRodeos.terneros}</strong> terneros ·{' '}
+            <strong className="text-emerald-700">{macroCampana.pctPrenez}%</strong> preñez
+          </div>
+        </div>
+
+        {/* 2. Pastoreo & Descanso */}
+        <div
+          onClick={() => onNavigate('mapa')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-sky-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Pastoreo & Descanso
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {potrerosConHacienda.size}{' '}
+                <span className="text-sm font-bold text-slate-500">
+                  ocup. / {Math.max(0, potreros.length - potrerosConHacienda.size)} desc.
+                </span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-sky-50 text-sky-700 shrink-0">
+              <Layers className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
+            <span>
+              Carga global: <strong className="text-slate-900">{cargaGlobal} cab/ha</strong>
+            </span>
+            <span className="text-sky-700 font-bold">
+              {Math.round(haOcupadas).toLocaleString('es-AR')} ha uso
+            </span>
+          </div>
+        </div>
+
+        {/* 3. Siembras & Verdeos */}
+        <div
+          onClick={() => onNavigate('siembras')}
+          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-xs flex flex-col justify-between cursor-pointer hover:border-amber-300 transition"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Siembras & Verdeos
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {siembrasActivasResumen.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+                <span className="text-sm font-bold text-slate-500">ha</span>
+              </div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700 shrink-0">
+              <Sprout className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
+            <span>
+              <strong className="text-slate-900">{siembrasActivasResumen.count}</strong> lotes en seguimiento
+            </span>
+            <span className="text-amber-700 font-bold">Ver Lotes →</span>
+          </div>
+        </div>
+
+        {/* 4. Pluviometría Campaña */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-blue-600 shadow-xs flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-2">
+            <div
+              onClick={() => setShowHistorialLluviasModal(true)}
+              className="cursor-pointer"
+              title="Ver historial de lluvias"
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Pluviometría Campaña
+              </span>
+              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
+                {totalLluviaCampana.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
+                <span className="text-sm font-bold text-slate-500">mm</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowNuevaLluviaModal(true)}
+              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Anotar Lluvia</span>
+            </button>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
+            <span>
+              Última:{' '}
+              <strong className="text-slate-900">
+                {ultimaLluvia ? `${ultimaLluvia.milimetros} mm` : 'Sin registros'}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowHistorialLluviasModal(true)}
+              className="text-blue-700 font-bold hover:underline cursor-pointer"
+            >
+              Historial →
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* PANEL EJECUTIVO ACCIONABLE: PRÓXIMOS HITOS Y TAREAS (2 COLUMNAS AMPLIAS) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* CARD 1: PRÓXIMOS VENCIMIENTOS SANITARIOS & REPRODUCTIVOS */}
@@ -1505,27 +1634,51 @@ export default function TableroInicioView({
               </div>
             </div>
 
-            {/* Filtro rápido en 1 clic */}
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-              {[
+            {/* Filtro rápido ampliado por tipo */}
+            {(() => {
+              const matchFocoTipo = (t, filtro) => {
+                if (filtro === 'todas') return true;
+                const meta = t._meta || parseTareaMeta(t);
+                const tipoReg = String(meta.tipo_registro || '');
+                const txt = `${tipoReg} ${t.categoria || ''} ${t.titulo || ''}`.toLowerCase();
+                if (filtro === 'compras') return tipoReg === 'Lista de Compras' || /compra|insumo|pedid|presupuesto/.test(txt);
+                if (filtro === 'sanidad') return /sanidad|vacun|brucel|aftosa|tacto|destete|antiparasit|veterin/.test(txt);
+                if (filtro === 'decisiones') return tipoReg === 'Gestión & Decisiones' || tipoReg === 'Consultas & Notas' || /admin|reuni[oó]n|pago|banco|decisi[oó]n/.test(txt);
+                if (filtro === 'campo') return tipoReg === 'Campo & Mantenimiento' || tipoReg === 'Obra / Proyecto' || /campo|potrero|molino|aguada|alambr|rodeo|siembra/.test(txt);
+                return true;
+              };
+              const pills = [
                 { id: 'todas', label: 'Todas' },
-                { id: 'campo', label: 'Campo (Luis/Alex)' },
-                { id: 'gestion', label: 'Gestión (Juan/Admin)' },
-              ].map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  onClick={() => setFocoFilter(pill.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
-                    focoFilter === pill.id
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-            </div>
+                { id: 'compras', label: 'Compras' },
+                { id: 'campo', label: 'Campo' },
+                { id: 'decisiones', label: 'Decisiones' },
+                { id: 'sanidad', label: 'Sanidad' },
+              ];
+              return (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {pills.map((pill) => {
+                    const cnt = tareasYDecisionesUnificadas.filter((t) => matchFocoTipo(t, pill.id)).length;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setFocoFilter(pill.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                          focoFilter === pill.id
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span className={`text-[10px] ${focoFilter === pill.id ? 'text-slate-300' : 'text-slate-400'}`}>
+                          {cnt}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* Formulario inline de + Tarea Rápida */}
             {showInlineQuickTarea && (
@@ -1591,13 +1744,13 @@ export default function TableroInicioView({
                 const listaFiltrada = tareasYDecisionesUnificadas.filter((t) => {
                   if (focoFilter === 'todas') return true;
                   const meta = t._meta || parseTareaMeta(t);
-                  const tipoReg = meta.tipo_registro;
-                  const esGestion =
-                    tipoReg === 'Gestión & Decisiones' ||
-                    tipoReg === 'Lista de Compras' ||
-                    meta.ambito === 'Administración / Propia' ||
-                    /juan|admin/i.test(t.responsable || '');
-                  return focoFilter === 'gestion' ? esGestion : !esGestion;
+                  const tipoReg = String(meta.tipo_registro || '');
+                  const txt = `${tipoReg} ${t.categoria || ''} ${t.titulo || ''}`.toLowerCase();
+                  if (focoFilter === 'compras') return tipoReg === 'Lista de Compras' || /compra|insumo|pedid|presupuesto/.test(txt);
+                  if (focoFilter === 'sanidad') return /sanidad|vacun|brucel|aftosa|tacto|destete|antiparasit|veterin/.test(txt);
+                  if (focoFilter === 'decisiones') return tipoReg === 'Gestión & Decisiones' || tipoReg === 'Consultas & Notas' || /admin|reuni[oó]n|pago|banco|decisi[oó]n/.test(txt);
+                  if (focoFilter === 'campo') return tipoReg === 'Campo & Mantenimiento' || tipoReg === 'Obra / Proyecto' || /campo|potrero|molino|aguada|alambr|rodeo|siembra/.test(txt);
+                  return true;
                 });
                 if (listaFiltrada.length === 0) {
                   return (
@@ -1697,7 +1850,6 @@ export default function TableroInicioView({
 
       </div>
 
-      {/* PULSO RÁPIDO DEL CAMPO: 4 INDICADORES OPERATIVOS LIMPIOS */}
       {/* BLOQUE PROTAGONISTA: ☀️ MI DÍA (HOY) */}
       <MiDiaCard
         tareas={tareas}
@@ -1707,134 +1859,6 @@ export default function TableroInicioView({
         onRefreshAll={onRefresh}
         notify={notify}
       />
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* 1. Hacienda Activa */}
-        <div
-          onClick={() => onNavigate('rodeos')}
-          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Hacienda Activa
-              </span>
-              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
-                {totalCabezasActivas.toLocaleString('es-AR')}{' '}
-                <span className="text-sm font-bold text-slate-500">cab.</span>
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 shrink-0">
-              <Tags className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-100 text-[11px] text-slate-600 font-medium tabular-nums truncate">
-            <strong className="text-slate-900">{resumenRodeos.vacas}</strong> vacas ·{' '}
-            <strong className="text-slate-900">{resumenRodeos.terneros}</strong> terneros ·{' '}
-            <strong className="text-emerald-700">{macroCampana.pctPrenez}%</strong> preñez
-          </div>
-        </div>
-
-        {/* 2. Pastoreo & Descanso */}
-        <div
-          onClick={() => onNavigate('mapa')}
-          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-xs flex flex-col justify-between cursor-pointer hover:border-sky-300 transition"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Pastoreo & Descanso
-              </span>
-              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
-                {potrerosConHacienda.size}{' '}
-                <span className="text-sm font-bold text-slate-500">
-                  ocup. / {Math.max(0, potreros.length - potrerosConHacienda.size)} desc.
-                </span>
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-sky-50 text-sky-700 shrink-0">
-              <Layers className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
-            <span>
-              Carga global: <strong className="text-slate-900">{cargaGlobal} cab/ha</strong>
-            </span>
-            <span className="text-sky-700 font-bold">
-              {Math.round(haOcupadas).toLocaleString('es-AR')} ha uso
-            </span>
-          </div>
-        </div>
-
-        {/* 3. Siembras & Verdeos */}
-        <div
-          onClick={() => onNavigate('siembras')}
-          className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-xs flex flex-col justify-between cursor-pointer hover:border-amber-300 transition"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Siembras & Verdeos
-              </span>
-              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
-                {siembrasActivasResumen.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
-                <span className="text-sm font-bold text-slate-500">ha</span>
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700 shrink-0">
-              <Sprout className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
-            <span>
-              <strong className="text-slate-900">{siembrasActivasResumen.count}</strong> lotes en seguimiento
-            </span>
-            <span className="text-amber-700 font-bold">Ver Lotes →</span>
-          </div>
-        </div>
-
-        {/* 4. Pluviometría Campaña */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 border-t-[3px] border-t-blue-600 shadow-xs flex flex-col justify-between">
-          <div className="flex items-start justify-between gap-2">
-            <div
-              onClick={() => setShowHistorialLluviasModal(true)}
-              className="cursor-pointer"
-              title="Ver historial de lluvias"
-            >
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                Pluviometría Campaña
-              </span>
-              <div className="text-2xl font-black text-slate-950 mt-1 tabular-nums">
-                {totalLluviaCampana.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
-                <span className="text-sm font-bold text-slate-500">mm</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowNuevaLluviaModal(true)}
-              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-            >
-              <Plus className="w-3 h-3" />
-              <span>Anotar Lluvia</span>
-            </button>
-          </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600 font-medium tabular-nums">
-            <span>
-              Última:{' '}
-              <strong className="text-slate-900">
-                {ultimaLluvia ? `${ultimaLluvia.milimetros} mm` : 'Sin registros'}
-              </strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowHistorialLluviasModal(true)}
-              className="text-blue-700 font-bold hover:underline cursor-pointer"
-            >
-              Historial →
-            </button>
-          </div>
-        </div>
-      </div>
 
       {/* ==================================================================== */}
       {/* GRILLA EJECUTIVA INFERIOR: 3 PANELES DIRECTOS SIN REDUNDANCIAS       */}
