@@ -231,11 +231,11 @@ export default function CapitalizacionParteMensualView({
   const bloque2 = useMemo(() => {
     const prevMonth = getPrevMonthIso(selectedMonth);
 
+    const getTaskRefMonth = (t) =>
+      String(t.fecha_completada || t.fecha_limite || t.fecha_vencimiento || t.updated_at || t.created_at || '').slice(0, 7);
+
     const calcTareasMes = (ym) => {
-      const list = (tareas || []).filter((t) => {
-        const f = String(t.fecha_limite || t.created_at || '').slice(0, 7);
-        return f === ym;
-      });
+      const list = (tareas || []).filter((t) => getTaskRefMonth(t) === ym);
       const esObra = (t) =>
         /obra\s*\/\s*proyecto/i.test(`${t.tipo_registro || ''} ${t.categoria || ''} ${t.observaciones || ''}`);
       const tareasRapidas = list.filter((t) => !esObra(t));
@@ -285,11 +285,25 @@ export default function CapitalizacionParteMensualView({
     });
     const pctRotacion = rodeosEnPotrero > 0 ? Math.round((rodeosEnMeta / rodeosEnPotrero) * 100) : 100;
 
+    const cleanObs = (raw = '') =>
+      String(raw || '')
+        .replace(/\[[A-Z_]+:[^\]]*\]/gi, '')
+        .trim();
+
     // Resumen consolidado "Lo que se hizo en el mes" por área
     const logros = {
-      infraestructura: mesActual.completadas
-        .filter((t) => /campo|manten|aguada|molino|alambr|infra/i.test(`${t.categoria || ''} ${t.titulo || ''}`))
-        .map((t) => `${t.titulo}${t.potrero_numero ? ` (P#${t.potrero_numero})` : ''}`),
+      infraestructura: (tareas || [])
+        .filter((t) => {
+          const isComp = t.completada === true || String(t.estado || '').toLowerCase() === 'completada';
+          if (!isComp) return false;
+          if (getTaskRefMonth(t) !== selectedMonth) return false;
+          const txt = `${t.tipo_registro || ''} ${t.categoria || ''} ${t.titulo || ''}`;
+          return /alambr|aguada|molino|camino|corral|manten|campo|infra|obra/i.test(txt);
+        })
+        .map((t) => ({
+          titulo: `${t.titulo}${t.potrero_numero ? ` (P#${t.potrero_numero})` : ''}`,
+          detalle: cleanObs(t.observaciones),
+        })),
       hacienda: (movimientosHacienda || [])
         .filter((m) => String(m.fecha || '').slice(0, 7) === selectedMonth)
         .map(
@@ -336,14 +350,17 @@ export default function CapitalizacionParteMensualView({
           } catch {}
         }
         const pct = meta > 0 ? Math.min(100, Math.round((avance / meta) * 100)) : t.completada ? 100 : 0;
+        const completada = Boolean(t.completada || String(t.estado || '').toLowerCase() === 'completada');
         return {
           id: t.id,
           titulo: t.titulo || 'Obra / Proyecto',
+          detalle: cleanObs(t.observaciones),
           unidad,
           meta,
           avance,
           pct,
-          completada: Boolean(t.completada || String(t.estado || '').toLowerCase() === 'completada'),
+          completada,
+          estadoLabel: completada ? 'Finalizada' : meta > 0 ? `En curso · ${pct}%` : 'En curso',
         };
       });
 
@@ -427,7 +444,12 @@ export default function CapitalizacionParteMensualView({
       y += 6;
 
       const secciones = [
-        { title: 'Infraestructura y Aguadas', items: bloque2.logros.infraestructura },
+        {
+          title: 'Infraestructura y Mantenimiento',
+          items: bloque2.logros.infraestructura.map((x) =>
+            typeof x === 'string' ? x : x.detalle ? `${x.titulo} — ${x.detalle}` : x.titulo
+          ),
+        },
         { title: 'Movimiento de Hacienda y Caravanas', items: bloque2.logros.hacienda },
         { title: 'Sanidad', items: bloque2.logros.sanidad },
         { title: 'Labores Agricolas y Siembras', items: bloque2.logros.agricola },
@@ -710,20 +732,32 @@ export default function CapitalizacionParteMensualView({
             </h5>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {bloque2.obrasProyectos.map((ob) => (
-                <div key={ob.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-2">
+                <div key={ob.id} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2 shadow-2xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-slate-900 truncate">{ob.titulo}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900">
-                      {ob.completada ? 'Finalizada' : `${ob.pct}%`}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${
+                        ob.completada
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-sky-50 text-sky-800 border-sky-200'
+                      }`}
+                    >
+                      {ob.estadoLabel}
                     </span>
                   </div>
+                  {ob.detalle && (
+                    <p className="text-[11px] text-slate-500 line-clamp-2">{ob.detalle}</p>
+                  )}
                   {ob.meta > 0 && (
                     <div className="space-y-1">
-                      <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
-                        <div className="h-full bg-amber-600 rounded-full" style={{ width: `${ob.pct}%` }} />
+                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${ob.completada ? 'bg-emerald-600' : 'bg-sky-600'}`}
+                          style={{ width: `${ob.pct}%` }}
+                        />
                       </div>
                       <div className="text-[11px] font-semibold text-slate-600 tabular-nums">
-                        {ob.avance.toLocaleString('es-AR')} / {ob.meta.toLocaleString('es-AR')} {ob.unidad}
+                        {ob.avance.toLocaleString('es-AR')} / {ob.meta.toLocaleString('es-AR')} {ob.unidad} · {ob.pct}%
                       </div>
                     </div>
                   )}
@@ -740,28 +774,40 @@ export default function CapitalizacionParteMensualView({
           </h5>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
-              { key: 'infraestructura', label: 'Infraestructura / Aguadas', items: bloque2.logros.infraestructura },
+              { key: 'infraestructura', label: 'Infraestructura & Mantenimiento', items: bloque2.logros.infraestructura },
               { key: 'hacienda', label: 'Hacienda y Caravanas', items: bloque2.logros.hacienda },
               { key: 'sanidad', label: 'Sanidad', items: bloque2.logros.sanidad },
               { key: 'agricola', label: 'Labores Agrícolas', items: bloque2.logros.agricola },
               { key: 'ventas', label: 'Ventas', items: bloque2.logros.ventas },
             ].map((sec) => (
-              <div key={sec.key} className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2">
+              <div key={sec.key} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-900">{sec.label}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
                     {sec.items.length}
                   </span>
                 </div>
                 {sec.items.length === 0 ? (
                   <p className="text-[11px] text-slate-400 italic">Sin registros cerrados este mes.</p>
                 ) : (
-                  <ul className="space-y-1 text-[11.5px] text-slate-700">
-                    {sec.items.slice(0, 6).map((item, idx) => (
-                      <li key={idx} className="truncate" title={item}>
-                        · {item}
-                      </li>
-                    ))}
+                  <ul className="space-y-1.5 text-[11.5px] text-slate-700">
+                    {sec.items.slice(0, 6).map((item, idx) => {
+                      const isObj = item && typeof item === 'object';
+                      const tit = isObj ? item.titulo : item;
+                      const det = isObj ? item.detalle : '';
+                      return (
+                        <li key={idx} className="leading-snug">
+                          <div className="font-semibold text-slate-800 truncate" title={tit}>
+                            · {tit}
+                          </div>
+                          {det && (
+                            <div className="text-[10.5px] text-slate-500 pl-2.5 truncate" title={det}>
+                              {det}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                     {sec.items.length > 6 && (
                       <li className="text-[10.5px] font-bold text-slate-500">
                         + {sec.items.length - 6} registros más (incluidos en PDF)
