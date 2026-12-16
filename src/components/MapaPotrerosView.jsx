@@ -1432,6 +1432,7 @@ export default function MapaPotrerosView({
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const croquisLayerRef = useRef(null);
+  const croquisOpenRef = useRef(false);
   const [croquisOpen, setCroquisOpen] = useState(false);
   const [croquisTool, setCroquisTool] = useState('polygon'); // 'polygon' | 'polyline' | 'pin'
   const [croquisColor, setCroquisColor] = useState('#facc15'); // Amarillo | Rojo | Celeste
@@ -1440,6 +1441,81 @@ export default function MapaPotrerosView({
   const [croquisItems, setCroquisItems] = useState([]);
   const [croquisDraftPoints, setCroquisDraftPoints] = useState([]);
   const [exportingCroquisPdf, setExportingCroquisPdf] = useState(false);
+  const [savedCroquisList, setSavedCroquisList] = useState(() => {
+    try {
+      const raw = localStorage.getItem('san_jose_croquis_saved_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeSavedCroquisId, setActiveSavedCroquisId] = useState('');
+
+  useEffect(() => {
+    croquisOpenRef.current = croquisOpen;
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const container = map.getContainer();
+    if (container) container.style.cursor = croquisOpen ? 'crosshair' : '';
+    if (croquisOpen) {
+      map.doubleClickZoom?.disable();
+    } else {
+      map.doubleClickZoom?.enable();
+    }
+  }, [croquisOpen]);
+
+  const calcPolylineLengthKm = useCallback((pts) => {
+    if (!Array.isArray(pts) || pts.length < 2) return 0;
+    const toRad = (d) => (d * Math.PI) / 180;
+    let totalM = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [lat1, lng1] = pts[i];
+      const [lat2, lng2] = pts[i + 1];
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      totalM += 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    return totalM / 1000;
+  }, []);
+
+  const handleSaveCroquisLocal = useCallback(() => {
+    if (croquisItems.length === 0) {
+      notify?.('Dibujá al menos una figura o pin antes de guardar el croquis.', 'error');
+      return;
+    }
+    const name = croquisTitle.trim() || `Croquis ${new Date().toLocaleDateString('es-AR')}`;
+    const id = activeSavedCroquisId || `crq-${Date.now()}`;
+    const entry = { id, name, items: croquisItems, savedAt: new Date().toISOString() };
+    setSavedCroquisList((prev) => {
+      const next = [entry, ...prev.filter((x) => x.id !== id)].slice(0, 20);
+      try {
+        localStorage.setItem('san_jose_croquis_saved_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setActiveSavedCroquisId(id);
+    setCroquisTitle(name);
+    notify?.(`Croquis "${name}" guardado en este navegador.`, 'success');
+  }, [croquisItems, croquisTitle, activeSavedCroquisId, notify]);
+
+  const handleDeleteSavedCroquis = useCallback(
+    (id) => {
+      if (!id) return;
+      setSavedCroquisList((prev) => {
+        const next = prev.filter((x) => x.id !== id);
+        try {
+          localStorage.setItem('san_jose_croquis_saved_v1', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      if (activeSavedCroquisId === id) setActiveSavedCroquisId('');
+      notify?.('Croquis eliminado.', 'info');
+    },
+    [activeSavedCroquisId, notify]
+  );
 
   const calcGeodesicAreaHa = useCallback((pts) => {
     if (!Array.isArray(pts) || pts.length < 3) return 0;
@@ -1465,11 +1541,12 @@ export default function MapaPotrerosView({
           points: croquisDraftPoints,
           color: croquisColor,
           ha: Number(ha.toFixed(2)),
-          label: `Sector ${prev.filter((i) => i.type === 'polygon').length + 1}`,
+          label: `Sector #${prev.filter((i) => i.type === 'polygon').length + 1}`,
         },
       ]);
       setCroquisDraftPoints([]);
     } else if (croquisTool === 'polyline' && croquisDraftPoints.length >= 2) {
+      const km = calcPolylineLengthKm(croquisDraftPoints);
       setCroquisItems((prev) => [
         ...prev,
         {
@@ -1477,14 +1554,15 @@ export default function MapaPotrerosView({
           type: 'polyline',
           points: croquisDraftPoints,
           color: croquisColor,
-          label: `Trazo ${prev.filter((i) => i.type === 'polyline').length + 1}`,
+          km: Number(km.toFixed(2)),
+          label: `Trazo #${prev.filter((i) => i.type === 'polyline').length + 1}`,
         },
       ]);
       setCroquisDraftPoints([]);
     }
-  }, [croquisTool, croquisDraftPoints, croquisColor, calcGeodesicAreaHa]);
+  }, [croquisTool, croquisDraftPoints, croquisColor, calcGeodesicAreaHa, calcPolylineLengthKm]);
 
-  // Listener de clics en el mapa para el modo Croquis (aislado de los polígonos oficiales)
+  // Listener de clics y doble clic en el mapa para el modo Croquis (aislado de los polígonos oficiales)
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !croquisOpen) return;
@@ -1510,11 +1588,18 @@ export default function MapaPotrerosView({
         setCroquisDraftPoints((prev) => [...prev, pt]);
       }
     };
+    const onMapDblClick = () => {
+      if (croquisTool === 'polygon' || croquisTool === 'polyline') {
+        handleFinishCroquisDraft();
+      }
+    };
     map.on('click', onMapClick);
+    map.on('dblclick', onMapDblClick);
     return () => {
       map.off('click', onMapClick);
+      map.off('dblclick', onMapDblClick);
     };
-  }, [croquisOpen, croquisTool, croquisColor, croquisPinNote]);
+  }, [croquisOpen, croquisTool, croquisColor, croquisPinNote, handleFinishCroquisDraft]);
 
   // Renderizar capa aislada de Croquis sobre Leaflet
   useEffect(() => {
@@ -3516,6 +3601,7 @@ export default function MapaPotrerosView({
           );
 
           layer.on('click', (e) => {
+            if (croquisOpenRef.current) return;
             if (quickMarkTypeRef.current) {
               const lat = Number(e.latlng.lat.toFixed(6));
               const lng = Number(e.latlng.lng.toFixed(6));
@@ -7792,10 +7878,10 @@ async function handleSaveSidePanel(e) {
                     onClick={handleFinishCroquisDraft}
                     className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black cursor-pointer transition"
                   >
-                    ✓ Cerrar {croquisTool === 'polygon' ? 'Sector' : 'Trazo'} (
+                    ✓ Cerrar Figura (
                     {croquisTool === 'polygon'
                       ? `${calcGeodesicAreaHa(croquisDraftPoints).toFixed(1)} ha`
-                      : `${croquisDraftPoints.length} pts`}
+                      : `${calcPolylineLengthKm(croquisDraftPoints).toFixed(2)} km`}
                     )
                   </button>
                 )}
@@ -7806,9 +7892,54 @@ async function handleSaveSidePanel(e) {
                 type="text"
                 value={croquisTitle}
                 onChange={(e) => setCroquisTitle(e.target.value)}
-                placeholder="Título recorrida (opcional)"
+                placeholder="Título croquis (ej. Plan Otoño)"
                 className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white placeholder:text-slate-400 text-xs w-44"
               />
+              <button
+                type="button"
+                onClick={handleSaveCroquisLocal}
+                disabled={croquisItems.length === 0}
+                className="px-2.5 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 disabled:opacity-40 text-sky-200 font-bold cursor-pointer transition"
+                title="Guardar croquis en este navegador"
+              >
+                💾 Guardar
+              </button>
+              {savedCroquisList.length > 0 && (
+                <div className="inline-flex items-center gap-1">
+                  <select
+                    value={activeSavedCroquisId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setActiveSavedCroquisId(id);
+                      const found = savedCroquisList.find((x) => x.id === id);
+                      if (found) {
+                        setCroquisItems(found.items || []);
+                        setCroquisTitle(found.name || '');
+                        setCroquisDraftPoints([]);
+                        notify?.(`Croquis "${found.name}" cargado.`, 'info');
+                      }
+                    }}
+                    className="px-2 py-1 rounded-lg bg-slate-800 border border-white/20 text-slate-200 text-xs font-semibold max-w-[140px]"
+                  >
+                    <option value="">Cargar croquis…</option>
+                    {savedCroquisList.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {sc.name}
+                      </option>
+                    ))}
+                  </select>
+                  {activeSavedCroquisId && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSavedCroquis(activeSavedCroquisId)}
+                      className="px-1.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 text-xs cursor-pointer"
+                      title="Eliminar croquis guardado"
+                    >
+                      🗑️
+                    </button>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {
