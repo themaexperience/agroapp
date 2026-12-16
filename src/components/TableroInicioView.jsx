@@ -133,9 +133,11 @@ export default function TableroInicioView({
 
   const siembrasActivasResumen = useMemo(() => {
     const potByNum = new Map((potreros || []).map((p) => [Number(p.numero), p]));
-    const activas = (laboresSiembras || []).filter(
-      (s) => !(s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true)
-    );
+    const activas = (laboresSiembras || []).filter((s) => {
+      if (s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true) return false;
+      const est = String(s.estado || '').toLowerCase();
+      return !(est.includes('finaliz') || est.includes('histór') || est.includes('historic'));
+    });
     const totalHa = activas.reduce((acc, s) => {
       const pObj = potByNum.get(Number(s.potrero_numero));
       return acc + (Number(s.ha_sembradas || s.hectareas || s.superficie_ha || pObj?.hectareas) || 0);
@@ -1367,7 +1369,11 @@ export default function TableroInicioView({
               const hoyBase = fechaOperacion || new Date().toISOString().slice(0, 10);
               const hoyMs = Date.parse(`${hoyBase}T00:00:00Z`);
               const hitosAgro = (laboresSiembras || [])
-                .filter((s) => !(s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true))
+                .filter((s) => {
+                  if (s.vigencia === 'Histórica' || s.archivada === true || s.archivado === true) return false;
+                  const est = String(s.estado || '').toLowerCase();
+                  return !(est.includes('finaliz') || est.includes('histór') || est.includes('historic'));
+                })
                 .map((s) => {
                   const parsed = parseSiembraData(s, potreros);
                   const ha = parsed.superficieTotalHa || Number(s.ha_sembradas || s.hectareas || 0);

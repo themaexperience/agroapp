@@ -43,7 +43,7 @@ import NumericInput from './NumericInput';
 import SmartComboSelect from './SmartComboSelect.jsx';
 import PasteSiembraGeminiModal, { PROMPT_MAESTRO_SIEMBRA_IA } from './PasteSiembraGeminiModal.jsx';
 
-const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo'];
+const ESTADOS_CICLO = ['Planificada', 'Sembrada', 'Emergida', 'En Pastoreo', 'Finalizada / Histórica'];
 
 const TIPOS_RECURSO = ['Verdeo Anual', 'Verdeo Estival', 'Pastura Perenne', 'Grano/Silaje'];
 
@@ -64,6 +64,9 @@ const MODALIDADES_LABOR = ['Propio', 'Contratista'];
 
 function normalizarEstadoSiembra(rawEstado) {
   const s = String(rawEstado || '').trim().toLowerCase();
+  if (s.includes('finaliz') || s.includes('histór') || s.includes('historic') || s.includes('archiv')) {
+    return 'Finalizada / Histórica';
+  }
   if (s.includes('planif') || s.includes('barbecho') || s.includes('pendiente')) return 'Planificada';
   if (s.includes('emerg')) return 'Emergida';
   if (s.includes('pastor') || s.includes('cosech')) return 'En Pastoreo';
@@ -80,6 +83,8 @@ function getEstadoBadgeClass(estadoNorm) {
       return 'bg-teal-50 text-teal-900 border-teal-300';
     case 'En Pastoreo':
       return 'bg-sky-50 text-sky-900 border-sky-300';
+    case 'Finalizada / Histórica':
+      return 'bg-slate-100 text-slate-600 border-slate-200';
     default:
       return 'bg-slate-100 text-slate-800 border-slate-300';
   }
@@ -532,7 +537,13 @@ export default function SiembrasView({
     let lotesValorizados = 0;
     let lotesSinValorizar = 0;
 
-    const porEstado = { Planificada: 0, Sembrada: 0, Emergida: 0, 'En Pastoreo': 0 };
+    const porEstado = {
+      Planificada: 0,
+      Sembrada: 0,
+      Emergida: 0,
+      'En Pastoreo': 0,
+      'Finalizada / Histórica': 0,
+    };
     const enCrecimientoList = [];
     const planificadasList = [];
 
@@ -546,7 +557,8 @@ export default function SiembrasView({
       const est = normalizarEstadoSiembra(s.estado);
 
       const esManejoRefert = meta.modalidad_agronomica === 'Manejo / Refertilización';
-      if (!esManejoRefert) {
+      const esFinalizada = est === 'Finalizada / Histórica';
+      if (!esManejoRefert && !esFinalizada) {
         totalHa += ha;
         if (
           meta.tipo_recurso === 'Pastura Perenne' ||
@@ -2136,14 +2148,16 @@ export default function SiembrasView({
           </div>
         </div>
 
-        {/* SUB-PESTAÑAS: ÓRDENES ACTIVAS VS PLANIFICACIÓN */}
+        {/* SUB-PESTAÑAS: ACTIVAS | PLANIFICADAS | HISTÓRICAS / FINALIZADAS | TODAS */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+          <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
               type="button"
               onClick={() => {
                 setSubVistaSiembras('activas');
-                if (estadoFilter === 'Planificada') setEstadoFilter('TODOS');
+                if (estadoFilter === 'Planificada' || estadoFilter === 'Finalizada / Histórica') {
+                  setEstadoFilter('TODOS');
+                }
               }}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                 subVistaSiembras === 'activas'
@@ -2151,7 +2165,7 @@ export default function SiembrasView({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              🌱 Ejecutadas / En Curso
+              🌱 Activas
             </button>
             <button
               type="button"
@@ -2165,10 +2179,43 @@ export default function SiembrasView({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <span>🗓️ Planificación de Campaña</span>
+              <span>🗓️ Planificadas</span>
               <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-black">
                 {kpis.planificadasCount}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubVistaSiembras('historicas');
+                setEstadoFilter('TODOS');
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                subVistaSiembras === 'historicas'
+                  ? 'bg-slate-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>Históricas / Finalizadas</span>
+              {(kpis.porEstado?.['Finalizada / Histórica'] || 0) > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-black">
+                  {kpis.porEstado['Finalizada / Histórica']}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubVistaSiembras('todas');
+                setEstadoFilter('TODOS');
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                subVistaSiembras === 'todas'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Todas
             </button>
           </div>
           {subVistaSiembras === 'planificacion' && (
@@ -2210,7 +2257,12 @@ export default function SiembrasView({
 
           {subVistaSiembras === 'activas' && (
             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto">
-              {['TODOS', ...ESTADOS_CICLO.filter((e) => e !== 'Planificada')].map((est) => (
+              {[
+                'TODOS',
+                ...ESTADOS_CICLO.filter(
+                  (e) => e !== 'Planificada' && e !== 'Finalizada / Histórica'
+                ),
+              ].map((est) => (
                 <button
                   key={est}
                   type="button"
@@ -2245,7 +2297,9 @@ export default function SiembrasView({
             .filter((s) => {
               const estNorm = normalizarEstadoSiembra(s.estado);
               if (subVistaSiembras === 'planificacion') return estNorm === 'Planificada';
-              return estNorm !== 'Planificada';
+              if (subVistaSiembras === 'historicas') return estNorm === 'Finalizada / Histórica';
+              if (subVistaSiembras === 'todas') return true;
+              return estNorm !== 'Planificada' && estNorm !== 'Finalizada / Histórica';
             })
             .map((s) => {
               const multiMeta = parseMultiPotreroMeta(s, potreros);

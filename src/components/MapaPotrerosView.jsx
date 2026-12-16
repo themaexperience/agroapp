@@ -234,6 +234,10 @@ export function esSiembraActiva(s) {
   if (s.activa_en_mapa === false) return false;
 
   const vig = String(s.vigencia || '').trim().toLowerCase();
+  const estLower = String(s.estado || '').trim().toLowerCase();
+  if (estLower.includes('finaliz') || estLower.includes('histór') || estLower.includes('historic')) {
+    return false;
+  }
   if (
     vig.includes('archivad') ||
     vig.includes('historic') ||
@@ -3067,7 +3071,9 @@ export default function MapaPotrerosView({
             // Etiqueta compacta con soporte multi-cultivo (+N) y superficie trabajada sobre GIS
             const haCompact = ha > 0 ? `${Math.round(ha)} ha` : '';
             const siembrasActivasLote = (siembrasPorPotreroMap[Number(p.numero)] || []).filter((s) =>
-              ['Sembrada', 'Emergida', 'En Pastoreo'].includes(String(s.estado || ''))
+              ['Sembrada', 'Emergida', 'En Pastoreo', 'Aplicada / En Clausura'].includes(
+                String(s.estado || '')
+              )
             );
             const extraCultivosCount = Math.max(0, siembrasActivasLote.length - 1);
             const sumHaTrab = Number(
