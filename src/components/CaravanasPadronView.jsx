@@ -51,6 +51,11 @@ import {
   getRodeoTotalCabezas,
   buildRodeoDescuentoPatch,
 } from '../utils/caravanasHelper';
+import {
+  useTableSortAndDateFilter,
+  SortableTh,
+  DateRangeQuickFilter,
+} from '../utils/useTableSortAndDateFilter';
 
 const PAGE_SIZE = 50;
 
@@ -322,12 +327,36 @@ export default function CaravanasPadronView({
     });
   }, [animales, searchQuery, filterEstado, filterRodeo, filterCajaId, cajasEnriquecidas]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredAnimales.length / PAGE_SIZE));
+  const caravanaSortAccessors = useMemo(
+    () => ({
+      caravana: (a) => String(a.caravana || ''),
+      estado: (a) => getEstadoCaravanaCanonico(a),
+      caja: (a) => String(a.origen_planilla || ''),
+      rodeo: (a) => String(a.rodeo || ''),
+      fecha: (a) => {
+        const f = a.fecha_salida || a.fecha_colocacion || '';
+        return f ? Date.parse(String(f).slice(0, 10)) || 0 : 0;
+      },
+    }),
+    []
+  );
+
+  const caravanaTable = useTableSortAndDateFilter({
+    items: filteredAnimales,
+    getDate: (a) => a.fecha_salida || a.fecha_colocacion || '',
+    sortAccessors: caravanaSortAccessors,
+    defaultSortKey: null,
+    defaultSortDir: null,
+    refDateIso: todayIso,
+  });
+
+  const sortedAnimales = caravanaTable.processedItems;
+  const totalPages = Math.max(1, Math.ceil(sortedAnimales.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const paginatedAnimales = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
-    return filteredAnimales.slice(start, start + PAGE_SIZE);
-  }, [filteredAnimales, safePage]);
+    return sortedAnimales.slice(start, start + PAGE_SIZE);
+  }, [sortedAnimales, safePage]);
 
   // =========================================================================
   // SINCRONIZADOR DE STOCK DE CAJAS EN SUPABASE
@@ -1566,6 +1595,35 @@ export default function CaravanasPadronView({
           </div>
         )}
 
+        {/* Filtro rápido de fechas para el Padrón */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <DateRangeQuickFilter
+            datePreset={caravanaTable.datePreset}
+            setDatePreset={(v) => {
+              caravanaTable.setDatePreset(v);
+              setPage(1);
+            }}
+            dateFrom={caravanaTable.dateFrom}
+            setDateFrom={(v) => {
+              caravanaTable.setDateFrom(v);
+              setPage(1);
+            }}
+            dateTo={caravanaTable.dateTo}
+            setDateTo={(v) => {
+              caravanaTable.setDateTo(v);
+              setPage(1);
+            }}
+            clearDateFilter={() => {
+              caravanaTable.clearDateFilter();
+              setPage(1);
+            }}
+            hasDateFilter={caravanaTable.hasDateFilter}
+          />
+          <span className="text-[11px] font-semibold text-slate-500">
+            {sortedAnimales.length} caravanas en vista
+          </span>
+        </div>
+
         {/* Tabla del Padrón */}
         <div className="overflow-x-auto rounded-xl border border-slate-200">
           <table className="w-full text-xs text-left">
@@ -1579,11 +1637,46 @@ export default function CaravanasPadronView({
                     className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
                   />
                 </th>
-                <th className="py-2.5 px-3">N° Caravana</th>
-                <th className="py-2.5 px-3">Estado</th>
-                <th className="py-2.5 px-3">Caja / Lote</th>
-                <th className="py-2.5 px-3">Rodeo Asignado</th>
-                <th className="py-2.5 px-3">Fecha / Motivo / DT-e</th>
+                <SortableTh
+                  label="N° Caravana"
+                  sortKey="caravana"
+                  activeKey={caravanaTable.sortKey}
+                  activeDir={caravanaTable.sortDir}
+                  onToggle={caravanaTable.toggleSort}
+                  className="py-2.5 px-3"
+                />
+                <SortableTh
+                  label="Estado"
+                  sortKey="estado"
+                  activeKey={caravanaTable.sortKey}
+                  activeDir={caravanaTable.sortDir}
+                  onToggle={caravanaTable.toggleSort}
+                  className="py-2.5 px-3"
+                />
+                <SortableTh
+                  label="Caja / Lote"
+                  sortKey="caja"
+                  activeKey={caravanaTable.sortKey}
+                  activeDir={caravanaTable.sortDir}
+                  onToggle={caravanaTable.toggleSort}
+                  className="py-2.5 px-3"
+                />
+                <SortableTh
+                  label="Rodeo Asignado"
+                  sortKey="rodeo"
+                  activeKey={caravanaTable.sortKey}
+                  activeDir={caravanaTable.sortDir}
+                  onToggle={caravanaTable.toggleSort}
+                  className="py-2.5 px-3"
+                />
+                <SortableTh
+                  label="Fecha / Motivo / DT-e"
+                  sortKey="fecha"
+                  activeKey={caravanaTable.sortKey}
+                  activeDir={caravanaTable.sortDir}
+                  onToggle={caravanaTable.toggleSort}
+                  className="py-2.5 px-3"
+                />
                 <th className="py-2.5 px-3 text-right w-14"></th>
               </tr>
             </thead>

@@ -49,6 +49,11 @@ import {
 } from '../utils/caravanasHelper';
 import LiquidacionDetalleModal from './LiquidacionDetalleModal.jsx';
 import { confirmAction } from './ConfirmDialog';
+import {
+  useTableSortAndDateFilter,
+  SortableTh,
+  DateRangeQuickFilter,
+} from '../utils/useTableSortAndDateFilter';
 
 /**
  * Agrupa y consolida categorías repetidas provenientes de remitos o liquidaciones con múltiples lotes.
@@ -215,6 +220,29 @@ export default function VentasView({
       return true;
     });
   }, [ventas, filterPeriod, filterRodeo, searchTerm]);
+
+  const ventasSortAccessors = useMemo(
+    () => ({
+      fecha: (v) => (v.fecha ? Date.parse(String(v.fecha).slice(0, 10)) || 0 : 0),
+      comprador: (v) => String(v.comprador || v.destino_consignatario || ''),
+      cabezas: (v) => Number(v.cantidad_cabezas) || 0,
+      kilos: (v) => Number(v.kilos_totales) || 0,
+      precio_kg: (v) => Number(v.precio_kg) || 0,
+      neto_ars: (v) => Number(v.ingreso_neto_ars) || 0,
+    }),
+    []
+  );
+
+  const ventasTable = useTableSortAndDateFilter({
+    items: filteredVentas,
+    getDate: (v) => v.fecha || '',
+    sortAccessors: ventasSortAccessors,
+    defaultSortKey: 'fecha',
+    defaultSortDir: 'desc',
+    refDateIso: fechaOperacion,
+  });
+
+  const sortedVentas = ventasTable.processedItems;
 
   // 4 KPIs superiores con desglose preciso (Fuente Única: valuationEngine.js)
   const stats = useMemo(() => {
@@ -1527,8 +1555,18 @@ export default function VentasView({
           </select>
         </div>
 
+        <DateRangeQuickFilter
+          datePreset={ventasTable.datePreset}
+          setDatePreset={ventasTable.setDatePreset}
+          dateFrom={ventasTable.dateFrom}
+          setDateFrom={ventasTable.setDateFrom}
+          dateTo={ventasTable.dateTo}
+          setDateTo={ventasTable.setDateTo}
+          clearDateFilter={ventasTable.clearDateFilter}
+          hasDateFilter={ventasTable.hasDateFilter}
+        />
         <div className="text-xs font-bold text-slate-600">
-          Mostrando {filteredVentas.length} de {ventas.length} registros
+          Mostrando {sortedVentas.length} de {ventas.length} registros
         </div>
       </div>
 
@@ -1538,20 +1576,20 @@ export default function VentasView({
           <table className="w-full text-left border-collapse text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-black uppercase text-[10px] tracking-wider">
               <tr>
-                <th className="py-3 px-3">Fecha</th>
-                <th className="py-3 px-3">Consignatario / Comprador</th>
+                <SortableTh label="Fecha" sortKey="fecha" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3" />
+                <SortableTh label="Consignatario / Comprador" sortKey="comprador" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3" />
                 <th className="py-3 px-3">Categoría & Rodeo</th>
-                <th className="py-3 px-3 text-center">Cabezas</th>
-                <th className="py-3 px-3 text-right">Kilos Totales</th>
-                <th className="py-3 px-3 text-right">Precio $/kg</th>
+                <SortableTh label="Cabezas" sortKey="cabezas" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3 text-center" />
+                <SortableTh label="Kilos Totales" sortKey="kilos" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3 text-right" />
+                <SortableTh label="Precio $/kg" sortKey="precio_kg" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3 text-right" />
                 <th className="py-3 px-3 text-right">IVA Débito (10.5%)</th>
-                <th className="py-3 px-3 text-right">Ingreso Neto (ARS)</th>
+                <SortableTh label="Ingreso Neto (ARS)" sortKey="neto_ars" activeKey={ventasTable.sortKey} activeDir={ventasTable.sortDir} onToggle={ventasTable.toggleSort} className="py-3 px-3 text-right" />
                 <th className="py-3 px-3 text-right">Neto (USD)</th>
                 <th className="py-3 px-3 text-center">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredVentas.length === 0 ? (
+              {sortedVentas.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-12 text-center text-slate-600 font-medium">
                     <Scale className="w-8 h-8 text-slate-400 mx-auto mb-2" />
@@ -1562,7 +1600,7 @@ export default function VentasView({
                   </td>
                 </tr>
               ) : (
-                filteredVentas.slice(0, visibleVentasCount).map((v) => {
+                sortedVentas.slice(0, visibleVentasCount).map((v) => {
                   const cab = Number(v.cantidad_cabezas) || 0;
                   const kg = Number(v.kilos_totales) || 0;
                   const promKg = cab > 0 ? (kg / cab).toFixed(1) : 0;
