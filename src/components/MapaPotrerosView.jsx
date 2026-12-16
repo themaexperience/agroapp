@@ -1793,7 +1793,40 @@ export default function MapaPotrerosView({
 
   // Edición Visual de Trazas (Caminos y Alambrados Eléctricos por pines arrastrables)
   const [editingCamino, setEditingCamino] = useState(null);
+  const [editingCaminoExtendEnd, setEditingCaminoExtendEnd] = useState('end'); // 'end' | 'start'
   const [savingEditingCamino, setSavingEditingCamino] = useState(false);
+
+  // Permitir extender una traza existente haciendo clic en el mapa durante la edición
+  useEffect(() => {
+    window.__sanJoseExtendVertex = (end) => {
+      setEditingCaminoExtendEnd(end === 'start' ? 'start' : 'end');
+      notify?.(
+        end === 'start'
+          ? 'Extremo inicial (#1) fijado: hacé clic en el mapa para prolongar desde el inicio.'
+          : 'Extremo final fijado: hacé clic en el mapa para prolongar el camino.',
+        'info'
+      );
+    };
+    const map = mapInstanceRef.current;
+    if (!map || !editingCamino || croquisOpen) return () => {};
+    const onMapClickExtend = (e) => {
+      const newLat = Number(e.latlng.lat.toFixed(6));
+      const newLng = Number(e.latlng.lng.toFixed(6));
+      setEditingCamino((prev) => {
+        if (!prev) return null;
+        const pts = Array.isArray(prev.coordenadas_json) ? prev.coordenadas_json : [];
+        const nextCoords =
+          editingCaminoExtendEnd === 'start'
+            ? [[newLat, newLng], ...pts]
+            : [...pts, [newLat, newLng]];
+        return { ...prev, coordenadas_json: nextCoords };
+      });
+    };
+    map.on('click', onMapClickExtend);
+    return () => {
+      map.off('click', onMapClickExtend);
+    };
+  }, [editingCamino, editingCaminoExtendEnd, croquisOpen, notify]);
   const [showCaminoDetailsModal, setShowCaminoDetailsModal] = useState(false);
 
   // Edición Visual de Vértices de Polígonos de Potreros (Ajuste fino de alambrados)
@@ -3943,17 +3976,30 @@ export default function MapaPotrerosView({
           });
         });
 
+        const isEndpoint = idx === 0 || idx === editPts.length - 1;
+        const endDir = idx === 0 ? 'start' : 'end';
+        const isActiveEnd = isEndpoint && editingCaminoExtendEnd === endDir;
+
         vMarker.bindPopup(`
-          <div style="text-align:center;padding:4px;min-width:130px">
+          <div style="text-align:center;padding:4px;min-width:150px">
             <div style="font-weight:900;font-size:12px;color:#0f172a;margin-bottom:2px">Vértice #${idx + 1}</div>
             <div style="font-size:10px;color:#64748b;margin-bottom:6px">${Number(pt[0]).toFixed(5)}, ${Number(pt[1]).toFixed(5)}</div>
-            ${
-              editPts.length > 2
-                ? `<button onclick="window.__sanJoseDeleteVertex(${idx})" style="padding:4px 8px;background:#ef4444;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
-                    🗑️ Eliminar punto
-                  </button>`
-                : '<div style="font-size:10px;color:#94a3b8;font-weight:600">Mínimo 2 puntos</div>'
-            }
+            <div style="display:flex;flex-direction:column;gap:5px;align-items:center">
+              ${
+                isEndpoint
+                  ? `<button onclick="window.__sanJoseExtendVertex('${endDir}')" style="padding:4px 8px;background:${isActiveEnd ? '#065f46' : '#059669'};color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+                      ➕ ${isActiveEnd ? 'Extendiendo desde acá' : 'Extender desde acá'}
+                    </button>`
+                  : ''
+              }
+              ${
+                editPts.length > 2
+                  ? `<button onclick="window.__sanJoseDeleteVertex(${idx})" style="padding:4px 8px;background:#ef4444;color:#fff;border:none;border-radius:6px;font-size:11px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
+                      🗑️ Eliminar punto
+                    </button>`
+                  : '<div style="font-size:10px;color:#94a3b8;font-weight:600">Mínimo 2 puntos</div>'
+              }
+            </div>
           </div>
         `);
 
