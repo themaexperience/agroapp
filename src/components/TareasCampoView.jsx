@@ -208,6 +208,40 @@ export default function TareasCampoView({
     }
   }, [navContext, tareas, onClearNavContext]);
 
+  const [potrerosMulti, setPotrerosMulti] = useState([]);
+  const [trazaVinculada, setTrazaVinculada] = useState('');
+  const [caminosMapaList, setCaminosMapaList] = useState([]);
+  const [showMapPickerModal, setShowMapPickerModal] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('mapa_caminos')
+          .select('id, nombre, tipo_traza, coordenadas_json')
+          .order('nombre', { ascending: true })
+          .limit(50);
+        if (active && Array.isArray(data)) setCaminosMapaList(data);
+      } catch {
+        // Fallback silencioso
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const togglePotreroMulti = (num) => {
+    const n = Number(num);
+    if (!n) return;
+    setPotrerosMulti((prev) => {
+      const next = prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n];
+      setForm((f) => ({ ...f, potrero_numero: next[0] ? String(next[0]) : '' }));
+      return next;
+    });
+  };
+
   const [form, setForm] = useState({
     titulo: '',
     tipo_registro: 'Campo & Mantenimiento',
@@ -838,12 +872,24 @@ export default function TareasCampoView({
           form.tipo_registro === 'Lista de Compras'
             ? 'General'
             : form.categoria,
-        potrero_numero: form.potrero_numero ? parseInt(form.potrero_numero, 10) : null,
-        infraestructura_nombre: form.infraestructura_nombre.trim() || null,
+        potrero_numero:
+          potrerosMulti.length > 0
+            ? potrerosMulti[0]
+            : form.potrero_numero
+            ? parseInt(form.potrero_numero, 10)
+            : null,
+        infraestructura_nombre:
+          form.infraestructura_nombre.trim() || trazaVinculada || null,
         prioridad: form.prioridad,
         fecha_limite: form.fecha_limite || null,
         responsable: form.responsable.trim() || null,
-        observaciones: obsCodificadas || null,
+        observaciones:
+          (potrerosMulti.length > 1 || trazaVinculada
+            ? `${obsCodificadas || ''} [UBIC:${JSON.stringify({
+                potreros: potrerosMulti,
+                traza: trazaVinculada || null,
+              })}]`.trim()
+            : obsCodificadas) || null,
       };
 
       if (form.id) {
@@ -871,6 +917,8 @@ export default function TareasCampoView({
         notify?.('Registro guardado exitosamente en Cuaderno de Campo.', 'success');
       }
       setFormPreselectedCuadrante(null);
+      setPotrerosMulti([]);
+      setTrazaVinculada('');
       setForm({
         titulo: '',
         tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
@@ -2397,23 +2445,231 @@ export default function TareasCampoView({
                   </select>
                 </div>
 
-                <div className="lg:col-span-2">
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Potrero Vinculado
-                  </label>
+                <div className="lg:col-span-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="block text-[11px] font-bold text-slate-700">
+                      Potrero(s) / Traza
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowMapPickerModal(true)}
+                      className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10.5px] font-bold cursor-pointer transition"
+                      title="Seleccionar uno o varios potreros o caminos visualmente en el mapa"
+                    >
+                      📍 Elegir en Mapa
+                    </button>
+                  </div>
                   <select
-                    value={form.potrero_numero}
-                    onChange={(e) => setForm({ ...form, potrero_numero: e.target.value })}
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      if (val.startsWith('traza:')) {
+                        setTrazaVinculada(val.slice(6));
+                      } else {
+                        togglePotreroMulti(Number(val));
+                      }
+                    }}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white"
                   >
-                    <option value="">General / Sin lote</option>
-                    {potreros.map((p) => (
-                      <option key={p.id} value={p.numero}>
-                        Lote {p.numero} - {p.nombre} ({p.hectareas} ha)
-                      </option>
-                    ))}
+                    <option value="">
+                      {potrerosMulti.length > 0 || trazaVinculada
+                        ? '+ Sumar otro potrero o traza…'
+                        : 'General / Sin lote'}
+                    </option>
+                    <optgroup label="Potreros">
+                      {potreros.map((p) => (
+                        <option key={p.id} value={p.numero}>
+                          Lote {p.numero} - {p.nombre} ({p.hectareas} ha)
+                        </option>
+                      ))}
+                    </optgroup>
+                    {caminosMapaList.length > 0 && (
+                      <optgroup label="Trazas / Caminos del Mapa">
+                        {caminosMapaList.map((c) => (
+                          <option key={c.id} value={`traza:${c.nombre}`}>
+                            🛤️ {c.nombre} ({c.tipo_traza || 'Traza'})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
+                  {(potrerosMulti.length > 0 || trazaVinculada) && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {potrerosMulti.map((num) => (
+                        <span
+                          key={num}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10.5px] font-bold border border-emerald-200"
+                        >
+                          Potrero {num}
+                          <button
+                            type="button"
+                            onClick={() => togglePotreroMulti(num)}
+                            className="hover:text-rose-700 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      {trazaVinculada && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[10.5px] font-bold border border-amber-300">
+                          🛤️ {trazaVinculada}
+                          <button
+                            type="button"
+                            onClick={() => setTrazaVinculada('')}
+                            className="hover:text-rose-700 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {/* Modal Selector Visual en Mapa (conserva 100% el borrador del formulario) */}
+                {showMapPickerModal && (
+                  <div className="fixed inset-0 z-[70] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full overflow-hidden">
+                      <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+                        <div>
+                          <h4 className="text-sm font-black">📍 Seleccionar Potreros o Caminos en el Mapa</h4>
+                          <p className="text-[11px] text-emerald-300">
+                            Tocá uno o varios lotes para vincularlos a la obra o tarea.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMapPickerModal(false)}
+                          className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+                      <div className="p-4 space-y-3">
+                        {(() => {
+                          const allCoords = [];
+                          (potreros || []).forEach((p) => {
+                            if (Array.isArray(p.poligono_coords)) {
+                              p.poligono_coords.forEach((c) => {
+                                const lat = Array.isArray(c) ? c[0] : c?.lat;
+                                const lng = Array.isArray(c) ? c[1] : c?.lng;
+                                if (lat != null && lng != null) allCoords.push([lat, lng]);
+                              });
+                            }
+                          });
+                          if (allCoords.length === 0) {
+                            return (
+                              <div className="p-6 text-center text-xs text-slate-500">
+                                Sin geometrías GIS disponibles; usá el selector de lista.
+                              </div>
+                            );
+                          }
+                          const lats = allCoords.map((c) => c[0]);
+                          const lngs = allCoords.map((c) => c[1]);
+                          const minLat = Math.min(...lats);
+                          const maxLat = Math.max(...lats);
+                          const minLng = Math.min(...lngs);
+                          const maxLng = Math.max(...lngs);
+                          const W = 560;
+                          const H = 360;
+                          const proj = (lat, lng) => {
+                            const x = ((lng - minLng) / Math.max(0.0001, maxLng - minLng)) * (W - 30) + 15;
+                            const y = H - (((lat - minLat) / Math.max(0.0001, maxLat - minLat)) * (H - 30) + 15);
+                            return [x, y];
+                          };
+
+                          return (
+                            <svg
+                              viewBox={`0 0 ${W} ${H}`}
+                              className="w-full h-[340px] bg-slate-900 rounded-xl border border-slate-700"
+                            >
+                              {(potreros || []).map((p) => {
+                                if (!Array.isArray(p.poligono_coords) || p.poligono_coords.length < 3) return null;
+                                const pts = p.poligono_coords
+                                  .map((c) => {
+                                    const lat = Array.isArray(c) ? c[0] : c?.lat;
+                                    const lng = Array.isArray(c) ? c[1] : c?.lng;
+                                    return lat != null && lng != null ? proj(lat, lng) : null;
+                                  })
+                                  .filter(Boolean);
+                                if (pts.length < 3) return null;
+                                const cx = pts.reduce((a, b) => a + b[0], 0) / pts.length;
+                                const cy = pts.reduce((a, b) => a + b[1], 0) / pts.length;
+                                const isSel = potrerosMulti.includes(Number(p.numero));
+                                return (
+                                  <g
+                                    key={p.id}
+                                    onClick={() => togglePotreroMulti(p.numero)}
+                                    className="cursor-pointer"
+                                  >
+                                    <polygon
+                                      points={pts.map((pt) => pt.join(',')).join(' ')}
+                                      fill={isSel ? 'rgba(16, 185, 129, 0.55)' : 'rgba(148, 163, 184, 0.22)'}
+                                      stroke={isSel ? '#34d399' : '#94a3b8'}
+                                      strokeWidth={isSel ? 2.2 : 1}
+                                    />
+                                    <text
+                                      x={cx}
+                                      y={cy}
+                                      textAnchor="middle"
+                                      dominantBaseline="middle"
+                                      fill={isSel ? '#ffffff' : '#cbd5e1'}
+                                      fontSize="10"
+                                      fontWeight="bold"
+                                      pointerEvents="none"
+                                    >
+                                      P{p.numero}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                              {caminosMapaList.map((c) => {
+                                if (!Array.isArray(c.coordenadas_json) || c.coordenadas_json.length < 2) return null;
+                                const pts = c.coordenadas_json
+                                  .map((pt) => (Array.isArray(pt) ? proj(pt[0], pt[1]) : null))
+                                  .filter(Boolean);
+                                if (pts.length < 2) return null;
+                                const isSel = trazaVinculada === c.nombre;
+                                return (
+                                  <polyline
+                                    key={c.id}
+                                    points={pts.map((pt) => pt.join(',')).join(' ')}
+                                    fill="none"
+                                    stroke={isSel ? '#facc15' : '#f59e0b'}
+                                    strokeWidth={isSel ? 4 : 2.5}
+                                    strokeDasharray="5,3"
+                                    className="cursor-pointer"
+                                    onClick={() => setTrazaVinculada(isSel ? '' : c.nombre)}
+                                  >
+                                    <title>{c.nombre}</title>
+                                  </polyline>
+                                );
+                              })}
+                            </svg>
+                          );
+                        })()}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                          <div className="text-xs text-slate-600 font-semibold">
+                            Seleccionados:{' '}
+                            <strong className="text-slate-900">
+                              {potrerosMulti.length > 0 ? potrerosMulti.map((n) => `P${n}`).join(', ') : 'Ningún lote'}
+                              {trazaVinculada ? ` · 🛤️ ${trazaVinculada}` : ''}
+                            </strong>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowMapPickerModal(false)}
+                            className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer"
+                          >
+                            ✓ Confirmar Ubicación ({potrerosMulti.length + (trazaVinculada ? 1 : 0)})
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div className="lg:col-span-2">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
