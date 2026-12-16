@@ -64,19 +64,28 @@ export default function CapitalizacionParteMensualView({
   const todayIso = fechaOperacion || getLocalTodayIso();
   const [selectedMonth, setSelectedMonth] = useState(() => todayIso.slice(0, 7));
   const [snapshots, setSnapshots] = useState([]);
+  const [cuadernoVet, setCuadernoVet] = useState([]);
   const [exportingPdf, setExportingPdf] = useState(false);
 
-  // Cargar cortes de planilla para la curva histórica de Condición Corporal (CC)
+  // Cargar cortes de planilla y cuaderno veterinario para sincronizar vista y PDF
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const { data } = await supabase
-          .from('planillas_hacienda_snapshots')
-          .select('id, fecha_corte, total_cabezas, detalle_rodeos')
-          .order('fecha_corte', { ascending: true })
-          .limit(24);
-        if (active && Array.isArray(data)) setSnapshots(data);
+        const [{ data: snapData }, { data: vetData }] = await Promise.all([
+          supabase
+            .from('planillas_hacienda_snapshots')
+            .select('id, fecha_corte, total_cabezas, detalle_rodeos')
+            .order('fecha_corte', { ascending: true })
+            .limit(24),
+          supabase
+            .from('cuaderno_veterinario')
+            .select('id, fecha, tipo_labor, rodeo_nombre, diagnostico')
+            .order('fecha', { ascending: false })
+            .limit(60),
+        ]);
+        if (active && Array.isArray(snapData)) setSnapshots(snapData);
+        if (active && Array.isArray(vetData)) setCuadernoVet(vetData);
       } catch {
         // Fallback silencioso
       }
@@ -312,13 +321,26 @@ export default function CapitalizacionParteMensualView({
               m.rodeo_nombre ? ` (${m.rodeo_nombre})` : ''
             }${m.cantidad_cabezas ? ` · ${m.cantidad_cabezas} cab.` : ''}`
         ),
-      sanidad: (eventosSanitarios || [])
-        .filter(
-          (e) =>
-            String(e.fecha || '').slice(0, 7) === selectedMonth &&
-            !/tarea operativa|mantenimiento|proveedor|gesti[oó]n/i.test(String(e.tipo || ''))
-        )
-        .map((e) => `${formatFechaAR(String(e.fecha).slice(0, 10))} · ${e.titulo || e.protocolo || 'Sanidad'}`),
+      sanidad: [
+        ...(eventosSanitarios || [])
+          .filter(
+            (e) =>
+              String(e.fecha || '').slice(0, 7) === selectedMonth &&
+              !/tarea operativa|mantenimiento|proveedor|gesti[oó]n/i.test(String(e.tipo || ''))
+          )
+          .map((e) => ({
+            titulo: `${formatFechaAR(String(e.fecha).slice(0, 10))} · ${e.titulo || e.protocolo || 'Sanidad'}`,
+            detalle: '',
+          })),
+        ...(cuadernoVet || [])
+          .filter((v) => String(v.fecha || '').slice(0, 7) === selectedMonth)
+          .map((v) => ({
+            titulo: `${formatFechaAR(String(v.fecha).slice(0, 10))} · ${v.tipo_labor || 'Veterinaria'}${
+              v.rodeo_nombre ? ` (${v.rodeo_nombre})` : ''
+            }`,
+            detalle: v.diagnostico || '',
+          })),
+      ],
       agricola: (laboresSiembras || [])
         .filter((s) => String(s.fecha || '').slice(0, 7) === selectedMonth)
         .map((s) => `${formatFechaAR(String(s.fecha).slice(0, 10))} · ${s.cultivo_variedad || 'Labor'} (${s.estado || ''})`),
@@ -373,10 +395,10 @@ export default function CapitalizacionParteMensualView({
       logros,
       obrasProyectos,
     };
-  }, [selectedMonth, tareas, rodeos, movimientosHacienda, eventosSanitarios, laboresSiembras, ventas, todayIso]);
+  }, [selectedMonth, tareas, rodeos, movimientosHacienda, eventosSanitarios, cuadernoVet, laboresSiembras, ventas, todayIso]);
 
   // =========================================================================
-  // EXPORTACIÓN PDF: PARTE MENSUAL DE GESTIÓN (respetando pdfTheme.js)
+  // EXPORTACIÓN PDF: PARTE MENSUAL DE GESTIÓN (MAQUETACIÓN EJECUTIVA)
   // =========================================================================
   function handleExportParteMensualPdf() {
     setExportingPdf(true);
@@ -385,6 +407,35 @@ export default function CapitalizacionParteMensualView({
       const primary = [15, 61, 46];
       const dark = [15, 23, 42];
       const muted = [100, 116, 139];
+      const cardBg = [248, 250, 252];
+      const cardBorder = [226, 232, 240];
+
+      const ensureSpace = (needed = 16) => {
+        if (y + needed > 280) {
+          doc.addPage();
+          y = 18;
+        }
+      };
+
+      const drawMetricCard = (x, topY, w, h, label, value, sub) => {
+        doc.setFillColor(...cardBg);
+        doc.setDrawColor(...cardBorder);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(x, topY, w, h, 2, 2, 'FD');
+        doc.setTextColor(...muted);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.2);
+        doc.text(label, x + 3.5, topY + 5.5);
+        doc.setTextColor(...dark);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.text(String(value), x + 3.5, topY + 13);
+        doc.setTextColor(...muted);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        const subLines = doc.splitTextToSize(String(sub || ''), w - 7);
+        doc.text(subLines.slice(0, 2), x + 3.5, topY + 18);
+      };
 
       // Cabecera institucional
       doc.setFillColor(...primary);
@@ -398,93 +449,173 @@ export default function CapitalizacionParteMensualView({
       doc.text(`Periodo: ${formatMesLabel(selectedMonth)}  |  Campana: ${campanaGlobal}`, 14, 16.5);
       doc.text(`Emitido: ${formatFechaAR(todayIso)}`, 196, 16.5, { align: 'right' });
 
-      let y = 30;
+      // SECCIÓN 1: TARJETAS MÉTRICAS DE CAPITALIZACIÓN
+      let y = 29;
       doc.setTextColor(...dark);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
+      doc.setFontSize(10);
       doc.text('1. CAPITALIZACION FORRAJERA Y PRODUCTIVA', 14, y);
-      y += 6;
+      y += 4;
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.5);
-      const linesB1 = [
-        `Kilos vendidos (campana): ${Math.round(bloque1.actualV.kg).toLocaleString('es-AR')} kg (${bloque1.actualV.cab} cab. · prom. ${bloque1.actualV.pesoProm.toFixed(1)} kg/cab)`,
-        `Precio neto promedio: $${Math.round(bloque1.actualV.precioNetoKg).toLocaleString('es-AR')}/kg`,
-        `Inversion forrajera acumulada: USD ${Math.round(bloque1.siembrasUsd).toLocaleString('es-AR')} ($${Math.round(bloque1.invPorHaArs).toLocaleString('es-AR')}/ha ganadera · $${Math.round(bloque1.invPorKgArs).toLocaleString('es-AR')}/kg vendido)`,
-        `Condicion Corporal (CC) promedio ponderada: ${bloque1.ccActual || '-'} / 5.0  |  Relacion terneros/vacas: ${bloque1.pctDesteteLogrado}% (${bloque1.totalTerneros} / ${bloque1.totalVacas})`,
-      ];
-      linesB1.forEach((ln) => {
-        const wrapped = doc.splitTextToSize(`- ${ln}`, 182);
-        doc.text(wrapped, 14, y);
-        y += wrapped.length * 5 + 1;
-      });
+      const cardW = 58;
+      const cardH = 24;
+      drawMetricCard(
+        14,
+        y,
+        cardW,
+        cardH,
+        'KILOS VENDIDOS (CAMPANA)',
+        `${Math.round(bloque1.actualV.kg).toLocaleString('es-AR')} kg`,
+        `${bloque1.actualV.cab} cab · ${bloque1.actualV.pesoProm.toFixed(1)} kg/cab · $${Math.round(bloque1.actualV.precioNetoKg).toLocaleString('es-AR')}/kg`
+      );
+      drawMetricCard(
+        76,
+        y,
+        cardW,
+        cardH,
+        'INVERSION FORRAJERA',
+        `USD ${Math.round(bloque1.siembrasUsd).toLocaleString('es-AR')}`,
+        `$${Math.round(bloque1.invPorHaArs).toLocaleString('es-AR')}/ha · $${Math.round(bloque1.invPorKgArs).toLocaleString('es-AR')}/kg vend.`
+      );
+      drawMetricCard(
+        138,
+        y,
+        cardW,
+        cardH,
+        'ESTADO CORPORAL & CRIA',
+        `${bloque1.ccActual ? bloque1.ccActual.toFixed(2) : '-'} / 5.0 CC`,
+        `Terneros/vacas: ${bloque1.pctDesteteLogrado}% (${bloque1.totalTerneros}/${bloque1.totalVacas})`
+      );
+      y += cardH + 8;
 
-      y += 5;
+      // SECCIÓN 2: TARJETAS MÉTRICAS DE EFICIENCIA OPERATIVA
+      doc.setTextColor(...dark);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
+      doc.setFontSize(10);
       doc.text(`2. EFICIENCIA OPERATIVA — ${formatMesLabel(selectedMonth).toUpperCase()}`, 14, y);
-      y += 6;
+      y += 4;
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.5);
-      const effLines = [
-        `Cumplimiento de tareas del mes: ${bloque2.mesActual.pctCumplimiento}% (${bloque2.mesActual.completadas.length} completadas / ${bloque2.mesActual.total} totales)`,
-        `Tiempo promedio de resolucion: ${bloque2.mesActual.diasProm !== null ? `${bloque2.mesActual.diasProm} dias` : 'Sin datos suficientes'}`,
-        `Rotacion de pastoreo en meta: ${bloque2.pctRotacion}% (${bloque2.rodeosEnMeta} de ${bloque2.rodeosEnPotrero} rodeos en potrero)`,
-      ];
-      effLines.forEach((ln) => {
-        doc.text(`- ${ln}`, 14, y);
-        y += 5.5;
-      });
+      drawMetricCard(
+        14,
+        y,
+        cardW,
+        cardH,
+        'CUMPLIMIENTO TAREAS',
+        `${bloque2.mesActual.pctCumplimiento}%`,
+        `${bloque2.mesActual.completadas.length} completadas · ${bloque2.mesActual.pendientes} pendientes`
+      );
+      drawMetricCard(
+        76,
+        y,
+        cardW,
+        cardH,
+        'TIEMPO PROM. RESOLUCION',
+        bloque2.mesActual.diasProm !== null ? `${bloque2.mesActual.diasProm} dias` : '—',
+        bloque2.mesPrev.diasProm !== null
+          ? `Mes anterior: ${bloque2.mesPrev.diasProm} dias`
+          : 'Tareas operativas rapidas'
+      );
+      drawMetricCard(
+        138,
+        y,
+        cardW,
+        cardH,
+        'ROTACION PASTOREO',
+        `${bloque2.pctRotacion}%`,
+        `${bloque2.rodeosEnMeta} de ${bloque2.rodeosEnPotrero} rodeos en meta`
+      );
+      y += cardH + 8;
 
-      y += 5;
+      // BLOQUE DE OBRAS E INFRAESTRUCTURA EN CURSO / FINALIZADAS
+      if (bloque2.obrasProyectos && bloque2.obrasProyectos.length > 0) {
+        ensureSpace(22);
+        doc.setFillColor(241, 245, 249);
+        doc.rect(14, y - 4, 182, 6.5, 'F');
+        doc.setTextColor(...primary);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.text(`OBRAS E INFRAESTRUCTURA (${bloque2.obrasProyectos.length})`, 16, y + 0.5);
+        y += 6.5;
+
+        bloque2.obrasProyectos.forEach((ob) => {
+          ensureSpace(11);
+          doc.setTextColor(...dark);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.8);
+          const avanceTxt =
+            ob.meta > 0
+              ? ` [${ob.estadoLabel} · ${ob.avance.toLocaleString('es-AR')}/${ob.meta.toLocaleString('es-AR')} ${ob.unidad}]`
+              : ` [${ob.estadoLabel}]`;
+          doc.text(`· ${ob.titulo}${avanceTxt}`, 16, y);
+          y += 4.3;
+          if (ob.detalle) {
+            doc.setTextColor(...muted);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.8);
+            const dLines = doc.splitTextToSize(ob.detalle, 176);
+            doc.text(dLines.slice(0, 2), 19, y);
+            y += dLines.slice(0, 2).length * 3.8;
+          }
+          y += 1.2;
+        });
+        y += 3;
+      }
+
+      // SECCIÓN 3: LOGROS Y ACTIVIDADES CERRADAS EN EL MES
+      ensureSpace(16);
+      doc.setTextColor(...dark);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(11);
+      doc.setFontSize(10);
       doc.text('3. LOGROS Y ACTIVIDADES CERRADAS EN EL MES', 14, y);
       y += 6;
 
       const secciones = [
-        {
-          title: 'Infraestructura y Mantenimiento',
-          items: bloque2.logros.infraestructura.map((x) =>
-            typeof x === 'string' ? x : x.detalle ? `${x.titulo} — ${x.detalle}` : x.titulo
-          ),
-        },
+        { title: 'Infraestructura & Mantenimiento', items: bloque2.logros.infraestructura },
         { title: 'Movimiento de Hacienda y Caravanas', items: bloque2.logros.hacienda },
-        { title: 'Sanidad', items: bloque2.logros.sanidad },
+        { title: 'Sanidad & Cuaderno Veterinario', items: bloque2.logros.sanidad },
         { title: 'Labores Agricolas y Siembras', items: bloque2.logros.agricola },
         { title: 'Ventas de Hacienda', items: bloque2.logros.ventas },
       ];
 
       secciones.forEach((sec) => {
-        if (y > 265) {
-          doc.addPage();
-          y = 20;
-        }
+        ensureSpace(16);
+        doc.setFillColor(241, 245, 249);
+        doc.rect(14, y - 4, 182, 6, 'F');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
+        doc.setFontSize(9);
         doc.setTextColor(...primary);
-        doc.text(`${sec.title} (${sec.items.length})`, 14, y);
-        y += 4.8;
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.5);
-        doc.setTextColor(...dark);
+        doc.text(`${sec.title} (${sec.items.length})`, 16, y + 0.2);
+        y += 6;
+
         if (sec.items.length === 0) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(8);
           doc.setTextColor(...muted);
           doc.text('Sin registros cerrados en este periodo.', 18, y);
           y += 5;
         } else {
-          sec.items.slice(0, 10).forEach((it) => {
-            if (y > 276) {
-              doc.addPage();
-              y = 20;
+          sec.items.forEach((it) => {
+            ensureSpace(10);
+            const isObj = it && typeof it === 'object';
+            const tit = isObj ? it.titulo : String(it);
+            const det = isObj ? it.detalle : '';
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.4);
+            doc.setTextColor(...dark);
+            const tLines = doc.splitTextToSize(`· ${tit}`, 176);
+            doc.text(tLines, 16, y);
+            y += tLines.length * 4 + 0.4;
+            if (det) {
+              doc.setFont('helvetica', 'normal');
+              doc.setFontSize(7.6);
+              doc.setTextColor(...muted);
+              const dLines = doc.splitTextToSize(det, 172);
+              doc.text(dLines.slice(0, 2), 20, y);
+              y += dLines.slice(0, 2).length * 3.6 + 0.6;
             }
-            const wrapped = doc.splitTextToSize(`· ${it}`, 178);
-            doc.text(wrapped, 18, y);
-            y += wrapped.length * 4.2 + 0.8;
           });
         }
-        y += 2;
+        y += 2.5;
       });
 
       doc.save(`Parte_Mensual_Gestion_SanJose_${selectedMonth}.pdf`);
