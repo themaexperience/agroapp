@@ -75,6 +75,7 @@ const requiredFiles = [
   'src/components/HistorialAuditoriaView.jsx',
   'src/components/CondicionCorporalStars.jsx',
   'src/components/PotreroCard.jsx',
+  'src/components/CapitalizacionParteMensualView.jsx',
   'src/components/InformesEjecutivosView.jsx',
   'src/components/InformesView.jsx',
   'src/data/aprendizajesFundacionales.js',

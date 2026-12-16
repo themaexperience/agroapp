@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { jsPDF } from 'jspdf';
+import CapitalizacionParteMensualView from './CapitalizacionParteMensualView';
 import {
   BarChart3,
   TrendingUp,
@@ -1610,7 +1611,36 @@ Datos en vivo de San José:
           <Sparkles className="w-4 h-4" />
           <span>Planificación & Escenarios</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('capitalizacion')}
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
+            activeSubTab === 'capitalizacion'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4" />
+          <span>Capitalización & Parte Mensual</span>
+        </button>
       </div>
+
+      {activeSubTab === 'capitalizacion' && (
+        <CapitalizacionParteMensualView
+          potreros={potreros}
+          rodeos={rodeos}
+          ventas={ventas.length > 0 ? ventas : ventasHacienda}
+          laboresSiembras={laboresSiembras}
+          tareas={tareas}
+          eventosSanitarios={eventosSanitarios}
+          movimientosHacienda={movimientosHacienda}
+          dolarRef={dolarRef}
+          fechaOperacion={fechaOperacion}
+          campanaGlobal={campanaGlobal}
+          notify={notify}
+        />
+      )}
 
       {/* ==================================================================== */}
       {/* SOLAPA 1: TABLERO DINÁMICA DE STOCK, BAJAS Y NACIMIENTOS              */}
