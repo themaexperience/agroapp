@@ -6803,30 +6803,67 @@ export default function RodeosCaravanasView({
                         )}
                       </div>
 
-                      {/* Bloque central Cowtrack: Barra de Composición Segmentada + Grilla limpia sin cajas */}
+                      {/* Bloque central: Categorías en grande + Barra de Composición + Total secundario */}
                       {(() => {
                         const otrosTot = torosTot + cantVaq + cantCut;
                         const denom = Math.max(1, vacas + ternTot + otrosTot);
                         const pctVacas = Math.round((vacas / denom) * 100);
                         const pctTern = Math.round((ternTot / denom) * 100);
                         const pctOtros = Math.max(0, 100 - pctVacas - pctTern);
+                        const esRodeoToros = (edit.nombre || '').toLowerCase().includes('toro');
+                        const receptividadObj = Number(pObj?.receptividad_ev_ha) || 0.9;
+                        const sobreReceptividad = haRaw > 0 && evTotal / haRaw > receptividadObj;
+
+                        const categoriasActivas = [];
+                        if (vacas > 0) {
+                          categoriasActivas.push({ key: 'vacas', value: vacas, label: 'Vacas', dot: 'bg-emerald-600' });
+                        }
+                        if (cantVaq > 0) {
+                          categoriasActivas.push({ key: 'vaq', value: cantVaq, label: 'Vaquillonas', dot: 'bg-purple-500' });
+                        }
+                        if (cantCut > 0) {
+                          categoriasActivas.push({ key: 'cut', value: cantCut, label: 'CUT', dot: 'bg-rose-500' });
+                        }
+                        if (ternTot > 0) {
+                          categoriasActivas.push({
+                            key: 'tern',
+                            value: ternTot,
+                            label: 'Terneros',
+                            sub: `(${ternM}M / ${ternH}H)`,
+                            dot: 'bg-sky-500',
+                          });
+                        }
+                        if (torosTot > 0 || esRodeoToros) {
+                          categoriasActivas.push({ key: 'toros', value: torosTot, label: 'Toros', dot: 'bg-amber-500' });
+                        }
+                        if (categoriasActivas.length === 0) {
+                          categoriasActivas.push({ key: 'total', value: rowTotal, label: 'Cabezas', dot: 'bg-slate-400' });
+                        }
+
                         return (
                           <div className="space-y-2.5">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <div className="flex items-baseline gap-1.5">
-                                <span className="text-2xl font-black text-slate-900 tabular-nums tracking-tight">
-                                  {rowTotal}
-                                </span>
-                                <span className="text-xs font-semibold text-slate-600">cab. totales</span>
-                              </div>
-                              <span className="text-xs font-bold text-emerald-700 tabular-nums">
-                                {cargaCabHa ? `${cargaCabHa} cab/ha · ` : ''}
-                                {evTotal.toFixed(1).replace('.', ',')} EV
-                              </span>
+                            {/* Grilla protagonista de categorías activas */}
+                            <div className="flex flex-wrap items-start gap-x-5 gap-y-2">
+                              {categoriasActivas.map((cat) => (
+                                <div key={cat.key} className="min-w-[64px]">
+                                  <div className="text-2xl font-bold text-slate-900 tabular-nums leading-tight tracking-tight">
+                                    {cat.value}
+                                  </div>
+                                  <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 mt-0.5">
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${cat.dot}`} />
+                                    <span>{cat.label}</span>
+                                    {cat.sub && (
+                                      <span className="text-[10.5px] font-medium text-slate-500">
+                                        {cat.sub}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
 
-                            {/* Barra horizontal segmentada Cowtrack */}
-                            <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-100">
+                            {/* Barra horizontal segmentada */}
+                            <div className="h-2 w-full rounded-full overflow-hidden flex bg-slate-100">
                               {pctVacas > 0 && (
                                 <div
                                   className="h-full bg-emerald-600 transition-all"
@@ -6850,31 +6887,25 @@ export default function RodeosCaravanasView({
                               )}
                             </div>
 
-                            {/* Desglose limpio sin cajas */}
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-700 tabular-nums">
-                              <span className="inline-flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
-                                <strong className="text-slate-900">{vacas}</strong> vacas
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-sky-500 shrink-0" />
-                                <strong className="text-slate-900">{ternTot}</strong> terneros
-                                <span className="text-slate-500">({ternM}M/{ternH}H)</span>
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                                <strong className="text-slate-900">{torosTot}</strong> toros
-                              </span>
-                              {cantVaq > 0 && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-purple-50 border border-purple-200 text-purple-900 font-semibold">
-                                  <strong>{cantVaq}</strong> vaquillonas
-                                </span>
+                            {/* Línea secundaria discreta: Total, Carga y EV */}
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-medium text-slate-500 tabular-nums">
+                              <span>Total: {rowTotal} cab.</span>
+                              {cargaCabHa && (
+                                <>
+                                  <span>·</span>
+                                  <span
+                                    className={
+                                      sobreReceptividad
+                                        ? 'text-rose-600 font-semibold'
+                                        : 'text-emerald-700 font-semibold'
+                                    }
+                                  >
+                                    {cargaCabHa} cab/ha
+                                  </span>
+                                </>
                               )}
-                              {cantCut > 0 && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-900 font-semibold">
-                                  <strong>{cantCut}</strong> CUT
-                                </span>
-                              )}
+                              <span>·</span>
+                              <span>{evTotal.toFixed(1).replace('.', ',')} EV</span>
                             </div>
                           </div>
                         );

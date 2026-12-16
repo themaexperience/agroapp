@@ -131,8 +131,13 @@ export default function CopilotoSanJose({
   dolarRef = 1600,
   fechaOperacion = '',
   appMode = 'admin',
+  isOpen = false,
+  onClose,
 }) {
-  const [open, setOpen] = useState(false);
+  const open = Boolean(isOpen);
+  const setOpen = (val) => {
+    if (!val) onClose?.();
+  };
   const [fullscreen, setFullscreen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -392,30 +397,16 @@ ${liveSnapshot}`;
     }
   }
 
-  return (
-    <>
-      {/* Botón flotante limpio en esquina inferior derecha (oculto al imprimir) */}
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-[60] print:hidden px-4 py-3 rounded-full bg-[#0B1915] hover:bg-emerald-950 text-white border border-emerald-500/40 shadow-xl flex items-center gap-2 text-xs font-extrabold cursor-pointer transition hover:scale-105 active:scale-95"
-          title="Abrir Copiloto IA de Estancia San José"
-        >
-          <Sparkles className="w-4 h-4 text-emerald-400" />
-          <span className="hidden sm:inline">Copiloto IA</span>
-        </button>
-      )}
+  if (!open) return null;
 
-      {/* Ventana de Chat (Compacta ↔ Pantalla Completa, oculta al imprimir) */}
-      {open && (
-        <div
-          className={
-            fullscreen
-              ? 'fixed inset-0 w-screen h-screen z-[80] print:hidden bg-white flex flex-col'
-              : 'fixed bottom-5 right-5 z-[75] print:hidden w-[400px] h-[540px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
-          }
-        >
+  return (
+    <div
+      className={
+        fullscreen
+          ? 'fixed inset-0 w-screen h-screen z-50 print:hidden bg-white flex flex-col'
+          : 'fixed bottom-5 right-5 z-50 print:hidden w-[400px] h-[540px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
+      }
+    >
           {/* Cabecera */}
           <div className="px-4 py-3 bg-[#0B1915] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -543,7 +534,5 @@ ${liveSnapshot}`;
             </div>
           </form>
         </div>
-      )}
-    </>
   );
 }

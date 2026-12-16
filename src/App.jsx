@@ -189,6 +189,7 @@ export default function App() {
   const [editandoPreciosHacienda, setEditandoPreciosHacienda] = useState(() => getPreciosHaciendaRef());
   const [consultandoPreciosIA, setConsultandoPreciosIA] = useState(false);
   const [showSnapshotsModal, setShowSnapshotsModal] = useState(false);
+  const [showCopilotoSanJose, setShowCopilotoSanJose] = useState(false);
   const [isSandboxMode, setIsSandboxMode] = useState(() => {
     try {
       return localStorage.getItem('san_jose_sandbox_mode') === 'true';
@@ -1957,6 +1958,24 @@ export default function App() {
             </button>
           )}
 
+          {/* Botón Copiloto IA en Sidebar (evita superposición con modales y tablas) */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowCopilotoSanJose((v) => !v);
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer border ${
+              showCopilotoSanJose
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
+                : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35'
+            }`}
+            title="Abrir o cerrar Copiloto IA de Estancia San José"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>Copiloto IA</span>
+          </button>
+
           {/* Fila 1: Utilidades discretas en 3 columnas */}
           <div className="grid grid-cols-3 gap-1">
             <button
@@ -2923,20 +2942,10 @@ export default function App() {
         />
       )}
 
-      {/* GLOBO FLOTANTE MINI (FAB) COPILOTO IA EN CELULAR (< 768px) */}
-      {ENABLE_GLOBAL_COPILOT && !showCopilotoModal && (
-        <button
-          type="button"
-          onClick={() => openModal('copiloto')}
-          aria-label="Abrir Copiloto IA"
-          className="md:hidden fixed bottom-5 right-4 z-40 w-11 h-11 rounded-full bg-emerald-950 hover:bg-emerald-900 text-white shadow-lg border border-emerald-500/40 flex items-center justify-center transition active:scale-90 cursor-pointer"
-          title="Copiloto IA San José"
-        >
-          <Sparkles className="w-5 h-5 text-amber-300" />
-        </button>
-      )}
-      {/* COPILOTO IA FLOTANTE GLOBAL EXPANSIBLE A PANTALLA COMPLETA */}
+      {/* COPILOTO IA GLOBAL (DISPARADO DESDE EL SIDEBAR, SIN BOTÓN FLOTANTE INFERIOR DERECHO) */}
       <CopilotoSanJose
+        isOpen={showCopilotoSanJose}
+        onClose={() => setShowCopilotoSanJose(false)}
         rodeos={rodeos}
         potreros={potreros}
         laboresSiembras={laboresSiembras}
