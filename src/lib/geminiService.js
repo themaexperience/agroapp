@@ -4860,14 +4860,14 @@ Tu misión es leer la etiqueta de un frasco, caja de medicamento veterinario o f
 // ============================================================================
 // TRANSCRIPCIÓN IA DE HOJA DE CUADERNO DE MANGA / NOTAS VETERINARIAS
 // ============================================================================
-export async function transcribirHojaCuadernoVeterinarioIA(file) {
+export async function transcribirHojaCuadernoVeterinarioIA(file, rodeosList = []) {
   let fileToAnalyze = file;
   let mimeType = getFileMimeType(file);
 
   if (isPdfFile(file)) {
-    if ((file.size || 0) > 2.5 * 1024 * 1024) {
+    if ((file.size || 0) > 4.5 * 1024 * 1024) {
       try {
-        const pages = await slicePdfToImages(file, { maxPages: 1, maxWidth: 1600, quality: 0.82 });
+        const pages = await slicePdfToImages(file, { maxPages: 4, maxWidth: 1600, quality: 0.82 });
         if (pages && pages.length > 0 && pages[0].file) {
           fileToAnalyze = pages[0].file;
           mimeType = pages[0].mimeType || getFileMimeType(pages[0].file);
@@ -4887,24 +4887,42 @@ export async function transcribirHojaCuadernoVeterinarioIA(file) {
 
   const base64 = await fileToBase64(fileToAnalyze);
   if (!base64 || base64.trim() === '') {
-    throw new Error('La foto del cuaderno no generó datos base64 válidos.');
+    throw new Error('El archivo del cuaderno no generó datos base64 válidos.');
   }
 
-  const systemPrompt = `Sos el transcriptor veterinario oficial de Establecimiento San José (Las Flores, Bs. As.).
-Tu misión es leer notas manuscritas o impresas de campo dejadas por el médico veterinario en la manga o libreta, reconociendo terminología técnica ganadera argentina (tacto rectal, IATF, raspaje de toros, mermas, clostridiosis, queratoconjuntivitis, diarrea neonatal, etc.) y estructurar las observaciones.`;
+  const rodeosRef = (rodeosList || []).map((r) => r.nombre).filter(Boolean).join(', ');
 
-  const prompt = `Analizá esta foto de libreta o cuaderno de manga veterinaria y devolvé ÚNICAMENTE un objeto JSON válido con los siguientes campos:
+  const systemPrompt = `Sos el transcriptor veterinario oficial de Establecimiento San José (Las Flores, Bs. As.).
+Tu misión es leer hojas manuscritas o PDFs multipágina de manga/libreta veterinaria (tactos, ecografías, condición corporal, sangrados, apartes entre rodeos, recomendaciones al personal) y devolver CADA intervención o rodeo evaluado como un bloque separado en JSON.`;
+
+  const prompt = `Analizá este documento (foto o PDF) de libreta veterinaria. Rodeos reales del campo: [${rodeosRef || 'sin listado'}].
+Devolvé ÚNICAMENTE un objeto JSON válido con esta estructura:
 {
-  "fecha": "Fecha detectada en formato AAAA-MM-DD o null",
-  "veterinario": "Nombre o firma del veterinario si figura o null",
-  "rodeo_nombre": "Rodeo o lote evaluado si figura o null",
-  "tipo_labor": "Tacto, Sangrado / Venéreas, Tratamiento Clínico, Necropsia, Plan Sanitario u Otro",
-  "diagnostico": "Diagnóstico clínico o resultado del recuento/tacto",
-  "tratamiento_indicado": "Medicamento y posología prescrita",
-  "medicamentos_usados": "Productos utilizados en la jornada",
-  "recomendaciones": "Indicaciones para el puestero o recorredor",
-  "transcripcion_texto_completo": "Transcripción textual literal de lo escrito a mano en la hoja"
-}`;
+  "transcripcion_texto_completo": "Transcripción textual completa del documento",
+  "bloques": [
+    {
+      "fecha": "AAAA-MM-DD o null",
+      "veterinario": "Nombre del veterinario o null",
+      "rodeo_vinculado": "Nombre exacto del rodeo evaluado o null",
+      "tipo_labor": "Ecografía / Tacto | Sanidad / Tratamiento | Sangrado | Recomendación de Manejo",
+      "cabezas_pasadas": 0,
+      "prenadas": 0,
+      "vacias": 0,
+      "condicion_corporal": null,
+      "diagnostico_hallazgos": "Hallazgos clínicos o resultado de tacto/ecografía",
+      "tratamiento_indicado": "Tratamiento o protocolo si aplica",
+      "medicamentos_usados": "Productos usados si aplica",
+      "recomendaciones_personal": "Indicaciones claras para el personal de campo",
+      "movimiento_detectado": {
+        "descripcion": "Ej. Pasar vacías a Cola Corta",
+        "rodeo_origen": "Nombre rodeo origen o null",
+        "rodeo_destino": "Nombre rodeo destino o null",
+        "cantidad": 0
+      }
+    }
+  ]
+}
+Si no hay movimiento/aparte en un bloque, devolvé "movimiento_detectado": null.`;
 
   const parsed = await callGeminiApi({
     prompt,
@@ -4914,7 +4932,13 @@ Tu misión es leer notas manuscritas o impresas de campo dejadas por el médico 
     responseJson: true,
   });
 
-  return parsed;
+  if (parsed && Array.isArray(parsed.bloques) && parsed.bloques.length > 0) {
+    return parsed;
+  }
+  return {
+    transcripcion_texto_completo: parsed?.transcripcion_texto_completo || '',
+    bloques: parsed ? [parsed] : [],
+  };
 }
 
 // ============================================================================

@@ -1176,49 +1176,137 @@ export default function TareasCampoView({
     setShowVetModal(true);
   };
 
+  const [vetPreviewBlocks, setVetPreviewBlocks] = useState([]);
+  const [savingVetBlocks, setSavingVetBlocks] = useState(false);
+
   const handleScanHojaVet = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setScanningVetIA(true);
-    notify?.('Analizando foto de hoja de manga veterinaria con IA...', 'info');
+    notify?.('Analizando libreta veterinaria (foto/PDF) con IA...', 'info');
     try {
-      const res = await transcribirHojaCuadernoVeterinarioIA(file);
-      if (res) {
-        let matchedRodeoId = '';
-        let matchedRodeoName = res.rodeo_nombre || '';
-        if (res.rodeo_nombre && rodeos.length > 0) {
-          const matched = rodeos.find((r) =>
-            r.nombre.toLowerCase().includes(res.rodeo_nombre.toLowerCase())
-          );
-          if (matched) {
-            matchedRodeoId = String(matched.id);
-            matchedRodeoName = matched.nombre;
-          }
-        }
-
-        setVetForm((prev) => ({
-          ...prev,
-          fecha: res.fecha || prev.fecha,
-          veterinario: res.veterinario || prev.veterinario,
-          rodeo_id: matchedRodeoId || prev.rodeo_id,
-          rodeo_nombre: matchedRodeoName || prev.rodeo_nombre,
-          tipo_labor: res.tipo_labor || prev.tipo_labor,
-          diagnostico: res.diagnostico || prev.diagnostico,
-          tratamiento_indicado: res.tratamiento_indicado || prev.tratamiento_indicado,
-          medicamentos_usados: res.medicamentos_usados || prev.medicamentos_usados,
-          recomendaciones: res.recomendaciones || prev.recomendaciones,
-          transcripcion_ia: res.transcripcion_texto_completo || '',
-        }));
+      const res = await transcribirHojaCuadernoVeterinarioIA(file, rodeos);
+      const rawBloques = Array.isArray(res?.bloques) && res.bloques.length > 0 ? res.bloques : res ? [res] : [];
+      if (rawBloques.length > 0) {
+        const mapped = rawBloques.map((b, idx) => {
+          const rName = String(b.rodeo_vinculado || b.rodeo_nombre || '').trim();
+          const matched =
+            rName && rodeos.length > 0
+              ? rodeos.find((r) => r.nombre.toLowerCase().includes(rName.toLowerCase()))
+              : null;
+          const ccVal = b.condicion_corporal != null && !Number.isNaN(parseFloat(b.condicion_corporal))
+            ? String(b.condicion_corporal)
+            : '';
+          const movDet = b.movimiento_detectado && b.movimiento_detectado.descripcion ? b.movimiento_detectado : null;
+          return {
+            _key: `vet-b-${Date.now()}-${idx}`,
+            selected: true,
+            fecha: b.fecha || fechaOperacion || new Date().toISOString().slice(0, 10),
+            veterinario: b.veterinario || 'Dr. Veterinario San José',
+            rodeo_id: matched ? String(matched.id) : '',
+            rodeo_nombre: matched ? matched.nombre : rName,
+            tipo_labor: b.tipo_labor || 'Ecografía / Tacto',
+            cabezas_pasadas: Number(b.cabezas_pasadas) || 0,
+            prenadas: Number(b.prenadas) || 0,
+            vacias: Number(b.vacias) || 0,
+            condicion_corporal: ccVal,
+            diagnostico: b.diagnostico_hallazgos || b.diagnostico || '',
+            tratamiento_indicado: b.tratamiento_indicado || '',
+            medicamentos_usados: b.medicamentos_usados || '',
+            recomendaciones: b.recomendaciones_personal || b.recomendaciones || '',
+            movimiento_detectado: movDet,
+            generar_movimiento: Boolean(movDet),
+            actualizar_cc: Boolean(ccVal && matched),
+            transcripcion_ia: res?.transcripcion_texto_completo || '',
+          };
+        });
+        setVetPreviewBlocks(mapped);
         setActiveSolapa('veterinario');
-        setShowVetModal(true);
-        notify?.('¡Hoja manuscrita transcripta con éxito!', 'success');
+        notify?.(`✓ ${mapped.length} bloque(s) veterinarios detectados. Revisá y confirmá.`, 'success');
       }
     } catch (err) {
       console.error('Error en escaneo IA:', err);
-      notify?.(`Error al transcribir hoja: ${err.message}`, 'error');
+      notify?.(`Error al transcribir libreta: ${err.message}`, 'error');
     } finally {
       setScanningVetIA(false);
       e.target.value = '';
+    }
+  };
+
+  const handleConfirmVetBlocks = async () => {
+    const chosen = vetPreviewBlocks.filter((b) => b.selected);
+    if (chosen.length === 0) {
+      notify?.('Seleccioná al menos un bloque para guardar.', 'error');
+      return;
+    }
+    setSavingVetBlocks(true);
+    try {
+      let movsCreados = 0;
+      let ccActualizadas = 0;
+
+      for (const b of chosen) {
+        const rodeoObj = rodeos.find((r) => String(r.id) === String(b.rodeo_id)) || null;
+        const metaTag =
+          b.cabezas_pasadas > 0 || b.prenadas > 0 || b.vacias > 0 || b.condicion_corporal
+            ? ` [VET_META:${JSON.stringify({
+                cabezas_pasadas: Number(b.cabezas_pasadas) || 0,
+                prenadas: Number(b.prenadas) || 0,
+                vacias: Number(b.vacias) || 0,
+                condicion_corporal: b.condicion_corporal ? parseFloat(b.condicion_corporal) : null,
+              })}]`
+            : '';
+
+        await supabase.from('cuaderno_veterinario').insert({
+          fecha: b.fecha,
+          veterinario: b.veterinario?.trim() || 'Médico Veterinario',
+          rodeo_id: rodeoObj?.id || null,
+          rodeo_nombre: rodeoObj?.nombre || b.rodeo_nombre?.trim() || null,
+          tipo_labor: b.tipo_labor || 'Ecografía / Tacto',
+          diagnostico: b.diagnostico?.trim() || null,
+          tratamiento_indicado: b.tratamiento_indicado?.trim() || null,
+          medicamentos_usados: b.medicamentos_usados?.trim() || null,
+          recomendaciones: b.recomendaciones?.trim() || null,
+          observaciones: `${b.movimiento_detectado?.descripcion || ''}${metaTag}`.trim() || null,
+          transcripcion_ia: b.transcripcion_ia || null,
+        });
+
+        if (b.actualizar_cc && rodeoObj && b.condicion_corporal) {
+          const ccNum = parseFloat(String(b.condicion_corporal).replace(',', '.'));
+          if (!Number.isNaN(ccNum) && ccNum >= 1 && ccNum <= 5) {
+            await supabase
+              .from('rodeos')
+              .update({ condicion_corporal: ccNum })
+              .eq('id', rodeoObj.id);
+            ccActualizadas += 1;
+          }
+        }
+
+        if (b.generar_movimiento && b.movimiento_detectado?.descripcion) {
+          await supabase.from('movimientos_pactados').insert({
+            fecha_programada: b.fecha,
+            titulo: b.movimiento_detectado.descripcion,
+            rodeo_origen_nombre: b.movimiento_detectado.rodeo_origen || rodeoObj?.nombre || null,
+            rodeo_destino_nombre: b.movimiento_detectado.rodeo_destino || null,
+            estado: 'Pendiente',
+            observaciones: `Generado desde Cuaderno Veterinario (${b.tipo_labor})`,
+          });
+          movsCreados += 1;
+        }
+      }
+
+      setVetPreviewBlocks([]);
+      await fetchCuadernoVet();
+      await onRefresh?.({ silent: true });
+      notify?.(
+        `✓ ${chosen.length} registro(s) guardados en Cuaderno Veterinario${
+          movsCreados ? ` · ${movsCreados} movimiento(s) pactado(s)` : ''
+        }${ccActualizadas ? ` · ${ccActualizadas} CC actualizada(s)` : ''}.`,
+        'success'
+      );
+    } catch (err) {
+      notify?.(`Error guardando bloques veterinarios: ${err.message}`, 'error');
+    } finally {
+      setSavingVetBlocks(false);
     }
   };
 
@@ -3308,11 +3396,10 @@ export default function TareasCampoView({
                 }`}
               >
                 <Sparkles className="w-4 h-4 text-amber-300" />
-                <span>{scanningVetIA ? 'Transcribiendo con IA...' : '📷 Transcribir Foto de Hoja'}</span>
+                <span>{scanningVetIA ? 'Transcribiendo con IA...' : '✨ Transcribir Foto / PDF'}</span>
                 <input
                   type="file"
                   accept="image/*,application/pdf"
-                  capture="environment"
                   className="hidden"
                   onChange={handleScanHojaVet}
                   disabled={scanningVetIA}
@@ -3329,6 +3416,157 @@ export default function TareasCampoView({
               </button>
             </div>
           </div>
+
+          {/* Vista previa editable Multi-Bloque tras transcripción IA */}
+          {vetPreviewBlocks.length > 0 && (
+            <div className="bg-purple-50/60 border-2 border-purple-300 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-purple-200 pb-3">
+                <div>
+                  <h4 className="text-sm font-black text-purple-950">
+                    ✨ Vista Previa IA — {vetPreviewBlocks.length} bloque(s) detectados
+                  </h4>
+                  <p className="text-xs text-purple-800">
+                    Revisá cada intervención, ajustá rodeos o métricas y confirmá el guardado masivo.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVetPreviewBlocks([])}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmVetBlocks}
+                    disabled={savingVetBlocks}
+                    className="px-4 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {savingVetBlocks ? 'Guardando...' : `Confirmar y Guardar (${vetPreviewBlocks.filter((b) => b.selected).length})`}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {vetPreviewBlocks.map((b, idx) => (
+                  <div key={b._key} className="bg-white rounded-xl border border-purple-200 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-black text-slate-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={b.selected}
+                          onChange={(e) =>
+                            setVetPreviewBlocks((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, selected: e.target.checked } : x))
+                            )
+                          }
+                          className="rounded border-purple-400 text-emerald-700"
+                        />
+                        <span>Bloque #{idx + 1} · {b.tipo_labor}</span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <input
+                          type="date"
+                          value={b.fecha}
+                          onChange={(e) =>
+                            setVetPreviewBlocks((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, fecha: e.target.value } : x))
+                            )
+                          }
+                          className="px-2 py-1 rounded-lg border border-slate-300 text-xs"
+                        />
+                        <select
+                          value={b.rodeo_id}
+                          onChange={(e) => {
+                            const rObj = rodeos.find((r) => String(r.id) === e.target.value);
+                            setVetPreviewBlocks((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? { ...x, rodeo_id: e.target.value, rodeo_nombre: rObj?.nombre || x.rodeo_nombre }
+                                  : x
+                              )
+                            );
+                          }}
+                          className="px-2 py-1 rounded-lg border border-slate-300 text-xs font-bold"
+                        >
+                          <option value="">{b.rodeo_nombre ? `Sin match (${b.rodeo_nombre})` : 'Elegir rodeo…'}</option>
+                          {rodeos.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <div className="bg-slate-50 rounded-lg p-2 border border-slate-200">
+                        <span className="text-[10px] font-bold text-slate-500 block">Pasadas</span>
+                        <span className="font-black text-slate-900">{b.cabezas_pasadas || '—'}</span>
+                      </div>
+                      <div className="bg-emerald-50 rounded-lg p-2 border border-emerald-200">
+                        <span className="text-[10px] font-bold text-emerald-700 block">Preñadas</span>
+                        <span className="font-black text-emerald-900">{b.prenadas || '—'}</span>
+                      </div>
+                      <div className="bg-rose-50 rounded-lg p-2 border border-rose-200">
+                        <span className="text-[10px] font-bold text-rose-700 block">Vacías</span>
+                        <span className="font-black text-rose-900">{b.vacias || '—'}</span>
+                      </div>
+                      <div className="bg-amber-50 rounded-lg p-2 border border-amber-200">
+                        <span className="text-[10px] font-bold text-amber-800 block">CC</span>
+                        <span className="font-black text-amber-950">{b.condicion_corporal || '—'}</span>
+                      </div>
+                    </div>
+
+                    {b.diagnostico && (
+                      <div className="text-xs text-slate-700">
+                        <strong className="text-slate-900">Hallazgos:</strong> {b.diagnostico}
+                      </div>
+                    )}
+                    {b.recomendaciones && (
+                      <div className="text-xs text-emerald-900 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2">
+                        <strong>Recomendaciones personal:</strong> {b.recomendaciones}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-100 text-xs">
+                      {b.movimiento_detectado?.descripcion && (
+                        <label className="inline-flex items-center gap-1.5 font-bold text-indigo-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={b.generar_movimiento}
+                            onChange={(e) =>
+                              setVetPreviewBlocks((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, generar_movimiento: e.target.checked } : x))
+                              )
+                            }
+                            className="rounded border-indigo-400 text-indigo-700"
+                          />
+                          <span>⇄ Generar orden en Movimientos Pactados ({b.movimiento_detectado.descripcion})</span>
+                        </label>
+                      )}
+                      {b.condicion_corporal && b.rodeo_id && (
+                        <label className="inline-flex items-center gap-1.5 font-bold text-amber-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={b.actualizar_cc}
+                            onChange={(e) =>
+                              setVetPreviewBlocks((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, actualizar_cc: e.target.checked } : x))
+                              )
+                            }
+                            className="rounded border-amber-400 text-amber-600"
+                          />
+                          <span>★ Actualizar CC del rodeo a {b.condicion_corporal}</span>
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Filtro por Rodeo */}
           <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between gap-3">
