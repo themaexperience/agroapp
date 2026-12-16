@@ -55,6 +55,7 @@ const requiredFiles = [
   'src/components/CalendarioSanitarioView.jsx',
   'src/components/SiembrasCostosView.jsx',
   'src/components/SiembrasView.jsx',
+  'src/components/DirectorioPreciosView.jsx',
   'src/components/CostosFinanzasView.jsx',
   'src/components/VentasView.jsx',
   'src/components/LiquidacionDetalleModal.jsx',

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import DirectorioPreciosView from './DirectorioPreciosView';
 import {
   DollarSign,
   TrendingUp,
@@ -1882,9 +1883,28 @@ export default function CostosFinanzasView({
             <Sprout className="w-4 h-4" />
             5. Siembras ({laboresPeriodo.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('directorio')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
+              subTab === 'directorio'
+                ? 'bg-emerald-950 text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-950'
+            }`}
+          >
+            <span>6. 📇 Directorio & Precios</span>
+          </button>
         </div>
 
-        {/* Barra de Acciones Estandarizada: 3 Controles */}
+      {subTab === 'directorio' && (
+        <DirectorioPreciosView
+          dolarRef={dolarRef}
+          fechaOperacion={fechaOperacion}
+          notify={notify}
+        />
+      )}
+
+      {/* Barra de Acciones Estandarizada: 3 Controles */}
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
           {/* Control 1 — Botón Primario de Carga Manual (verde sólido #14532d) */}
           <button
