@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import L from 'leaflet';
+import { jsPDF } from 'jspdf';
 import {
   MapPin,
   Upload,
@@ -1430,6 +1431,344 @@ export default function MapaPotrerosView({
   const mapWrapperRef = useRef(null);
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
+  const croquisLayerRef = useRef(null);
+  const [croquisOpen, setCroquisOpen] = useState(false);
+  const [croquisTool, setCroquisTool] = useState('polygon'); // 'polygon' | 'polyline' | 'pin'
+  const [croquisColor, setCroquisColor] = useState('#facc15'); // Amarillo | Rojo | Celeste
+  const [croquisTitle, setCroquisTitle] = useState('');
+  const [croquisPinNote, setCroquisPinNote] = useState('');
+  const [croquisItems, setCroquisItems] = useState([]);
+  const [croquisDraftPoints, setCroquisDraftPoints] = useState([]);
+  const [exportingCroquisPdf, setExportingCroquisPdf] = useState(false);
+
+  const calcGeodesicAreaHa = useCallback((pts) => {
+    if (!Array.isArray(pts) || pts.length < 3) return 0;
+    const R = 6378137;
+    const toRad = (d) => (d * Math.PI) / 180;
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [lat1, lng1] = pts[i];
+      const [lat2, lng2] = pts[(i + 1) % pts.length];
+      sum += toRad(lng2 - lng1) * (2 + Math.sin(toRad(lat1)) + Math.sin(toRad(lat2)));
+    }
+    return Math.abs((sum * R * R) / 2) / 10000;
+  }, []);
+
+  const handleFinishCroquisDraft = useCallback(() => {
+    if (croquisTool === 'polygon' && croquisDraftPoints.length >= 3) {
+      const ha = calcGeodesicAreaHa(croquisDraftPoints);
+      setCroquisItems((prev) => [
+        ...prev,
+        {
+          id: `poly-${Date.now()}`,
+          type: 'polygon',
+          points: croquisDraftPoints,
+          color: croquisColor,
+          ha: Number(ha.toFixed(2)),
+          label: `Sector ${prev.filter((i) => i.type === 'polygon').length + 1}`,
+        },
+      ]);
+      setCroquisDraftPoints([]);
+    } else if (croquisTool === 'polyline' && croquisDraftPoints.length >= 2) {
+      setCroquisItems((prev) => [
+        ...prev,
+        {
+          id: `line-${Date.now()}`,
+          type: 'polyline',
+          points: croquisDraftPoints,
+          color: croquisColor,
+          label: `Trazo ${prev.filter((i) => i.type === 'polyline').length + 1}`,
+        },
+      ]);
+      setCroquisDraftPoints([]);
+    }
+  }, [croquisTool, croquisDraftPoints, croquisColor, calcGeodesicAreaHa]);
+
+  // Listener de clics en el mapa para el modo Croquis (aislado de los polígonos oficiales)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !croquisOpen) return;
+    const onMapClick = (e) => {
+      const pt = [e.latlng.lat, e.latlng.lng];
+      if (croquisTool === 'pin') {
+        setCroquisItems((prev) => {
+          const nextNum = prev.filter((i) => i.type === 'pin').length + 1;
+          return [
+            ...prev,
+            {
+              id: `pin-${Date.now()}`,
+              type: 'pin',
+              point: pt,
+              color: croquisColor,
+              number: nextNum,
+              note: croquisPinNote.trim() || `Marca #${nextNum}`,
+            },
+          ];
+        });
+        setCroquisPinNote('');
+      } else {
+        setCroquisDraftPoints((prev) => [...prev, pt]);
+      }
+    };
+    map.on('click', onMapClick);
+    return () => {
+      map.off('click', onMapClick);
+    };
+  }, [croquisOpen, croquisTool, croquisColor, croquisPinNote]);
+
+  // Renderizar capa aislada de Croquis sobre Leaflet
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    if (!croquisLayerRef.current) {
+      croquisLayerRef.current = L.layerGroup().addTo(map);
+    }
+    const group = croquisLayerRef.current;
+    group.clearLayers();
+
+    croquisItems.forEach((item) => {
+      if (item.type === 'polygon') {
+        L.polygon(item.points, {
+          color: item.color,
+          fillColor: item.color,
+          fillOpacity: 0.25,
+          weight: 2.5,
+          dashArray: '6,4',
+        })
+          .bindTooltip(`${item.label} · ${item.ha.toFixed(1)} ha`, { permanent: true, direction: 'center' })
+          .addTo(group);
+      } else if (item.type === 'polyline') {
+        L.polyline(item.points, {
+          color: item.color,
+          weight: 3.5,
+          dashArray: '8,5',
+        }).addTo(group);
+      } else if (item.type === 'pin') {
+        const pinIcon = L.divIcon({
+          className: 'croquis-pin-icon',
+          html: `<div style="display:inline-flex;align-items:center;gap:4px;transform:translate(-12px,-12px);"><span style="width:24px;height:24px;border-radius:9999px;background:${item.color};color:#0f172a;font-weight:900;font-size:11px;display:flex;align-items:center;justify-content:center;border:2px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.45);">${item.number}</span><span style="background:rgba(15,23,42,0.88);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;white-space:nowrap;border:1px solid rgba(255,255,255,0.2);">${item.note}</span></div>`,
+          iconSize: [24, 24],
+        });
+        L.marker(item.point, { icon: pinIcon, interactive: false }).addTo(group);
+      }
+    });
+
+    if (croquisDraftPoints.length > 0) {
+      if (croquisTool === 'polygon' && croquisDraftPoints.length >= 3) {
+        L.polygon(croquisDraftPoints, {
+          color: croquisColor,
+          fillColor: croquisColor,
+          fillOpacity: 0.18,
+          weight: 2,
+          dashArray: '4,4',
+        }).addTo(group);
+      } else if (croquisDraftPoints.length >= 2) {
+        L.polyline(croquisDraftPoints, {
+          color: croquisColor,
+          weight: 2.5,
+          dashArray: '4,4',
+        }).addTo(group);
+      }
+      croquisDraftPoints.forEach((pt) => {
+        L.circleMarker(pt, {
+          radius: 4.5,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: croquisColor,
+          fillOpacity: 1,
+        }).addTo(group);
+      });
+    }
+  }, [croquisItems, croquisDraftPoints, croquisTool, croquisColor]);
+
+  // Exportar PDF A4 Horizontal imprimible del Croquis de Recorrida
+  const handleExportCroquisPdf = useCallback(async () => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    setExportingCroquisPdf(true);
+    try {
+      const size = map.getSize();
+      const zoom = Math.round(map.getZoom());
+      const W = Math.max(800, Math.min(1400, size.x || 1000));
+      const H = Math.max(460, Math.min(820, size.y || 560));
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, W, H);
+
+      const bounds = map.getBounds();
+      const nw = map.project(bounds.getNorthWest(), zoom);
+      const se = map.project(bounds.getSouthEast(), zoom);
+      const scaleX = W / Math.max(1, se.x - nw.x);
+      const scaleY = H / Math.max(1, se.y - nw.y);
+
+      const toCanvasXY = (lat, lng) => {
+        const p = map.project([lat, lng], zoom);
+        return [(p.x - nw.x) * scaleX, (p.y - nw.y) * scaleY];
+      };
+
+      // 1. Tiles satelitales Esri con crossOrigin anonymous para el encuadre actual
+      const tileMinX = Math.floor(nw.x / 256);
+      const tileMaxX = Math.floor(se.x / 256);
+      const tileMinY = Math.floor(nw.y / 256);
+      const tileMaxY = Math.floor(se.y / 256);
+      const tilePromises = [];
+      for (let tx = tileMinX; tx <= tileMaxX; tx++) {
+        for (let ty = tileMinY; ty <= tileMaxY; ty++) {
+          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${ty}/${tx}`;
+          tilePromises.push(
+            new Promise((resolve) => {
+              const img = new Image();
+              img.crossOrigin = 'anonymous';
+              img.onload = () => {
+                const dx = (tx * 256 - nw.x) * scaleX;
+                const dy = (ty * 256 - nw.y) * scaleY;
+                ctx.drawImage(img, dx, dy, 256 * scaleX + 1, 256 * scaleY + 1);
+                resolve();
+              };
+              img.onerror = () => resolve();
+              img.src = url;
+            })
+          );
+        }
+      }
+      await Promise.all(tilePromises);
+
+      // 2. Contornos de referencia de los potreros oficiales
+      (potreros || []).forEach((p) => {
+        const coords = p?.poligono_coords;
+        if (!Array.isArray(coords) || coords.length < 3) return;
+        ctx.beginPath();
+        coords.forEach((c, idx) => {
+          const lat = Array.isArray(c) ? c[0] : c?.lat;
+          const lng = Array.isArray(c) ? c[1] : c?.lng;
+          if (lat == null || lng == null) return;
+          const [x, y] = toCanvasXY(lat, lng);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      });
+
+      // 3. Dibujar todos los elementos del Croquis (polígonos, trazos y pines numerados)
+      croquisItems.forEach((item) => {
+        if (item.type === 'polygon' && item.points.length >= 3) {
+          ctx.beginPath();
+          let sx = 0;
+          let sy = 0;
+          item.points.forEach(([lat, lng], idx) => {
+            const [x, y] = toCanvasXY(lat, lng);
+            sx += x;
+            sy += y;
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.closePath();
+          ctx.fillStyle = `${item.color}44`;
+          ctx.fill();
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          const cx = sx / item.points.length;
+          const cy = sy / item.points.length;
+          const lbl = `${item.label} (${item.ha.toFixed(1)} ha)`;
+          ctx.font = 'bold 13px sans-serif';
+          const tw = ctx.measureText(lbl).width;
+          ctx.fillStyle = 'rgba(15,23,42,0.85)';
+          ctx.fillRect(cx - tw / 2 - 6, cy - 10, tw + 12, 20);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(lbl, cx - tw / 2, cy + 4);
+        } else if (item.type === 'polyline' && item.points.length >= 2) {
+          ctx.beginPath();
+          item.points.forEach(([lat, lng], idx) => {
+            const [x, y] = toCanvasXY(lat, lng);
+            if (idx === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        } else if (item.type === 'pin') {
+          const [x, y] = toCanvasXY(item.point[0], item.point[1]);
+          ctx.beginPath();
+          ctx.arc(x, y, 12, 0, Math.PI * 2);
+          ctx.fillStyle = item.color;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(item.number), x, y);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', 0.92);
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const todayStr = new Date().toLocaleDateString('es-AR');
+      const titulo = croquisTitle.trim() || 'Croquis de Recorrida y Sectores de Campo';
+
+      // Cabecera institucional
+      doc.setFillColor(15, 61, 46);
+      doc.rect(0, 0, 297, 18, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.text('ESTABLECIMIENTO SAN JOSE · CROQUIS DE RECORRIDA', 12, 8.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.text(titulo, 12, 14.5);
+      doc.text(`Fecha: ${todayStr}`, 285, 11.5, { align: 'right' });
+
+      // Imagen del mapa satelital + croquis
+      doc.addImage(imgData, 'JPEG', 12, 22, 273, 142);
+
+      // Leyenda al pie
+      doc.setTextColor(30, 41, 59);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.text('REFERENCIAS Y SECTORES MARCADOS:', 12, 171);
+
+      const sectores = croquisItems.filter((i) => i.type === 'polygon');
+      const pines = croquisItems.filter((i) => i.type === 'pin');
+      const totalHaCroquis = sectores.reduce((acc, s) => acc + (s.ha || 0), 0);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      let y = 177;
+      if (sectores.length > 0) {
+        const secTxt = sectores
+          .map((s) => `${s.label}: ${s.ha.toFixed(1)} ha`)
+          .join('  |  ');
+        doc.text(`Sectores (${totalHaCroquis.toFixed(1)} ha est.): ${secTxt}`, 12, y);
+        y += 5.5;
+      }
+      if (pines.length > 0) {
+        const pinTxt = pines.map((p) => `[${p.number}] ${p.note}`).join('  ·  ');
+        const lines = doc.splitTextToSize(`Marcas: ${pinTxt}`, 273);
+        doc.text(lines.slice(0, 4), 12, y);
+      } else if (sectores.length === 0) {
+        doc.text('Sin marcas adicionales dibujadas en este encuadre.', 12, y);
+      }
+
+      const iso = new Date().toISOString().slice(0, 10);
+      doc.save(`Croquis_Recorrida_SanJose_${iso}.pdf`);
+      notify?.('PDF de Croquis de Recorrida generado con éxito.', 'success');
+    } catch (err) {
+      notify?.(`No se pudo generar el PDF del croquis: ${err.message}`, 'error');
+    } finally {
+      setExportingCroquisPdf(false);
+    }
+  }, [croquisItems, croquisTitle, potreros, notify]);
   const layerGroupRef = useRef(null);
   const tileLayersRef = useRef({});
   const fileInputRef = useRef(null);
@@ -2571,6 +2910,7 @@ export default function MapaPotrerosView({
         maxZoom: 21,
         keepBuffer: 6,
         updateWhenIdle: false,
+        crossOrigin: true,
       }
     );
 
@@ -2580,6 +2920,7 @@ export default function MapaPotrerosView({
       maxZoom: 21,
       keepBuffer: 6,
       updateWhenIdle: false,
+      crossOrigin: true,
     });
 
     const currentBase =
@@ -7182,6 +7523,23 @@ async function handleSaveSidePanel(e) {
               + Post-it
             </button>
 
+            {/* Botón ✏️ Croquis / Recorrida (dibujo libre aislado + PDF A4) */}
+            <button
+              type="button"
+              onClick={() => {
+                setCroquisOpen((prev) => !prev);
+                setCroquisDraftPoints([]);
+              }}
+              className={`px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 border transition cursor-pointer ${
+                croquisOpen
+                  ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 font-medium'
+              }`}
+              title="Dibujar sectores, recorridos o marcas numeradas sobre el mapa satelital y exportar a PDF"
+            >
+              <span>✏️ Croquis / Recorrida</span>
+            </button>
+
             {/* Botón Discreto + Marcar Punto (Tranquera, Tranquerón, Bebida, Monte) */}
             <div className="relative inline-block">
               <button
@@ -7323,6 +7681,124 @@ async function handleSaveSidePanel(e) {
             </button>
           </div>
         </div>
+
+        {/* Barra flotante compacta de Croquis / Recorrida (cuando está activa) */}
+        {croquisOpen && (
+          <div className="px-4 py-2.5 bg-slate-900 text-white border-b border-emerald-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-black text-emerald-300 mr-1">✏️ Croquis:</span>
+              {[
+                { id: 'polygon', label: 'Polígono / Sector' },
+                { id: 'polyline', label: 'Trazo / Recorrido' },
+                { id: 'pin', label: 'Pin Numerado' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setCroquisTool(t.id);
+                    setCroquisDraftPoints([]);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
+                    croquisTool === t.id
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+
+              {/* Selector de Color (Amarillo, Rojo, Celeste) */}
+              <div className="inline-flex items-center gap-1 ml-1 px-1.5 py-1 rounded-lg bg-white/10">
+                {[
+                  { hex: '#facc15', name: 'Amarillo' },
+                  { hex: '#ef4444', name: 'Rojo' },
+                  { hex: '#38bdf8', name: 'Celeste' },
+                ].map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    onClick={() => setCroquisColor(c.hex)}
+                    title={c.name}
+                    className={`w-4 h-4 rounded-full border-2 cursor-pointer transition ${
+                      croquisColor === c.hex ? 'border-white scale-110' : 'border-transparent opacity-75'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                  />
+                ))}
+              </div>
+
+              {croquisTool === 'pin' && (
+                <input
+                  type="text"
+                  value={croquisPinNote}
+                  onChange={(e) => setCroquisPinNote(e.target.value)}
+                  placeholder="Nota del próximo pin (ej. Sector alto apto siembra)"
+                  className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white placeholder:text-slate-400 text-xs w-56"
+                />
+              )}
+
+              {(croquisTool === 'polygon' || croquisTool === 'polyline') &&
+                croquisDraftPoints.length >= (croquisTool === 'polygon' ? 3 : 2) && (
+                  <button
+                    type="button"
+                    onClick={handleFinishCroquisDraft}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black cursor-pointer transition"
+                  >
+                    ✓ Cerrar {croquisTool === 'polygon' ? 'Sector' : 'Trazo'} (
+                    {croquisTool === 'polygon'
+                      ? `${calcGeodesicAreaHa(croquisDraftPoints).toFixed(1)} ha`
+                      : `${croquisDraftPoints.length} pts`}
+                    )
+                  </button>
+                )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="text"
+                value={croquisTitle}
+                onChange={(e) => setCroquisTitle(e.target.value)}
+                placeholder="Título recorrida (opcional)"
+                className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-white placeholder:text-slate-400 text-xs w-44"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (croquisDraftPoints.length > 0) {
+                    setCroquisDraftPoints((prev) => prev.slice(0, -1));
+                  } else {
+                    setCroquisItems((prev) => prev.slice(0, -1));
+                  }
+                }}
+                disabled={croquisItems.length === 0 && croquisDraftPoints.length === 0}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-slate-200 font-bold cursor-pointer transition"
+              >
+                Deshacer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCroquisItems([]);
+                  setCroquisDraftPoints([]);
+                }}
+                disabled={croquisItems.length === 0 && croquisDraftPoints.length === 0}
+                className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-40 text-rose-200 font-bold cursor-pointer transition"
+              >
+                Limpiar
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCroquisPdf}
+                disabled={exportingCroquisPdf}
+                className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black cursor-pointer transition"
+              >
+                {exportingCroquisPdf ? 'Generando...' : '🖨️ PDF Recorrida'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Barra 2: Capas + Satélite/Claro + Selector de Potreros + Leyenda unificada en 1 sola línea (Escritorio >= 768px) */}
         <div className="hidden md:flex px-4 py-2 bg-slate-50 border-b border-slate-200 flex-wrap items-center justify-between gap-2.5 text-xs">
