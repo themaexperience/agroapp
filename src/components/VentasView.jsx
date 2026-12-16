@@ -117,6 +117,7 @@ export default function VentasView({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterPeriod, setFilterPeriod] = useState('TODOS');
   const [filterRodeo, setFilterRodeo] = useState('TODOS');
+  const [visibleVentasCount, setVisibleVentasCount] = useState(30);
 
   // Modales
   const [selectedVentaForDetail, setSelectedVentaForDetail] = useState(null);
@@ -1561,7 +1562,7 @@ export default function VentasView({
                   </td>
                 </tr>
               ) : (
-                filteredVentas.map((v) => {
+                filteredVentas.slice(0, visibleVentasCount).map((v) => {
                   const cab = Number(v.cantidad_cabezas) || 0;
                   const kg = Number(v.kilos_totales) || 0;
                   const promKg = cab > 0 ? (kg / cab).toFixed(1) : 0;
@@ -1697,6 +1698,19 @@ export default function VentasView({
                     </tr>
                   );
                 })
+              )}
+              {filteredVentas.length > visibleVentasCount && (
+                <tr>
+                  <td colSpan={10} className="py-3 text-center bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleVentasCount((c) => c + 30)}
+                      className="px-4 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer transition"
+                    >
+                      Cargar más ({filteredVentas.length - visibleVentasCount} restantes)
+                    </button>
+                  </td>
+                </tr>
               )}
             </tbody>
             {filteredVentas.length > 0 && (

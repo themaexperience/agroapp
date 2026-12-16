@@ -157,6 +157,8 @@ export default function TareasCampoView({
   const [filterHorizonte, setFilterHorizonte] = useState('TODAS'); // 'TODAS' | 'SEMANAL' | 'MENSUAL'
   const [filterEstado, setFilterEstado] = useState('PENDIENTES'); // 'PENDIENTES' | 'EN_CURSO' | 'COMPLETADAS' | 'TODAS'
   const [searchTerm, setSearchTerm] = useState('');
+  const [visibleTareasCount, setVisibleTareasCount] = useState(30);
+  const [visibleMovsCount, setVisibleMovsCount] = useState(30);
   const [showFilters, setShowFilters] = useState(false);
 
   // Bitácora de Avances Inline
@@ -2851,7 +2853,7 @@ export default function TareasCampoView({
                 </p>
               </div>
             ) : (
-              tareasFiltradas.map((t) => {
+              tareasFiltradas.slice(0, visibleTareasCount).map((t) => {
                 const estado = getTareaEstado(t);
                 const isPendiente = estado === 'pendiente';
                 const isEnCurso = estado === 'en_curso';
@@ -3573,7 +3575,7 @@ export default function TareasCampoView({
                 </p>
               </div>
             ) : (
-              movimientosFiltrados.map((mov) => {
+              movimientosFiltrados.slice(0, visibleMovsCount).map((mov) => {
                 const esPendiente = mov.estado === 'Pendiente';
                 const cants = mov.cantidades || {};
 

@@ -680,6 +680,53 @@ export default function RodeosCaravanasView({
   const [loadingSnapshots, setLoadingSnapshots] = useState(false);
   const [selectedSnapshotModal, setSelectedSnapshotModal] = useState(null);
   const [savingManualSnapshot, setSavingManualSnapshot] = useState(false);
+  const [timelineFilter, setTimelineFilter] = useState('todos'); // 'todos' | 'cortes' | 'senasa' | 'hacienda' | 'ventas_siembras'
+  const [timelineVisibleCount, setTimelineVisibleCount] = useState(30);
+  const [expandedSenasaKey, setExpandedSenasaKey] = useState(null);
+
+  // Eventos SENASA agrupados (calculados solo cuando se abre Línea de Tiempo)
+  const eventosSenasaTimeline = useMemo(() => {
+    if (subTab !== 'linea_tiempo') return [];
+    const map = new Map();
+    for (const a of animales || []) {
+      if (getEstadoCaravanaCanonico(a) !== 'BAJA') continue;
+      const fecha = a.fecha_salida ? String(a.fecha_salida).slice(0, 10) : 'Sin fecha';
+      const motivo = String(a.motivo_salida || 'Baja SENASA').trim();
+      const dte = String(a.dte_numero || '').trim();
+      const obs = String(a.observaciones || '');
+      const compMatch = obs.match(/Comprador:\s*([^·|]+)/i);
+      const comprador = (a.comprador || (compMatch ? compMatch[1] : '') || '').trim();
+      const key = `baja|${fecha}|${motivo}|${dte}|${comprador}`;
+      const cur = map.get(key) || {
+        key,
+        tipo: 'Baja',
+        fecha,
+        motivo,
+        dte,
+        comprador,
+        codigos: [],
+      };
+      cur.codigos.push(a.caravana);
+      map.set(key, cur);
+    }
+    for (const c of cajasCaravanas || []) {
+      const fecha = c.fecha_compra ? String(c.fecha_compra).slice(0, 10) : 'Sin fecha';
+      const key = `compra|${c.id || c.caja_numero}`;
+      map.set(key, {
+        key,
+        tipo: 'Compra Caja',
+        fecha,
+        motivo: `Compra Caja #${c.caja_numero || ''}`,
+        dte: `${c.desde || ''} → ${c.hasta || ''}`,
+        comprador: c.proveedor || 'Stock Caravanas',
+        codigos: [],
+        cantidad: Number(c.cantidad) || 0,
+      });
+    }
+    return Array.from(map.values())
+      .map((g) => ({ ...g, codigos: g.codigos.sort() }))
+      .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  }, [subTab, animales, cajasCaravanas]);
 
   // Cargar snapshots históricos de Supabase
   const loadPlanillaSnapshots = async () => {
@@ -8519,6 +8566,11 @@ export default function RodeosCaravanasView({
           onExportAuditoriaExcel={() =>
             generarExcelMultiHojaCaravanas({ rodeos, cajasCaravanas, animales, fechaOperacion })
           }
+          onOpenHistorialSenasa={() => {
+            setTimelineFilter('senasa');
+            setTimelineVisibleCount(30);
+            setSubTab('linea_tiempo');
+          }}
         />
       )}
 
@@ -8601,8 +8653,186 @@ export default function RodeosCaravanasView({
             </div>
           </div>
 
+          {/* Barra de filtros rápidos de la Línea de Tiempo Unificada */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs">
+            {[
+              { id: 'todos', label: 'Todos' },
+              { id: 'cortes', label: `Cortes de Planilla (${snapshots.length})` },
+              { id: 'senasa', label: `Caravanas SENASA (${eventosSenasaTimeline.length})` },
+              { id: 'hacienda', label: `Hacienda (${(movimientosHacienda || []).length})` },
+              { id: 'ventas_siembras', label: 'Ventas / Siembras' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  setTimelineFilter(f.id);
+                  setTimelineVisibleCount(30);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                  timelineFilter === f.id
+                    ? 'bg-purple-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Bloque de Eventos SENASA Agrupados (cuando filtro es Todos o Caravanas SENASA) */}
+          {(timelineFilter === 'senasa' || timelineFilter === 'todos') &&
+            eventosSenasaTimeline.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200/70 flex items-center justify-between">
+                  <span className="text-xs font-black text-amber-950 uppercase tracking-wide">
+                    🏷 Eventos Caravanas SENASA ({eventosSenasaTimeline.length})
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    Agrupados por fecha · motivo · DT-e
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {eventosSenasaTimeline.slice(0, timelineVisibleCount).map((ev) => {
+                    const isOpen = expandedSenasaKey === ev.key;
+                    const cant = ev.codigos.length || ev.cantidad || 0;
+                    return (
+                      <div key={ev.key} className="px-5 py-3 hover:bg-slate-50/70">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-bold text-slate-900">
+                              {ev.fecha !== 'Sin fecha' ? formatFechaAR(ev.fecha) : 'Sin fecha'}
+                            </span>
+                            <span className="text-slate-300">·</span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                                ev.tipo === 'Compra Caja'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-amber-50 text-amber-900 border-amber-200'
+                              }`}
+                            >
+                              {ev.motivo}
+                            </span>
+                            {ev.dte && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-mono text-slate-700">DT-e {ev.dte}</span>
+                              </>
+                            )}
+                            {ev.comprador && (
+                              <>
+                                <span className="text-slate-300">·</span>
+                                <span className="text-slate-600">{ev.comprador}</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-black text-slate-900 tabular-nums">
+                              {cant} caravanas
+                            </span>
+                            {ev.codigos.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedSenasaKey((prev) => (prev === ev.key ? null : ev.key))
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition cursor-pointer"
+                              >
+                                {isOpen ? 'Ocultar' : 'Ver números'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {isOpen && ev.codigos.length > 0 && (
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap gap-1.5">
+                            {ev.codigos.map((code) => (
+                              <span
+                                key={code}
+                                className="px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 font-mono text-[11px] font-semibold text-slate-800"
+                              >
+                                {code}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {eventosSenasaTimeline.length > timelineVisibleCount && (
+                  <div className="p-3 bg-slate-50 border-t border-slate-100 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setTimelineVisibleCount((c) => c + 30)}
+                      className="px-4 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer transition"
+                    >
+                      Cargar más ({eventosSenasaTimeline.length - timelineVisibleCount} restantes)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* Bloque filtrado directo de Movimientos de Hacienda / Ventas cuando no es 'cortes' ni 'senasa' */}
+          {(timelineFilter === 'hacienda' || timelineFilter === 'ventas_siembras') && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              {(() => {
+                const list = (movimientosHacienda || []).filter((m) => {
+                  const t = String(m.tipo_movimiento || '').toLowerCase();
+                  if (timelineFilter === 'ventas_siembras') {
+                    return t.includes('venta') || t.includes('siembra') || t.includes('dt-e');
+                  }
+                  return true;
+                });
+                if (list.length === 0) {
+                  return (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      No hay movimientos registrados para este filtro.
+                    </div>
+                  );
+                }
+                return (
+                  <>
+                    <div className="divide-y divide-slate-100">
+                      {list.slice(0, timelineVisibleCount).map((m, idx) => (
+                        <div key={m.id || idx} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-slate-900">
+                              {m.fecha ? formatFechaAR(String(m.fecha).slice(0, 10)) : 'Sin fecha'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-slate-100 text-slate-800">
+                              {m.tipo_movimiento || 'Movimiento'}
+                            </span>
+                            <span className="font-semibold text-slate-700">{m.rodeo_nombre || ''}</span>
+                            {m.motivo_observaciones && (
+                              <span className="text-slate-500 truncate max-w-md">{m.motivo_observaciones}</span>
+                            )}
+                          </div>
+                          <span className="font-black text-slate-900 tabular-nums">
+                            {m.cantidad_cabezas ? `${m.cantidad_cabezas} cab.` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    {list.length > timelineVisibleCount && (
+                      <div className="p-3 bg-slate-50 border-t border-slate-100 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setTimelineVisibleCount((c) => c + 30)}
+                          className="px-4 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer transition"
+                        >
+                          Cargar más ({list.length - timelineVisibleCount} restantes)
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+
           {/* Estado de Vacío si aún no hay snapshots */}
-          {snapshots.length === 0 && !loadingSnapshots && (
+          {(timelineFilter === 'todos' || timelineFilter === 'cortes') && snapshots.length === 0 && !loadingSnapshots && (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-purple-100 text-purple-800 flex items-center justify-center mx-auto">
                 <History className="w-6 h-6" />
@@ -8627,9 +8857,9 @@ export default function RodeosCaravanasView({
           )}
 
           {/* Listado Cronológico de Snapshots y Movimientos Intermedios */}
-          {snapshots.length > 0 && (
+          {(timelineFilter === 'todos' || timelineFilter === 'cortes') && snapshots.length > 0 && (
             <div className="space-y-6">
-              {snapshots.map((snap, sIdx) => {
+              {snapshots.slice(0, timelineVisibleCount).map((snap, sIdx) => {
                 const nextSnap = snapshots[sIdx + 1] || null;
                 const snapDate = new Date(snap.fecha_corte);
                 const nextDate = nextSnap ? new Date(nextSnap.fecha_corte) : null;
