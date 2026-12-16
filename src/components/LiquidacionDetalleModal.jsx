@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   FileText,
   X,
@@ -17,8 +17,10 @@ import {
 import { supabase } from '../lib/supabase';
 import { registrarAuditLog } from '../utils/auditLogger';
 import { exportarDetalleLiquidacionPDF } from '../utils/pdfHelper';
-import { confirmarEscrituraEjercicioCerrado } from '../utils/dateHelper';
+import { confirmarEscrituraEjercicioCerrado, formatFechaAR } from '../utils/dateHelper';
 import { DEFAULT_DOLAR_VENTA, resolveDolarVenta, validarCoherenciaLiquidacion } from '../utils/valuationEngine';
+import { getEstadoCaravanaCanonico } from '../utils/caravanasHelper';
+import NumericInput from './NumericInput';
 import { confirmAction } from './ConfirmDialog';
 
 export default function LiquidacionDetalleModal({
@@ -26,6 +28,7 @@ export default function LiquidacionDetalleModal({
   isOpen,
   onClose,
   rodeos = [],
+  animales = [],
   dolarRef = 1600,
   onSaveSuccess,
   onDeleteSuccess,
@@ -87,6 +90,37 @@ export default function LiquidacionDetalleModal({
       });
     }
   }, [venta, dolarRef]);
+
+  const [selectedSenasaKey, setSelectedSenasaKey] = useState('');
+
+  // Lotes de Baja de Caravanas por Venta / DT-e agrupados para vinculación sin duplicar stock
+  const lotesBajaSenasa = useMemo(() => {
+    const map = new Map();
+    for (const a of animales || []) {
+      if (getEstadoCaravanaCanonico(a) !== 'BAJA') continue;
+      const motivo = String(a.motivo_salida || '').trim();
+      if (motivo && !/venta|dt-?e/i.test(motivo)) continue;
+      const fecha = a.fecha_salida ? String(a.fecha_salida).slice(0, 10) : 'Sin fecha';
+      const dte = String(a.dte_numero || '').trim();
+      const key = `${fecha}|${dte}`;
+      const cur = map.get(key) || { key, fecha, dte, count: 0 };
+      cur.count += 1;
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  }, [animales]);
+
+  const linkedSenasaBatch = useMemo(() => {
+    if (selectedSenasaKey) {
+      return lotesBajaSenasa.find((l) => l.key === selectedSenasaKey) || null;
+    }
+    const obs = String(formData.observaciones || '');
+    return lotesBajaSenasa.find((l) => l.dte && obs.includes(l.dte)) || null;
+  }, [selectedSenasaKey, lotesBajaSenasa, formData.observaciones]);
+
+  const yaVinculadoSenasa = Boolean(
+    linkedSenasaBatch || /baja senasa|dt-?e:/i.test(String(formData.observaciones || ''))
+  );
 
   // Recálculo dinámico si cambian importes
   function handleNumericChange(field, val) {
@@ -389,11 +423,9 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-slate-600 mb-1">
                 Kilos Totales
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.kilos_totales}
-                onChange={(e) => handleNumericChange('kilos_totales', e.target.value)}
+                onChange={(val) => handleNumericChange('kilos_totales', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-black text-xs text-right bg-white"
                 required
               />
@@ -406,11 +438,9 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-slate-600 mb-1">
                 Precio por Kilo ($/kg)
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.precio_kg}
-                onChange={(e) => handleNumericChange('precio_kg', e.target.value)}
+                onChange={(val) => handleNumericChange('precio_kg', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-black text-xs text-right text-emerald-800 bg-white"
                 required
               />
@@ -423,11 +453,9 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-emerald-900 mb-1">
                 Importe Bruto (ARS)
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.importe_bruto_ars}
-                onChange={(e) => handleNumericChange('importe_bruto_ars', e.target.value)}
+                onChange={(val) => handleNumericChange('importe_bruto_ars', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 font-black text-xs text-right bg-white"
               />
             </div>
@@ -436,11 +464,9 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-emerald-900 mb-1">
                 Gastos Comercializ. (ARS)
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.gastos_comercializacion_ars}
-                onChange={(e) => handleNumericChange('gastos_comercializacion_ars', e.target.value)}
+                onChange={(val) => handleNumericChange('gastos_comercializacion_ars', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 font-bold text-xs text-right text-rose-700 bg-white"
               />
             </div>
@@ -449,11 +475,9 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-emerald-900 mb-1">
                 IVA Débito (10,5%)
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.monto_iva}
-                onChange={(e) => handleNumericChange('monto_iva', e.target.value)}
+                onChange={(val) => handleNumericChange('monto_iva', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 font-bold text-xs text-right text-sky-800 bg-white"
               />
             </div>
@@ -462,14 +486,66 @@ export default function LiquidacionDetalleModal({
               <label className="block text-[11px] font-black uppercase text-emerald-900 mb-1">
                 Dólar Blue Histórico ($)
               </label>
-              <input
-                type="number"
-                step="any"
+              <NumericInput
                 value={formData.tipo_cambio}
-                onChange={(e) => handleNumericChange('tipo_cambio', e.target.value)}
+                onChange={(val) => handleNumericChange('tipo_cambio', val)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 font-bold text-xs text-right bg-white"
               />
             </div>
+          </div>
+
+          {/* Vínculo con Stock y Caravanas SENASA (sin duplicar descuentos) */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-black uppercase tracking-wide text-slate-700">
+                🔗 Vínculo con Stock y Caravanas SENASA
+              </span>
+              {yaVinculadoSenasa && (
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-200">
+                  ✓ Vinculado (sin descuento duplicado)
+                </span>
+              )}
+            </div>
+            <select
+              value={selectedSenasaKey || linkedSenasaBatch?.key || ''}
+              onChange={(e) => {
+                const key = e.target.value;
+                setSelectedSenasaKey(key);
+                const chosen = lotesBajaSenasa.find((l) => l.key === key);
+                if (chosen) {
+                  const tag = [
+                    chosen.dte ? `DT-e: ${chosen.dte}` : '',
+                    `Baja SENASA (${chosen.count} caravanas · ${
+                      chosen.fecha !== 'Sin fecha' ? formatFechaAR(chosen.fecha) : 'Sin fecha'
+                    })`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  setFormData((prev) => ({
+                    ...prev,
+                    observaciones: prev.observaciones?.includes(tag)
+                      ? prev.observaciones
+                      : [prev.observaciones, tag].filter(Boolean).join(' · '),
+                  }));
+                }
+              }}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+            >
+              <option value="">-- Seleccionar lote de Baja SENASA / Venta existente (opcional) --</option>
+              {lotesBajaSenasa.map((l) => (
+                <option key={l.key} value={l.key}>
+                  {l.fecha !== 'Sin fecha' ? formatFechaAR(l.fecha) : 'Sin fecha'} ·{' '}
+                  {l.dte ? `DT-e ${l.dte}` : 'Sin DT-e'} · {l.count} caravanas
+                </option>
+              ))}
+            </select>
+            {linkedSenasaBatch &&
+              Number(formData.cantidad_cabezas) > 0 &&
+              Number(formData.cantidad_cabezas) !== linkedSenasaBatch.count && (
+                <div className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  ⚠️ Ticket: {formData.cantidad_cabezas} cab. vs. Baja SENASA: {linkedSenasaBatch.count} caravanas
+                </div>
+              )}
           </div>
 
           {/* Fila 4: Observaciones */}

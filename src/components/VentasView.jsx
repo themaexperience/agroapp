@@ -1752,6 +1752,7 @@ export default function VentasView({
           venta={selectedVentaForDetail}
           onClose={() => setSelectedVentaForDetail(null)}
           rodeos={rodeos}
+          animales={animales}
           dolarRef={dolarRef}
           onSaveSuccess={onRefresh}
           onDeleteSuccess={onRefresh}
