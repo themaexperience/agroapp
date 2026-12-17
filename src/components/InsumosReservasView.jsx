@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import InfoTooltip from './InfoTooltip';
 import {
   Boxes,
   Plus,
@@ -1023,76 +1024,109 @@ export default function InsumosReservasView({
       {vistaTab === 'stock' && (
         <div className="space-y-6">
           {/* Tarjetas de KPIs de Stock */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Gasoil en Tanque
-            </span>
-            <div className="text-2xl font-black text-slate-900 mt-0.5">
-              {kpis.gasoilLitros.toLocaleString('es-AR')} <span className="text-sm font-bold text-slate-600">Lts</span>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+              RECUENTOS PRINCIPALES
             </div>
-            <div className="text-[11px] text-slate-600 font-medium mt-1">
-              Capacidad: 10.000 L (Mínimo: 1.500 L)
-            </div>
-          </div>
-          <div className="p-3 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
-            <Fuel className="w-6 h-6" />
-          </div>
-        </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      Gasoil en Tanque
+                    </span>
+                    <InfoTooltip
+                      title="Gasoil en Tanque"
+                      description="Suma los litros disponibles en todos los ítems de categoría Combustible / Gasoil. El umbral mínimo de reposición de referencia es 1.500 L."
+                      align="left"
+                    />
+                  </div>
+                  <div className="text-2xl font-black text-slate-900 mt-0.5">
+                    {kpis.gasoilLitros.toLocaleString('es-AR')} <span className="text-sm font-bold text-slate-600">Lts</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 font-medium mt-1">
+                    Capacidad: 10.000 L (Mínimo: 1.500 L)
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                  <Fuel className="w-6 h-6" />
+                </div>
+              </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Rollos de Pastura
-            </span>
-            <div className="text-2xl font-black text-slate-900 mt-0.5">
-              {kpis.rollosTotal.toLocaleString('es-AR')} <span className="text-sm font-bold text-slate-600">rollos</span>
-            </div>
-            <div className="text-[11px] text-slate-600 font-medium mt-1">
-              Alfalfa y Consociada en tinglado
-            </div>
-          </div>
-          <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <Wheat className="w-6 h-6" />
-          </div>
-        </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      Rollos de Pastura
+                    </span>
+                    <InfoTooltip
+                      title="Rollos de Pastura"
+                      description="Contabiliza todos los rollos físicos en campo/tinglado (Alfalfa, Pastura Consociada, Avena, Sorgo u otros forrajes conservados)."
+                      align="left"
+                    />
+                  </div>
+                  <div className="text-2xl font-black text-slate-900 mt-0.5">
+                    {kpis.rollosTotal.toLocaleString('es-AR')} <span className="text-sm font-bold text-slate-600">rollos</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 font-medium mt-1">
+                    Alfalfa y Consociada en tinglado
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                  <Wheat className="w-6 h-6" />
+                </div>
+              </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Granos / Suplementos
-            </span>
-            <div className="text-2xl font-black text-slate-900 mt-0.5">
-              {(kpis.granosKg / 1000).toFixed(1)} <span className="text-sm font-bold text-slate-600">Tn</span>
-            </div>
-            <div className="text-[11px] text-slate-600 font-medium mt-1">
-              {kpis.granosKg.toLocaleString('es-AR')} kg en silos
-            </div>
-          </div>
-          <div className="p-3 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200">
-            <Boxes className="w-6 h-6" />
-          </div>
-        </div>
+              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      Granos / Suplementos
+                    </span>
+                    <InfoTooltip
+                      title="Granos / Suplementos"
+                      description="Consolida en toneladas (Tn) las existencias de granos, balanceados y suplementos almacenados en silos y bolsas."
+                      align="right"
+                    />
+                  </div>
+                  <div className="text-2xl font-black text-slate-900 mt-0.5">
+                    {(kpis.granosKg / 1000).toFixed(1)} <span className="text-sm font-bold text-slate-600">Tn</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 font-medium mt-1">
+                    {kpis.granosKg.toLocaleString('es-AR')} kg en silos
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                  <Boxes className="w-6 h-6" />
+                </div>
+              </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-              Alertas de Stock
-            </span>
-            <div className={`text-2xl font-black mt-0.5 ${kpis.itemsBajoMinimo > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
-              {kpis.itemsBajoMinimo}{' '}
-              <span className="text-sm font-bold text-slate-500">bajo mínimo</span>
-            </div>
-            <div className="text-[11px] text-slate-500 mt-1">
-              {kpis.itemsBajoMinimo > 0 ? 'Requieren compra urgente' : 'Todos los insumos con stock'}
+              <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      Alertas de Stock
+                    </span>
+                    <InfoTooltip
+                      title="Alertas de Stock"
+                      description="Cuenta los insumos cuyo stock actual es igual o inferior al umbral mínimo configurado en cada tarjeta del depósito."
+                      align="right"
+                    />
+                  </div>
+                  <div className={`text-2xl font-black mt-0.5 ${kpis.itemsBajoMinimo > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
+                    {kpis.itemsBajoMinimo}{' '}
+                    <span className="text-sm font-bold text-slate-500">bajo mínimo</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {kpis.itemsBajoMinimo > 0 ? 'Requieren compra urgente' : 'Todos los insumos con stock'}
+                  </div>
+                </div>
+                <div className={`p-3 rounded-2xl border shrink-0 ${kpis.itemsBajoMinimo > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                  {kpis.itemsBajoMinimo > 0 ? <AlertTriangle className="w-6 h-6" /> : <CheckCircle2 className="w-6 h-6" />}
+                </div>
+              </div>
             </div>
           </div>
-          <div className={`p-3 rounded-2xl border ${kpis.itemsBajoMinimo > 0 ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
-            {kpis.itemsBajoMinimo > 0 ? <AlertTriangle className="w-6 h-6" /> : <CheckCircle2 className="w-6 h-6" />}
-          </div>
-        </div>
-      </div>
 
       {/* Barra Global de Búsqueda + Botón Colapsable Filtros */}
       {(() => {
@@ -1213,6 +1247,9 @@ export default function InsumosReservasView({
       })()}
 
       {/* Grilla de Tarjetas de Insumos */}
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 -mb-4">
+        DEPÓSITO Y DESPACHO
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredInsumos.map((item) => {
           const actual = Number(item.cantidad_actual || 0);

@@ -61,6 +61,7 @@ const requiredFiles = [
   'src/components/LiquidacionDetalleModal.jsx',
   'src/components/MaquinariaTallerView.jsx',
   'src/components/BitacoraMovimientosView.jsx',
+  'src/components/InfoTooltip.jsx',
   'src/components/InsumosReservasView.jsx',
   'src/components/TareasCampoView.jsx',
   'src/components/CopilotoCampoModal.jsx',
