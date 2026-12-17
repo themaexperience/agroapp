@@ -675,6 +675,35 @@ export default function RodeosCaravanasView({
   const [editingRodeoDrawer, setEditingRodeoDrawer] = useState(null);
   const [savingRodeoDrawer, setSavingRodeoDrawer] = useState(false);
 
+  // Asignación rápida de toros echados en servicio por rodeo (sin alterar stock total)
+  const [torosEnServicioMap, setTorosEnServicioMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem('san_jose_toros_en_servicio_v1');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [editingTorosServId, setEditingTorosServId] = useState(null);
+
+  const handleSetTorosEnServicio = (rodeoId, rawVal) => {
+    const num = Math.max(0, parseInt(rawVal, 10) || 0);
+    setTorosEnServicioMap((prev) => {
+      const next = { ...prev, [String(rodeoId)]: num };
+      try {
+        localStorage.setItem('san_jose_toros_en_servicio_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const totalTorosEnServicio = useMemo(() => {
+    return Object.values(torosEnServicioMap || {}).reduce(
+      (acc, v) => acc + (Math.max(0, parseInt(v, 10) || 0)),
+      0
+    );
+  }, [torosEnServicioMap]);
+
   // Estados de Snapshots y Línea de Tiempo de Cortes de Planilla
   const [snapshots, setSnapshots] = useState([]);
   const [loadingSnapshots, setLoadingSnapshots] = useState(false);
@@ -7134,6 +7163,77 @@ export default function RodeosCaravanasView({
                           >
                             {enServicio ? 'En servicio' : edit.estado_reproductivo || 'Operativo'}
                           </span>
+
+                          {/* Asignación rápida de toros echados en servicio + % automático / Saldo en rodeo TOROS */}
+                          {(() => {
+                            const esRodeoTorosCard = (edit.nombre || '').toLowerCase().includes('toro');
+                            if (esRodeoTorosCard) {
+                              const libres = Math.max(0, torosTot - totalTorosEnServicio);
+                              const excedido = totalTorosEnServicio > torosTot;
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border tabular-nums ${
+                                    excedido
+                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                  }`}
+                                  title={
+                                    excedido
+                                      ? `Atención: los toros asignados (${totalTorosEnServicio}) superan los disponibles (${torosTot})`
+                                      : 'Balance de toros echados en servicio vs libres (sin duplicar stock)'
+                                  }
+                                >
+                                  {excedido
+                                    ? `⚠️ Asignados: ${totalTorosEnServicio} / Disp.: ${torosTot}`
+                                    : `En servicio: ${totalTorosEnServicio} cab. · Libres: ${libres} cab.`}
+                                </span>
+                              );
+                            }
+                            const cantServ = parseInt(torosEnServicioMap[String(r.id)], 10) || 0;
+                            const pctToros =
+                              vacas > 0 && cantServ > 0 ? ((cantServ / vacas) * 100).toFixed(1).replace('.', ',') : null;
+                            if (editingTorosServId === r.id) {
+                              return (
+                                <div
+                                  className="inline-flex items-center gap-1 bg-indigo-50 border border-indigo-300 rounded-md px-1.5 py-0.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <span className="text-[10px] font-bold text-indigo-900">Toros:</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    autoFocus
+                                    value={cantServ}
+                                    onChange={(e) => handleSetTorosEnServicio(r.id, e.target.value)}
+                                    onBlur={() => setEditingTorosServId(null)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === 'Escape') setEditingTorosServId(null);
+                                    }}
+                                    className="w-12 px-1 py-0 text-[11px] font-black text-indigo-950 bg-white border border-indigo-200 rounded text-center"
+                                  />
+                                </div>
+                              );
+                            }
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingTorosServId(r.id);
+                                }}
+                                className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition cursor-pointer tabular-nums ${
+                                  cantServ > 0
+                                    ? 'bg-indigo-50 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
+                                }`}
+                                title="Clic para indicar toros echados en servicio (aprox.) en este rodeo"
+                              >
+                                {cantServ > 0
+                                  ? `🐂 ${cantServ} toros${pctToros ? ` · ${pctToros}%` : ''}`
+                                  : '+ Toros serv.'}
+                              </button>
+                            );
+                          })()}
                         </div>
 
                         <CondicionCorporalStars
