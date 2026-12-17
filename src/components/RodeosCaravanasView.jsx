@@ -2021,6 +2021,37 @@ export default function RodeosCaravanasView({
     }
   }
 
+  const cleanResidualPlanillaNote = (raw = '') => {
+    const clean = stripParicionMeta(raw || '').trim();
+    if (/^Planilla\s+\d{1,2}\/\d{1,2}\/\d{2,4}$/i.test(clean)) return '';
+    return clean;
+  };
+
+  // Limpieza única automática de texto residual "Planilla DD/MM/AAAA" en rodeos
+  const cleanedPlanillaNotesRef = useRef(false);
+  useEffect(() => {
+    if (cleanedPlanillaNotesRef.current || !Array.isArray(rodeos) || rodeos.length === 0) return;
+    const toClean = rodeos.filter((r) => {
+      const obs = stripParicionMeta(r.observaciones || r.estado_observaciones || '').trim();
+      return /^Planilla\s+\d{1,2}\/\d{1,2}\/\d{2,4}$/i.test(obs);
+    });
+    if (toClean.length === 0) return;
+    cleanedPlanillaNotesRef.current = true;
+    (async () => {
+      for (const r of toClean) {
+        try {
+          const parMeta = parseParicionMeta(r.estado_observaciones || '');
+          const cleanEstadoObs = parMeta ? serializeParicionMeta(parMeta, '') : null;
+          await supabase
+            .from('rodeos')
+            .update({ observaciones: null, estado_observaciones: cleanEstadoObs })
+            .eq('id', r.id);
+        } catch {}
+      }
+      await onRefresh?.({ silent: true });
+    })();
+  }, [rodeos, onRefresh]);
+
   function openNotasModal(rodeo) {
     if (!rodeo) return;
     const currentEdit = editedRodeos[rodeo.id] || rodeo;
@@ -2033,7 +2064,7 @@ export default function RodeosCaravanasView({
     setNotasRodeoModal({
       id: rodeo.id,
       nombre: currentEdit.nombre || rodeo.nombre || 'Rodeo',
-      observaciones: stripParicionMeta(rawNote),
+      observaciones: cleanResidualPlanillaNote(rawNote),
     });
   }
 
@@ -7274,8 +7305,16 @@ export default function RodeosCaravanasView({
                                     e.stopPropagation();
                                     openNotasModal(edit);
                                   }}
-                                  className="p-1 rounded-md text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 transition cursor-pointer shrink-0 inline-flex items-center justify-center"
-                                  title={`Notas de ${edit.nombre}: ${stripParicionMeta(edit.observaciones || edit.estado_observaciones || '')}`}
+                                  className={`p-1 rounded-md border transition cursor-pointer shrink-0 inline-flex items-center justify-center ${
+                                    cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')
+                                      ? 'text-amber-900 bg-amber-100 hover:bg-amber-200 border-amber-300'
+                                      : 'text-slate-400 bg-slate-100 hover:bg-slate-200 hover:text-slate-700 border-slate-200'
+                                  }`}
+                                  title={
+                                    cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')
+                                      ? `Notas de ${edit.nombre}: ${cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')}`
+                                      : `Bitácora y notas de ${edit.nombre}`
+                                  }
                                 >
                                   <FileText className="w-3 h-3 text-amber-800" />
                                 </button>
@@ -7731,8 +7770,16 @@ export default function RodeosCaravanasView({
                                 e.stopPropagation();
                                 openNotasModal(edit);
                               }}
-                              className="p-1 rounded-md text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 transition cursor-pointer shrink-0 inline-flex items-center justify-center"
-                              title={`Notas de ${edit.nombre}: ${stripParicionMeta(edit.observaciones || edit.estado_observaciones || '')}`}
+                              className={`p-1 rounded-md border transition cursor-pointer shrink-0 inline-flex items-center justify-center ${
+                                cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')
+                                  ? 'text-amber-900 bg-amber-100 hover:bg-amber-200 border-amber-300'
+                                  : 'text-slate-400 bg-slate-100 hover:bg-slate-200 hover:text-slate-700 border-slate-200'
+                              }`}
+                              title={
+                                cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')
+                                  ? `Notas de ${edit.nombre}: ${cleanResidualPlanillaNote(edit.observaciones || edit.estado_observaciones || '')}`
+                                  : `Bitácora y notas de ${edit.nombre}`
+                              }
                             >
                               <FileText className="w-3 h-3 text-amber-800" />
                             </button>
