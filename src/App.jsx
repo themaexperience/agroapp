@@ -1524,7 +1524,20 @@ export default function App() {
           </span>
         </div>
 
-        <div className="w-10 shrink-0" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={() => setShowCopilotoSanJose((v) => !v)}
+          aria-label="Abrir Copiloto IA"
+          className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
+            showCopilotoSanJose
+              ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+              : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-400/40'
+          }`}
+          title="Abrir o cerrar Copiloto IA"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>IA</span>
+        </button>
       </header>
 
       {/* DRAWER DESLIZANTE MÓVIL (z-[60] con backdrop semitransparente oscuro) */}

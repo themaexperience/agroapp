@@ -403,8 +403,8 @@ ${liveSnapshot}`;
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 w-screen h-screen z-50 print:hidden bg-white flex flex-col'
-          : 'fixed bottom-5 right-5 z-50 print:hidden w-[400px] h-[540px] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
+          ? 'fixed inset-0 w-screen h-[100dvh] z-50 print:hidden bg-white flex flex-col'
+          : 'fixed inset-x-0 bottom-0 h-[85dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[400px] sm:h-[560px] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
       }
     >
           {/* Cabecera */}
