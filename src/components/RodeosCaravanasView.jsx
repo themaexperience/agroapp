@@ -2501,6 +2501,75 @@ export default function RodeosCaravanasView({
   }
 
   // Acción rápida: Marcar todos los rodeos de vientres / cría en Servicio Activo
+  const [fechaFinEntorePool, setFechaFinEntorePool] = useState(
+    () => fechaOperacion || new Date().toISOString().slice(0, 10)
+  );
+
+  async function handleToggleServicioRodeoIndividual(dist) {
+    if (!dist?.id) return;
+    try {
+      const hoy = fechaFinEntorePool || new Date().toISOString().slice(0, 10);
+      const nextActivo = !Boolean(dist.toros_en_servicio);
+      const patch = nextActivo
+        ? {
+            toros_en_servicio: true,
+            toro_lote_asignado: dist.toro_lote_asignado || 'En servicio (s/ asignar)',
+            fecha_entore: dist.fecha_entore || hoy,
+          }
+        : {
+            toros_en_servicio: false,
+            fecha_salida_toros: hoy,
+          };
+      const { error } = await supabase.from('rodeos').update(patch).eq('id', dist.id);
+      if (error) throw error;
+      setEditedRodeos((prev) => ({
+        ...prev,
+        [dist.id]: { ...(prev[dist.id] || dist), ...patch },
+      }));
+      notify(
+        nextActivo
+          ? `✓ "${dist.nombre}" marcado En Servicio Activo.`
+          : `✓ Entore finalizado en "${dist.nombre}" (salida ${formatFechaAR(hoy)}).`,
+        'success'
+      );
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify(`Error actualizando servicio: ${err.message}`, 'error');
+    }
+  }
+
+  async function handleFinalizarServicioTodos() {
+    try {
+      const hoy = fechaFinEntorePool || new Date().toISOString().slice(0, 10);
+      const enServicioList = (rodeos || []).filter((r) => {
+        const edit = editedRodeos[r.id] || r;
+        return Boolean(edit.toros_en_servicio);
+      });
+      if (enServicioList.length === 0) {
+        notify('No hay rodeos con servicio activo para finalizar.', 'info');
+        return;
+      }
+      const patch = { toros_en_servicio: false, fecha_salida_toros: hoy };
+      const ids = enServicioList.map((r) => r.id);
+      const { error } = await supabase.from('rodeos').update(patch).in('id', ids);
+      if (error) throw error;
+      setEditedRodeos((prev) => {
+        const next = { ...prev };
+        ids.forEach((id) => {
+          if (next[id]) next[id] = { ...next[id], ...patch };
+        });
+        return next;
+      });
+      notify(
+        `✓ Entore finalizado en ${ids.length} rodeo(s) · Fecha fin: ${formatFechaAR(hoy)}.`,
+        'success'
+      );
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify(`Error finalizando entore colectivo: ${err.message}`, 'error');
+    }
+  }
+
   async function handleMarcarTodosRodeosCriaEnServicio() {
     try {
       const hoy = new Date().toISOString().slice(0, 10);
@@ -9638,16 +9707,26 @@ export default function RodeosCaravanasView({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
-                              {dist.totalToros > 0 ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {dist.totalToros > 0 && (
                                 <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-indigo-50 text-indigo-950 border border-indigo-200">
                                   🐂 {dist.padres} Padres + {dist.toritos} Toritos ({dist.totalToros} cab.)
                                 </span>
-                              ) : dist.toros_en_servicio ? (
-                                <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-200">
-                                  🐂 En servicio (s/ asignar)
-                                </span>
-                              ) : null}
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleServicioRodeoIndividual(dist)}
+                                title="Clic para activar o finalizar el entore de este rodeo"
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                  dist.toros_en_servicio
+                                    ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-indigo-200'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-300'
+                                }`}
+                              >
+                                {dist.toros_en_servicio
+                                  ? '🐂 En servicio'
+                                  : 'Fuera de servicio / Sin entore'}
+                              </button>
                               {dist.toro_lote_asignado && dist.toro_lote_asignado !== 'En servicio (s/ asignar)' && (
                                 <span className="text-[10px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 max-w-[130px] truncate" title={dist.toro_lote_asignado}>
                                   {dist.toro_lote_asignado}
@@ -9660,25 +9739,45 @@ export default function RodeosCaravanasView({
                     )}
                   </div>
 
-                  {/* Acción Rápida Colectiva */}
-                  <div className="bg-emerald-50/80 border border-emerald-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
-                        <span>🐂</span>
-                        <span>Acción Rápida de Entore Colectivo</span>
+                  {/* Acción Rápida Colectiva (Activar o Finalizar Entore) */}
+                  <div className="bg-emerald-50/80 border border-emerald-300 rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                          <span>🐂</span>
+                          <span>Acción Rápida de Entore Colectivo</span>
+                        </div>
+                        <p className="text-[11px] text-emerald-900 mt-0.5 leading-snug">
+                          Activá o finalizá el servicio en todos los rodeos de cría registrando la fecha real de cierre.
+                        </p>
                       </div>
-                      <p className="text-[11px] text-emerald-900 mt-0.5 leading-snug">
-                        Activa el estado de Servicio Activo en todos los rodeos de cría y vaquillonas sin exigir recuento numérico individual inmediato.
-                      </p>
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 bg-white px-2.5 py-1 rounded-lg border border-slate-300">
+                        <span>Fecha fin:</span>
+                        <input
+                          type="date"
+                          value={fechaFinEntorePool}
+                          onChange={(e) => setFechaFinEntorePool(e.target.value)}
+                          className="bg-transparent text-xs font-bold text-slate-900 focus:outline-none"
+                        />
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleMarcarTodosRodeosCriaEnServicio}
-                      className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition shrink-0 cursor-pointer"
-                    >
-                      <span>🐂</span>
-                      <span>Marcar todos en Servicio Activo</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleMarcarTodosRodeosCriaEnServicio}
+                        className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm transition shrink-0 cursor-pointer"
+                      >
+                        <span>🐂</span>
+                        <span>Marcar todos en Servicio Activo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFinalizarServicioTodos}
+                        className="px-4 py-2 rounded-xl bg-white hover:bg-amber-50 text-amber-900 border border-amber-400 text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition shrink-0 cursor-pointer"
+                      >
+                        <span>Finalizar / Sacar Toros de Todos</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Footer Pool */}
