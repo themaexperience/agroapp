@@ -1601,19 +1601,6 @@ Datos en vivo de San José:
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('planificacion')}
-          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
-            activeSubTab === 'planificacion'
-              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>Planificación & Escenarios</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setActiveSubTab('capitalizacion')}
           className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
             activeSubTab === 'capitalizacion'
@@ -1623,6 +1610,19 @@ Datos en vivo de San José:
         >
           <TrendingUp className="w-4 h-4" />
           <span>Capitalización & Parte Mensual</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('planificacion')}
+          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
+            activeSubTab === 'planificacion'
+              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
+          }`}
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Planificación & Escenarios</span>
         </button>
       </div>
 
