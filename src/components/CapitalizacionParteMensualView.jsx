@@ -863,32 +863,23 @@ export default function CapitalizacionParteMensualView({
             </h5>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {bloque2.obrasProyectos.map((ob) => (
-                <div key={ob.id} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2 shadow-2xs">
+                <div key={ob.id} className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-200/80 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-slate-900 truncate">{ob.titulo}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-black border shrink-0 ${
-                        ob.completada
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : 'bg-sky-50 text-sky-800 border-sky-200'
-                      }`}
-                    >
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 shrink-0">
                       {ob.estadoLabel}
                     </span>
                   </div>
                   {ob.detalle && (
-                    <p className="text-[11px] text-slate-500 line-clamp-2">{ob.detalle}</p>
+                    <p className="text-[11px] text-slate-600 line-clamp-2">{ob.detalle}</p>
                   )}
                   {ob.meta > 0 && (
                     <div className="space-y-1">
-                      <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${ob.completada ? 'bg-emerald-600' : 'bg-sky-600'}`}
-                          style={{ width: `${ob.pct}%` }}
-                        />
+                      <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
+                        <div className="h-full bg-amber-600 rounded-full" style={{ width: `${ob.pct}%` }} />
                       </div>
                       <div className="text-[11px] font-semibold text-slate-600 tabular-nums">
-                        {ob.avance.toLocaleString('es-AR')} / {ob.meta.toLocaleString('es-AR')} {ob.unidad} · {ob.pct}%
+                        {ob.avance.toLocaleString('es-AR')} / {ob.meta.toLocaleString('es-AR')} {ob.unidad}
                       </div>
                     </div>
                   )}
@@ -911,10 +902,10 @@ export default function CapitalizacionParteMensualView({
               { key: 'agricola', label: 'Labores Agrícolas', items: bloque2.logros.agricola },
               { key: 'ventas', label: 'Ventas', items: bloque2.logros.ventas },
             ].map((sec) => (
-              <div key={sec.key} className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2">
+              <div key={sec.key} className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-900">{sec.label}</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900">
                     {sec.items.length}
                   </span>
                 </div>
