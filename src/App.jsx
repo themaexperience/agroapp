@@ -1396,7 +1396,7 @@ export default function App() {
 
   return (
     <AppStateProvider value={unifiedAppState}>
-    <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900 max-w-full">
+    <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900 max-w-full overflow-x-clip">
       {/* Notificación flotante */}
       {toast && (
         <div
@@ -1500,31 +1500,31 @@ export default function App() {
       )}
 
       {/* CABECERA MÓVIL STICKY REAL CON SOMBRA Y BACKDROP BLUR */}
-      <header className="lg:hidden sticky top-0 z-40 w-full h-12 bg-slate-950/95 backdrop-blur-md text-white flex items-center justify-between px-3 shadow-md border-b border-slate-800 shrink-0">
+      <header className="lg:hidden sticky top-0 z-40 w-full min-h-[52px] bg-slate-950/95 backdrop-blur-md text-white flex items-center justify-between px-3 shadow-md border-b border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => openModal('menu')}
           aria-label="Abrir menú"
-          className="p-1.5 -ml-1 rounded-xl text-slate-200 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+          className="min-h-[40px] min-w-[40px] -ml-1 rounded-xl text-slate-200 hover:text-white hover:bg-slate-800 transition cursor-pointer flex items-center justify-center"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0 truncate">
           <img
             src="/logo-san-jose.png"
             alt="San José"
-            className="w-6 h-6 rounded-lg bg-white p-0.5 object-contain"
+            className="w-6 h-6 rounded-lg bg-white p-0.5 object-contain shrink-0"
           />
-          <span className="font-extrabold text-xs tracking-tight text-white">
+          <span className="font-extrabold text-xs tracking-tight text-white truncate">
             San José
           </span>
-          <span className="text-[11px] font-semibold text-emerald-300">
+          <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
             · {formatFechaAR(fechaOperacion)}
           </span>
         </div>
 
-        <div className="w-7" aria-hidden="true" />
+        <div className="w-10 shrink-0" aria-hidden="true" />
       </header>
 
       {/* DRAWER DESLIZANTE MÓVIL (z-[60] con backdrop semitransparente oscuro) */}
@@ -2031,8 +2031,8 @@ export default function App() {
       </aside>
 
       {/* CONTENIDO PRINCIPAL */}
-      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen bg-[#E4E9F0] max-w-full pt-0">
-        <header className="hidden lg:flex bg-white/85 backdrop-blur-md border-b border-slate-200/90 px-4 h-12 items-center justify-between gap-2 sticky top-0 z-20 shadow-xs max-w-full overflow-visible transition-all">
+      <div className="flex-1 min-w-0 lg:pl-64 flex flex-col min-h-screen bg-[#E4E9F0] max-w-full overflow-x-clip pt-0">
+        <header className="hidden lg:flex bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 h-12 items-center justify-between gap-2 sticky top-0 z-40 shadow-xs max-w-full overflow-visible transition-all">
           {/* GRUPO IZQUIERDA (CONTEXTO OPERATIVO): FECHA AUTOMÁTICA, DÓLAR Y MAG */}
           <div className="flex items-center gap-2.5 shrink-0 min-w-0">
             {/* 1. FECHA ACTUAL DEL SISTEMA (SOLO LECTURA, SIN INPUT NI BORDE) */}
