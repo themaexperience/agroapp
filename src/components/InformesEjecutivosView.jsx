@@ -2408,8 +2408,26 @@ Datos en vivo de San José:
               (acc, s) => acc + (Number(s.ha_sembradas || s.hectareas || s.superficie_ha) || 0),
               0
             );
-            const evTotales = (benchmarkRodeos || []).reduce((acc, r) => acc + (Number(r.ev) || 0), 0);
-            const totalCabActivas = (benchmarkRodeos || []).reduce((acc, r) => acc + (Number(r.total) || 0), 0);
+            const evTotales = (rodeos || []).reduce((acc, r) => {
+              const v = parseInt(r.vacas, 10) || 0;
+              const tm = parseInt(r.terneros_m ?? r.terneros_machos, 10) || 0;
+              const th = parseInt(r.terneros_h ?? r.terneros_hembras, 10) || 0;
+              const t = tm + th > 0 ? tm + th : parseInt(r.terneros, 10) || 0;
+              const to = (parseInt(r.toros_padres, 10) || 0) + (parseInt(r.toritos, 10) || 0);
+              const vq = parseInt(r.vaquillonas_reposicion, 10) || 0;
+              const vc = parseInt(r.vacas_cut, 10) || 0;
+              return acc + v * 1.0 + t * 0.4 + to * 1.3 + vq * 0.75 + vc * 0.85;
+            }, 0);
+            const totalCabActivas = (rodeos || []).reduce((acc, r) => {
+              const v = parseInt(r.vacas, 10) || 0;
+              const tm = parseInt(r.terneros_m ?? r.terneros_machos, 10) || 0;
+              const th = parseInt(r.terneros_h ?? r.terneros_hembras, 10) || 0;
+              const t = tm + th > 0 ? tm + th : parseInt(r.terneros, 10) || 0;
+              const to = (parseInt(r.toros_padres, 10) || 0) + (parseInt(r.toritos, 10) || 0);
+              const vq = parseInt(r.vaquillonas_reposicion, 10) || 0;
+              const vc = parseInt(r.vacas_cut, 10) || 0;
+              return acc + v + t + to + vq + vc;
+            }, 0);
             const haTotalesCampo = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
             const haUtiles = 1653;
             const haCampoNaturalUtil = Math.max(0, haUtiles - haSembradasActivas);
@@ -2556,40 +2574,43 @@ Datos en vivo de San José:
             </div>
           </div>
 
-          {/* Gráfico de Barras SVG Interactivo */}
+          {/* Gráfico de Barras SVG Interactivo (ocupados primero, vacíos con barra 0%) */}
           <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-            {metricasPotreros.slice(0, 14).map((p) => {
-              const maxVal = 2.0;
-              const wCarga = Math.min(100, Math.round((p.cargaEvHa / maxVal) * 100));
-              const wObj = Math.min(100, Math.round((p.receptividadObj / maxVal) * 100));
-              const isSobre = p.cargaEvHa > p.receptividadObj;
+            {[...metricasPotreros]
+              .sort((a, b) => (Number(b.cargaEvHa) || 0) - (Number(a.cargaEvHa) || 0))
+              .slice(0, 14)
+              .map((p) => {
+                const maxVal = 2.0;
+                const cargaNum = Number(p.cargaEvHa) || 0;
+                const wCarga = cargaNum > 0 ? Math.min(100, Math.round((cargaNum / maxVal) * 100)) : 0;
+                const isSobre = cargaNum > p.receptividadObj;
 
-              return (
-                <div key={p.numero} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                    <span className="truncate">
-                      P#{p.numero} {p.nombre} ({p.ha} ha · {p.ambiente})
-                    </span>
-                    <span className="tabular-nums font-black text-slate-900">
-                      {p.cargaEvHa} EV/ha{' '}
-                      <span className="text-[10px] font-normal text-slate-400">
-                        / obj {p.receptividadObj}
+                return (
+                  <div key={p.numero} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-800">
+                      <span className="truncate min-w-0">
+                        P#{p.numero} {p.nombre} ({p.ha} ha · {p.ambiente})
                       </span>
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden relative">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          isSobre ? 'bg-amber-600' : 'bg-emerald-800'
-                        }`}
-                        style={{ width: `${Math.max(wCarga, 2)}%` }}
-                      />
+                      <span className="tabular-nums font-black text-slate-900 whitespace-nowrap shrink-0">
+                        {p.cargaEvHa} EV/ha{' '}
+                        <span className="text-[10px] font-normal text-slate-400">
+                          / obj {p.receptividadObj}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden relative">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isSobre ? 'bg-amber-600' : 'bg-emerald-800'
+                          }`}
+                          style={{ width: cargaNum > 0 ? `${Math.max(wCarga, 2)}%` : '0%' }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
         </div>
 
@@ -2606,32 +2627,38 @@ Datos en vivo de San José:
             {potrerosPorDescanso.slice(0, 10).map((p, idx) => (
               <div
                 key={p.numero}
-                className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between"
+                className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-black flex items-center justify-center shrink-0">
                     {idx + 1}
                   </span>
-                  <div>
-                    <div className="text-xs font-black text-slate-800">
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-800 truncate">
                       P#{p.numero} {p.nombre}
                     </div>
-                    <div className="text-[10px] text-slate-500">
+                    <div className="text-[10px] text-slate-500 truncate">
                       {p.ha} ha · {p.recurso}
                     </div>
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <span
-                    className={`px-2 py-0.5 rounded-full text-xs font-extrabold ${
-                      p.diasDescanso >= 45
-                        ? 'bg-emerald-100 text-emerald-900'
-                        : p.diasDescanso > 0
-                        ? 'bg-amber-100 text-amber-900'
+                    className={`inline-block whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-xs font-extrabold ${
+                      p.diasDescanso > 0 && p.diasDescanso !== 45
+                        ? p.diasDescanso >= 45
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-amber-100 text-amber-900'
+                        : p.diasDescanso === 45
+                        ? 'bg-slate-100 text-slate-700 border border-slate-200'
                         : 'bg-slate-200 text-slate-600'
                     }`}
                   >
-                    {p.diasDescanso > 0 ? `${p.diasDescanso}d descanso` : 'En pastoreo'}
+                    {p.diasDescanso === 45
+                      ? 'Libre'
+                      : p.diasDescanso > 0
+                      ? `${p.diasDescanso}d descanso`
+                      : 'En pastoreo'}
                   </span>
                 </div>
               </div>
