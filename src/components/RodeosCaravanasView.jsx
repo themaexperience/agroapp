@@ -1262,12 +1262,26 @@ export default function RodeosCaravanasView({
     if (valid.length === 0) return '15/11/2026 · 09:35';
     const maxTs = Math.max(...valid);
     const d = new Date(maxTs);
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    const hours = String(d.getHours()).padStart(2, '0');
-    const mins = String(d.getMinutes()).padStart(2, '0');
-    return `${day}/${month}/${year} · ${hours}:${mins}`;
+    try {
+      const parts = new Intl.DateTimeFormat('es-AR', {
+        timeZone: 'America/Argentina/Buenos_Aires',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value || '00';
+      return `${get('day')}/${get('month')}/${get('year')} · ${get('hour')}:${get('minute')}`;
+    } catch {
+      const day = String(d.getDate()).padStart(2, '0');
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const year = d.getFullYear();
+      const hours = String(d.getHours()).padStart(2, '0');
+      const mins = String(d.getMinutes()).padStart(2, '0');
+      return `${day}/${month}/${year} · ${hours}:${mins}`;
+    }
   }, [rodeos, movimientosHacienda, ventas]);
 
   // Lista filtrable de movimientos reales (Tipo + Búsqueda + Rango de Fechas) con ordenamiento configurable
@@ -2024,7 +2038,7 @@ export default function RodeosCaravanasView({
     return () => {
       active = false;
     };
-  }, [notasRodeoModal]);
+  }, [notasRodeoModal?.id]);
 
   async function handleEjecutarMovPactadoDesdeRodeo(mov) {
     try {

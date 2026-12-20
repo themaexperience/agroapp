@@ -10,6 +10,7 @@ import {
 import { safeNum, safeDiv, resolveDolarVenta } from '../utils/valuationEngine.js';
 import { exportarReporteEjecutivoEcoPDF } from '../utils/pdfTheme.js';
 import FormattedNumberInput from './ui/FormattedNumberInput.jsx';
+import InfoTooltip from './InfoTooltip.jsx';
 
 const STORAGE_KEY = 'san_jose_escenarios_simulador_v1';
 
@@ -45,6 +46,7 @@ export default function SimuladorEscenariosPanel({
   const basePrecioKgArs = peActual.precioNetoKgArs || peActual.precioPromedioMagArsKg || 6774;
 
   const [monedaEstructura, setMonedaEstructura] = useState('ARS');
+  const [horizonteAnios, setHorizonteAnios] = useState(1); // 1 | 2 | 3 (por defecto 1 Año)
   const [estructuraArs, setEstructuraArs] = useState(baseGastoArs);
   const [ternerosGuardados, setTernerosGuardados] = useState(200);
   const [pesoMixKg, setPesoMixKg] = useState(basePesoKg);
@@ -158,18 +160,21 @@ export default function SimuladorEscenariosPanel({
     const anio1 = anios[0];
     const anio3 = anios[2];
 
-    const cajaLibreAcum3aArs = anios.reduce((acc, a) => acc + a.margenArs, 0);
-    const cajaLibreAcum3aUsd = anios.reduce((acc, a) => acc + a.margenUsd, 0);
-    const deltaStockCab = anio3.stockCierre - totalCabezasActivas;
+    const aniosVisibles = anios.slice(0, horizonteAnios);
+    const anioObjetivo = aniosVisibles[aniosVisibles.length - 1] || anios[0];
+
+    const cajaLibreAcumArs = aniosVisibles.reduce((acc, a) => acc + a.margenArs, 0);
+    const cajaLibreAcumUsd = aniosVisibles.reduce((acc, a) => acc + a.margenUsd, 0);
+    const deltaStockCab = anioObjetivo.stockCierre - totalCabezasActivas;
     const capitalizacionArs = Math.round(deltaStockCab * valorAnimalArs);
     const capitalizacionUsd = Math.round(safeDiv(capitalizacionArs, tc, 0));
 
-    const maxIngresoArs = Math.max(...anios.map((a) => Math.max(a.ingresoArs, estArs)), 1);
+    const maxIngresoArs = Math.max(...aniosVisibles.map((a) => Math.max(a.ingresoArs, estArs)), 1);
 
     const estadoCarga =
-      anio3.cargaCabHa > 1.15
+      anioObjetivo.cargaCabHa > 1.15
         ? { label: 'Sobrecarga', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
-        : anio3.cargaCabHa > 1.0
+        : anioObjetivo.cargaCabHa > 1.0
         ? { label: 'Ajustada', cls: 'bg-amber-50 text-amber-800 border-amber-200' }
         : { label: 'Óptima', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' };
 
@@ -179,11 +184,12 @@ export default function SimuladorEscenariosPanel({
       guardados,
       valorAnimalArs: Math.round(valorAnimalArs),
       sumaPct,
-      anios,
+      anios: aniosVisibles,
       anio1,
       anio3,
-      cajaLibreAcum3aArs,
-      cajaLibreAcum3aUsd,
+      anioObjetivo,
+      cajaLibreAcum3aArs: cajaLibreAcumArs,
+      cajaLibreAcum3aUsd: cajaLibreAcumUsd,
       deltaStockCab,
       capitalizacionArs,
       capitalizacionUsd,
@@ -200,6 +206,7 @@ export default function SimuladorEscenariosPanel({
     pctReinversion,
     pctReserva,
     pctRetiro,
+    horizonteAnios,
     tc,
     totalCabezasActivas,
     vacasActivas,
@@ -503,11 +510,39 @@ export default function SimuladorEscenariosPanel({
 
         {/* COLUMNA DERECHA (7 cols): Tablero Visual de Impacto (sin cajas anidadas) */}
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-6">
+          {/* Selector de Horizonte: 1 Año | 2 Años | 3 Años */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Horizonte de Proyección
+            </span>
+            <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              {[1, 2, 3].map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setHorizonteAnios(h)}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    horizonteAnios === h
+                      ? 'bg-emerald-800 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {h} {h === 1 ? 'Año' : 'Años'}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* 3 Big Numbers con divisores verticales */}
           <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
             <div className="pb-4 sm:pb-0 sm:pr-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Caja Libre 3 Años
+              <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <span>Caja Libre {horizonteAnios === 1 ? '1 Año' : `${horizonteAnios} Años`}</span>
+                <InfoTooltip
+                  title="Caja Libre"
+                  description="Efectivo sobrante tras gastos de estructura para reinversión, reserva o retiro."
+                  align="left"
+                />
               </div>
               <div
                 className={`text-xl sm:text-2xl font-black mt-1 tabular-nums tracking-tight ${
@@ -523,8 +558,13 @@ export default function SimuladorEscenariosPanel({
             </div>
 
             <div className="py-4 sm:py-0 sm:px-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Capitalización Hacienda
+              <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <span>Capitalización Hacienda</span>
+                <InfoTooltip
+                  title="Capitalización Hacienda"
+                  description="Valor estimado de las cabezas retenidas que incrementan el stock del rodeo."
+                  align="left"
+                />
               </div>
               <div className="text-xl sm:text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
                 {sim.deltaStockCab >= 0 ? '+' : ''}
@@ -540,17 +580,17 @@ export default function SimuladorEscenariosPanel({
             <div className="pt-4 sm:pt-0 sm:pl-4">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Carga Año 3
+                  Carga Año {horizonteAnios}
                 </span>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${sim.estadoCarga.cls}`}>
                   {sim.estadoCarga.label}
                 </span>
               </div>
               <div className="text-xl sm:text-2xl font-black text-slate-950 mt-1 tabular-nums tracking-tight">
-                {sim.anio3.cargaCabHa} <span className="text-xs font-bold text-slate-600">cab/ha</span>
+                {sim.anioObjetivo.cargaCabHa} <span className="text-xs font-bold text-slate-600">cab/ha</span>
               </div>
               <div className="text-xs font-semibold text-slate-600 mt-0.5 tabular-nums">
-                {sim.anio3.stockCierre.toLocaleString('es-AR')} cab. · {sim.anio3.vacasCierre} vientres
+                {sim.anioObjetivo.stockCierre.toLocaleString('es-AR')} cab. · {sim.anioObjetivo.vacasCierre} vientres
               </div>
             </div>
           </div>

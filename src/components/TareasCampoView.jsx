@@ -401,6 +401,7 @@ export default function TareasCampoView({
     return tareasUnificadas.filter((t) => {
       const est = getTareaEstado(t);
       if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
+      if (filterEstado === 'ACTIVAS' && est === 'completada') return false;
       if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
       if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
       if (filterTipoRegistro !== 'TODAS') {
@@ -408,7 +409,14 @@ export default function TareasCampoView({
         if (tipo_registro !== filterTipoRegistro) return false;
       }
       if (filterCategoria !== 'TODAS' && t.categoria !== filterCategoria) return false;
-      if (filterPrioridad !== 'TODAS' && t.prioridad !== filterPrioridad) return false;
+      if (filterPrioridad === 'URGENTE_O_ALTA') {
+        const hoyCheck = new Date().toISOString().slice(0, 10);
+        const esUrgenteOAlta = t.prioridad === 'Urgente' || t.prioridad === 'Alta';
+        const esVencida = Boolean(t.fecha_limite && t.fecha_limite <= hoyCheck);
+        if (!esUrgenteOAlta && !esVencida) return false;
+      } else if (filterPrioridad !== 'TODAS' && t.prioridad !== filterPrioridad) {
+        return false;
+      }
 
       if (filterHorizonte !== 'TODAS') {
         if (!t.fecha_limite) return false;
@@ -1254,6 +1262,24 @@ export default function TareasCampoView({
             ? String(b.condicion_corporal)
             : '';
           const movDet = b.movimiento_detectado && b.movimiento_detectado.descripcion ? b.movimiento_detectado : null;
+          const rawDiag = String(b.diagnostico_hallazgos || b.diagnostico || '').trim();
+          const numPasadas = Number(b.cabezas_pasadas) || 0;
+          const numPrenadas = Number(b.prenadas) || 0;
+          const numVacias = Number(b.vacias) || 0;
+          const metricParts = [];
+          if (numPasadas > 0) metricParts.push(`${numPasadas} pasadas`);
+          if (numPrenadas > 0) {
+            const pct = numPasadas > 0 ? ` (${Math.round((numPrenadas / numPasadas) * 100)}%)` : '';
+            metricParts.push(`${numPrenadas} preñadas${pct}`);
+          }
+          if (numVacias > 0) metricParts.push(`${numVacias} vacías`);
+          if (ccVal) metricParts.push(`CC ${ccVal}`);
+          const metricResumen = metricParts.length > 0 ? `Resultado: ${metricParts.join(' · ')}` : '';
+          const diagCompleto =
+            metricResumen && !rawDiag.toLowerCase().includes('preñad') && !rawDiag.toLowerCase().includes('vacía')
+              ? [metricResumen, rawDiag].filter(Boolean).join(' — ')
+              : rawDiag || metricResumen;
+
           return {
             _key: `vet-b-${Date.now()}-${idx}`,
             selected: true,
@@ -1262,11 +1288,11 @@ export default function TareasCampoView({
             rodeo_id: matched ? String(matched.id) : '',
             rodeo_nombre: matched ? matched.nombre : rName,
             tipo_labor: b.tipo_labor || 'Ecografía / Tacto',
-            cabezas_pasadas: Number(b.cabezas_pasadas) || 0,
-            prenadas: Number(b.prenadas) || 0,
-            vacias: Number(b.vacias) || 0,
+            cabezas_pasadas: numPasadas,
+            prenadas: numPrenadas,
+            vacias: numVacias,
             condicion_corporal: ccVal,
-            diagnostico: b.diagnostico_hallazgos || b.diagnostico || '',
+            diagnostico: diagCompleto,
             tratamiento_indicado: b.tratamiento_indicado || '',
             medicamentos_usados: b.medicamentos_usados || '',
             recomendaciones: b.recomendaciones_personal || b.recomendaciones || '',
@@ -2219,11 +2245,16 @@ export default function TareasCampoView({
             <button
               type="button"
               onClick={() => {
-                setFilterEstado('PENDIENTES');
-                setFilterPrioridad(filterPrioridad === 'Urgente' ? 'TODAS' : 'Urgente');
+                if (filterPrioridad === 'URGENTE_O_ALTA') {
+                  setFilterPrioridad('TODAS');
+                  setFilterEstado('PENDIENTES');
+                } else {
+                  setFilterEstado('ACTIVAS');
+                  setFilterPrioridad('URGENTE_O_ALTA');
+                }
               }}
               className={`bg-white rounded-2xl p-4 sm:p-5 border text-left transition cursor-pointer flex items-center justify-between ${
-                filterPrioridad === 'Urgente'
+                filterPrioridad === 'URGENTE_O_ALTA'
                   ? 'ring-2 ring-emerald-700 border-emerald-700'
                   : 'border-slate-200/90 hover:border-slate-300'
               }`}

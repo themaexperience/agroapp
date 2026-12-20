@@ -7789,7 +7789,7 @@ async function handleSaveSidePanel(e) {
               title="Activar o desactivar nombres de marcadores"
             >
               <Tags className="w-3.5 h-3.5" />
-              <span>{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres ON' : 'Nombres OFF'}</span>
+              <span>{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres: ON' : 'Nombres: OFF'}</span>
             </button>
 
             {/* Botón de Ampliar Mapa / Pantalla Completa */}
@@ -9028,7 +9028,7 @@ async function handleSaveSidePanel(e) {
                     }
                   >
                     <Tags className={`w-3.5 h-3.5 ${Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'text-sky-400' : 'text-slate-500'}`} />
-                    <span className="hidden sm:inline">{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres ON' : 'Nombres OFF'}</span>
+                    <span className="hidden sm:inline">{Boolean(layersVisible.etiquetas_marcadores ?? true) ? 'Nombres: ON' : 'Nombres: OFF'}</span>
                   </button>
 
                   {/* Selector de Satélite */}

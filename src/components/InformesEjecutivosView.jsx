@@ -2144,8 +2144,8 @@ Datos en vivo de San José:
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 <span>
                   {dinamicaStockData.deltaReal >= 0
-                    ? `Crecimiento vegetativo favorable: el rodeo incrementó ${dinamicaStockData.deltaReal} cabezas netas en este período.`
-                    : `Ajuste o extracción de hacienda: el rodeo redujo ${Math.abs(dinamicaStockData.deltaReal)} cabezas netas en este período.`}
+                    ? `Variación neta del rodeo: +${dinamicaStockData.deltaReal} cabezas en el período.`
+                    : `Variación neta del rodeo: ${dinamicaStockData.deltaReal} cabezas en el período.`}
                 </span>
               </div>
               <span className="text-slate-400 text-[11px]">

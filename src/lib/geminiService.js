@@ -4909,7 +4909,7 @@ Devolvé ÚNICAMENTE un objeto JSON válido con esta estructura:
       "prenadas": 0,
       "vacias": 0,
       "condicion_corporal": null,
-      "diagnostico_hallazgos": "Hallazgos clínicos o resultado de tacto/ecografía",
+      "diagnostico_hallazgos": "Incluir SIEMPRE los números y resultados (total pasadas, preñadas con %, vacías/venta, CC) además de los hallazgos clínicos",
       "tratamiento_indicado": "Tratamiento o protocolo si aplica",
       "medicamentos_usados": "Productos usados si aplica",
       "recomendaciones_personal": "Indicaciones claras para el personal de campo",
