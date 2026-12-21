@@ -1488,34 +1488,284 @@ Datos en vivo de San José:
               type="button"
               onClick={() => {
                 if (activeSubTab === 'dinamica_stock') {
-                  exportarReporteEjecutivoEcoPDF({
-                    title: 'REPORTE EJECUTIVO — DINÁMICA DE STOCK Y MOVIMIENTOS',
-                    periodoLabel: rangoStock.label,
-                    fechaOperacion,
-                    notify,
-                    kpis: [
-                      { label: 'Stock Actual', value: `${totalCabezasActuales.toLocaleString('es-AR')} cab.` },
-                      { label: 'Nacimientos / Altas', value: `+${dinamicaStockData.totalAltas}`, sub: `${dinamicaStockData.totalNacimientos} nacimientos` },
-                      { label: 'Bajas / Mortandad', value: `-${dinamicaStockData.totalBajas}` },
-                      { label: 'Ventas / Salidas', value: `-${dinamicaStockData.totalVentas}` },
-                    ],
-                    columns: [
-                      { header: 'Fecha', key: 'fecha', width: 24 },
-                      { header: 'Tipo', key: 'tipo', width: 32 },
-                      { header: 'Rodeo', key: 'rodeo', width: 42 },
-                      { header: 'Categoría', key: 'categoria', width: 30 },
-                      { header: 'Cab.', key: 'cabezas', width: 16, align: 'right' },
-                      { header: 'Detalle', key: 'detalle', width: 38 },
-                    ],
-                    rows: (dinamicaStockData.movimientos || []).slice(0, 80).map((m) => ({
-                      fecha: formatFechaAR(m.fecha || m.fecha_movimiento || m.created_at),
-                      tipo: m.tipo_movimiento || '-',
-                      rodeo: m.rodeo_nombre || 'Sin asignar',
-                      categoria: m.categoria_afectada || 'General',
-                      cabezas: String(m.cantidad_cabezas || 0),
-                      detalle: m.motivo_observaciones || m.observaciones || '-',
-                    })),
-                  });
+                  try {
+                    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                    const pageW = doc.internal.pageSize.getWidth();
+                    const pageH = doc.internal.pageSize.getHeight();
+                    const m = 14;
+                    const contentW = pageW - m * 2;
+                    let y = 14;
+
+                    // Encabezado Institucional
+                    doc.setFillColor(20, 83, 45);
+                    doc.rect(m, y, contentW, 1.4, 'F');
+                    y += 5;
+
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(8);
+                    doc.setTextColor(20, 83, 45);
+                    doc.text('ESTABLECIMIENTO SAN JOSÉ · AGROGANADERA RINCÓN DEL SUR S.A.', m, y);
+
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(100, 116, 139);
+                    doc.text(
+                      `Emitido: ${formatFechaAR(fechaOperacion || new Date().toISOString().slice(0, 10))}`,
+                      pageW - m,
+                      y,
+                      { align: 'right' }
+                    );
+
+                    y += 5.5;
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(12.5);
+                    doc.setTextColor(15, 23, 42);
+                    doc.text('REPORTE EJECUTIVO — DINÁMICA DE STOCK Y MOVIMIENTOS', m, y);
+
+                    y += 4.5;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(8.5);
+                    doc.setTextColor(71, 85, 105);
+                    doc.text(`Período analizado: ${rangoStock.label || 'Últimos 30 días'}`, m, y);
+
+                    y += 3;
+                    doc.setDrawColor(20, 83, 45);
+                    doc.setLineWidth(0.5);
+                    doc.line(m, y, pageW - m, y);
+                    y += 5;
+
+                    // 4 Tarjetas KPI alineadas al ancho útil exacto: (contentW - 3 * gap) / 4
+                    const kpiGap = 3.5;
+                    const kpiW = (contentW - kpiGap * 3) / 4;
+                    const kpiH = 17;
+                    const kpiList = [
+                      {
+                        label: 'STOCK ACTUAL',
+                        value: `${totalCabezasActuales.toLocaleString('es-AR')} cab.`,
+                        sub: `${(rodeos || []).length} rodeos activos`,
+                        accent: [20, 83, 45],
+                      },
+                      {
+                        label: 'NACIMIENTOS / ALTAS',
+                        value: `+${(dinamicaStockData.totalAltas || 0).toLocaleString('es-AR')}`,
+                        sub: `${dinamicaStockData.totalNacimientos || 0} nacimientos`,
+                        accent: [5, 150, 105],
+                      },
+                      {
+                        label: 'BAJAS / MORTANDAD',
+                        value: `-${(dinamicaStockData.totalBajas || 0).toLocaleString('es-AR')}`,
+                        sub: 'Bajas en el período',
+                        accent: [185, 28, 28],
+                      },
+                      {
+                        label: 'VENTAS / SALIDAS',
+                        value: `-${(dinamicaStockData.totalVentas || 0).toLocaleString('es-AR')}`,
+                        sub: 'Salidas comerciales',
+                        accent: [3, 105, 161],
+                      },
+                    ];
+
+                    kpiList.forEach((k, idx) => {
+                      const kx = m + idx * (kpiW + kpiGap);
+                      doc.setFillColor(248, 250, 252);
+                      doc.setDrawColor(203, 213, 225);
+                      doc.setLineWidth(0.25);
+                      doc.roundedRect(kx, y, kpiW, kpiH, 2, 2, 'FD');
+
+                      doc.setFont('helvetica', 'bold');
+                      doc.setFontSize(6.5);
+                      doc.setTextColor(100, 116, 139);
+                      doc.text(k.label, kx + 3, y + 4.8);
+
+                      doc.setFont('helvetica', 'bold');
+                      doc.setFontSize(11);
+                      doc.setTextColor(k.accent[0], k.accent[1], k.accent[2]);
+                      doc.text(k.value, kx + 3, y + 10.8);
+
+                      doc.setFont('helvetica', 'normal');
+                      doc.setFontSize(6.5);
+                      doc.setTextColor(100, 116, 139);
+                      doc.text(k.sub, kx + 3, y + 14.8);
+                    });
+                    y += kpiH + 7;
+
+                    // Helper de salto de página
+                    const ensureSpace = (needed) => {
+                      if (y + needed > pageH - 18) {
+                        doc.addPage();
+                        y = 16;
+                      }
+                    };
+
+                    // SECCIÓN 1: RESUMEN DE MOVIMIENTOS DEL PERÍODO
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(9.5);
+                    doc.setTextColor(15, 23, 42);
+                    doc.text('1. RESUMEN DE MOVIMIENTOS DEL PERÍODO', m, y);
+                    y += 3.5;
+
+                    const movs = (dinamicaStockData.movimientos || []).slice(0, 60);
+                    if (movs.length === 0) {
+                      doc.setFillColor(248, 250, 252);
+                      doc.setDrawColor(226, 232, 240);
+                      doc.roundedRect(m, y, contentW, 10, 1.5, 1.5, 'FD');
+                      doc.setFont('helvetica', 'italic');
+                      doc.setFontSize(8);
+                      doc.setTextColor(100, 116, 139);
+                      doc.text(
+                        `Sin movimientos registrados en el período (${rangoStock.label || 'Últimos 30 días'}).`,
+                        m + 4,
+                        y + 6.3
+                      );
+                      y += 14;
+                    } else {
+                      // Cabecera tabla movimientos
+                      doc.setFillColor(15, 23, 42);
+                      doc.rect(m, y, contentW, 6.5, 'F');
+                      doc.setFont('helvetica', 'bold');
+                      doc.setFontSize(7);
+                      doc.setTextColor(255, 255, 255);
+                      doc.text('FECHA', m + 2, y + 4.4);
+                      doc.text('TIPO', m + 24, y + 4.4);
+                      doc.text('RODEO', m + 58, y + 4.4);
+                      doc.text('CANT.', m + 105, y + 4.4, { align: 'right' });
+                      doc.text('DETALLE / MOTIVO', m + 110, y + 4.4);
+                      y += 6.5;
+
+                      movs.forEach((mv, i) => {
+                        ensureSpace(7);
+                        if (i % 2 === 0) {
+                          doc.setFillColor(248, 250, 252);
+                          doc.rect(m, y, contentW, 6.2, 'F');
+                        }
+                        doc.setDrawColor(226, 232, 240);
+                        doc.line(m, y + 6.2, pageW - m, y + 6.2);
+
+                        doc.setFont('helvetica', 'normal');
+                        doc.setFontSize(7.2);
+                        doc.setTextColor(15, 23, 42);
+                        doc.text(formatFechaAR(mv.fecha || mv.fecha_movimiento || mv.created_at), m + 2, y + 4.3);
+                        doc.text(String(mv.tipo_movimiento || '-').slice(0, 20), m + 24, y + 4.3);
+                        doc.setFont('helvetica', 'bold');
+                        doc.text(String(mv.rodeo_nombre || 'Sin asignar').slice(0, 22), m + 58, y + 4.3);
+                        doc.text(String(mv.cantidad_cabezas || 0), m + 105, y + 4.3, { align: 'right' });
+                        doc.setFont('helvetica', 'normal');
+                        doc.setTextColor(71, 85, 105);
+                        doc.text(
+                          String(mv.motivo_observaciones || mv.observaciones || '-').slice(0, 46),
+                          m + 110,
+                          y + 4.3
+                        );
+                        y += 6.2;
+                      });
+                      y += 6;
+                    }
+
+                    // SECCIÓN 2: STOCK ACTUAL POR RODEO
+                    ensureSpace(24);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(9.5);
+                    doc.setTextColor(15, 23, 42);
+                    doc.text('2. STOCK ACTUAL POR RODEO', m, y);
+                    y += 3.5;
+
+                    doc.setFillColor(15, 23, 42);
+                    doc.rect(m, y, contentW, 6.5, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(7);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text('RODEO', m + 2, y + 4.4);
+                    doc.text('POTRERO', m + 56, y + 4.4);
+                    doc.text('VACAS', m + 106, y + 4.4, { align: 'right' });
+                    doc.text('TERNEROS', m + 130, y + 4.4, { align: 'right' });
+                    doc.text('TOROS / VAQ.', m + 158, y + 4.4, { align: 'right' });
+                    doc.text('TOTAL', pageW - m - 2, y + 4.4, { align: 'right' });
+                    y += 6.5;
+
+                    let sumVacas = 0;
+                    let sumTerneros = 0;
+                    let sumToros = 0;
+                    let sumVaq = 0;
+                    let sumTotal = 0;
+
+                    (rodeos || []).forEach((r, i) => {
+                      ensureSpace(7);
+                      const vac = Number(r.vacas || 0) + Number(r.vacas_cut || 0);
+                      const tern = Number(r.terneros || 0);
+                      const tor = Number(r.toros_padres || 0) + Number(r.toritos || 0);
+                      const vaq = Number(r.vaquillonas_reposicion || 0);
+                      const tot = vac + tern + tor + vaq + Number(r.novillos || 0);
+                      sumVacas += vac;
+                      sumTerneros += tern;
+                      sumToros += tor;
+                      sumVaq += vaq;
+                      sumTotal += tot;
+
+                      if (i % 2 === 0) {
+                        doc.setFillColor(248, 250, 252);
+                        doc.rect(m, y, contentW, 6.2, 'F');
+                      }
+                      doc.setDrawColor(226, 232, 240);
+                      doc.line(m, y + 6.2, pageW - m, y + 6.2);
+
+                      doc.setFont('helvetica', 'bold');
+                      doc.setFontSize(7.2);
+                      doc.setTextColor(15, 23, 42);
+                      doc.text(String(r.nombre || '-').slice(0, 28), m + 2, y + 4.3);
+
+                      doc.setFont('helvetica', 'normal');
+                      doc.setTextColor(71, 85, 105);
+                      const potLbl = r.potrero_numero != null ? `P#${r.potrero_numero}` : 'Sin potrero';
+                      doc.text(potLbl, m + 56, y + 4.3);
+
+                      doc.setTextColor(15, 23, 42);
+                      doc.text(String(vac), m + 106, y + 4.3, { align: 'right' });
+                      doc.text(String(tern), m + 130, y + 4.3, { align: 'right' });
+                      const tvParts = [];
+                      if (tor > 0) tvParts.push(`${tor}T`);
+                      if (vaq > 0) tvParts.push(`${vaq}V`);
+                      doc.text(tvParts.length ? tvParts.join(' · ') : '-', m + 158, y + 4.3, { align: 'right' });
+
+                      doc.setFont('helvetica', 'bold');
+                      doc.text(tot.toLocaleString('es-AR'), pageW - m - 2, y + 4.3, { align: 'right' });
+                      y += 6.2;
+                    });
+
+                    // Fila TOTAL OFICIAL
+                    ensureSpace(9);
+                    doc.setFillColor(20, 83, 45);
+                    doc.rect(m, y, contentW, 7, 'F');
+                    doc.setFont('helvetica', 'bold');
+                    doc.setFontSize(7.5);
+                    doc.setTextColor(255, 255, 255);
+                    doc.text(`TOTAL OFICIAL (${(rodeos || []).length} RODEOS)`, m + 2, y + 4.8);
+                    doc.text(sumVacas.toLocaleString('es-AR'), m + 106, y + 4.8, { align: 'right' });
+                    doc.text(sumTerneros.toLocaleString('es-AR'), m + 130, y + 4.8, { align: 'right' });
+                    doc.text(`${sumToros}T · ${sumVaq}V`, m + 158, y + 4.8, { align: 'right' });
+                    doc.text(`${sumTotal.toLocaleString('es-AR')} cab.`, pageW - m - 2, y + 4.8, { align: 'right' });
+
+                    // Pie de página en todas las hojas
+                    const totalPages = doc.internal.getNumberOfPages();
+                    for (let p = 1; p <= totalPages; p += 1) {
+                      doc.setPage(p);
+                      doc.setDrawColor(226, 232, 240);
+                      doc.line(m, pageH - 12, pageW - m, pageH - 12);
+                      doc.setFont('helvetica', 'normal');
+                      doc.setFontSize(7);
+                      doc.setTextColor(100, 116, 139);
+                      doc.text(
+                        `Establecimiento San José · Agroganadera Rincón del Sur S.A. · Hoja ${p} de ${totalPages}`,
+                        pageW / 2,
+                        pageH - 7.5,
+                        { align: 'center' }
+                      );
+                    }
+
+                    doc.save(`Reporte_Dinamica_Stock_SanJose_${fechaOperacion || new Date().toISOString().slice(0, 10)}.pdf`);
+                    notify?.('Reporte Ejecutivo de Dinámica de Stock (PDF) generado con éxito.', 'success');
+                  } catch (err) {
+                    notify?.(`Error al generar PDF de Dinámica de Stock: ${err.message}`, 'error');
+                  }
                 } else {
                   const rangoLbl =
                     fechaDesdeInformes || fechaHastaInformes
