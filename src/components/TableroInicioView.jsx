@@ -968,6 +968,15 @@ export default function TableroInicioView({
   const [quickViewTarea, setQuickViewTarea] = useState(null);
   const [showAvisosPopover, setShowAvisosPopover] = useState(false);
 
+  useEffect(() => {
+    if (!showAvisosPopover) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowAvisosPopover(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAvisosPopover]);
+
   // Decisiones & Ventanas Críticas (Envejecimiento <= 5 días o vencidas desde Gestión & Decisiones)
   const decisionesCriticas = useMemo(() => {
     return (tareas || [])
@@ -1068,7 +1077,7 @@ export default function TableroInicioView({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowAvisosPopover(false)}
                 />
-                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 w-80 sm:w-96 max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-96 max-w-[92vw] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
                       🔔 Avisos & Decisiones Activas
