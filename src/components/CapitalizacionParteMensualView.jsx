@@ -410,10 +410,11 @@ export default function CapitalizacionParteMensualView({
       const cardBg = [248, 250, 252];
       const cardBorder = [226, 232, 240];
 
-      const ensureSpace = (needed = 16) => {
-        if (y + needed > 280) {
+      const pageH = doc.internal.pageSize.getHeight();
+      const ensureSpace = (needed = 14) => {
+        if (y + needed > pageH - 16) {
           doc.addPage();
-          y = 18;
+          y = 16;
         }
       };
 
@@ -450,15 +451,15 @@ export default function CapitalizacionParteMensualView({
       doc.text(`Emitido: ${formatFechaAR(todayIso)}`, 196, 16.5, { align: 'right' });
 
       // SECCIÓN 1: TARJETAS MÉTRICAS DE CAPITALIZACIÓN
-      let y = 29;
+      let y = 26.5;
       doc.setTextColor(...dark);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.5);
       doc.text('1. CAPITALIZACION FORRAJERA Y PRODUCTIVA', 14, y);
-      y += 4;
+      y += 3.5;
 
       const cardW = 58;
-      const cardH = 24;
+      const cardH = 21;
       drawMetricCard(
         14,
         y,
@@ -524,50 +525,50 @@ export default function CapitalizacionParteMensualView({
         `${bloque2.pctRotacion}%`,
         `${bloque2.rodeosEnMeta} de ${bloque2.rodeosEnPotrero} rodeos en meta`
       );
-      y += cardH + 8;
+      y += cardH + 5.5;
 
       // BLOQUE DE OBRAS E INFRAESTRUCTURA EN CURSO / FINALIZADAS
       if (bloque2.obrasProyectos && bloque2.obrasProyectos.length > 0) {
-        ensureSpace(22);
+        ensureSpace(20);
         doc.setFillColor(241, 245, 249);
-        doc.rect(14, y - 4, 182, 6.5, 'F');
+        doc.rect(14, y - 3.8, 182, 5.8, 'F');
         doc.setTextColor(...primary);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
-        doc.text(`OBRAS E INFRAESTRUCTURA (${bloque2.obrasProyectos.length})`, 16, y + 0.5);
-        y += 6.5;
+        doc.setFontSize(9);
+        doc.text(`OBRAS E INFRAESTRUCTURA (${bloque2.obrasProyectos.length})`, 16, y + 0.3);
+        y += 5.5;
 
         bloque2.obrasProyectos.forEach((ob) => {
-          ensureSpace(11);
+          ensureSpace(9);
           doc.setTextColor(...dark);
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(8.8);
+          doc.setFontSize(8.4);
           const avanceTxt =
             ob.meta > 0
               ? ` [${ob.estadoLabel} · ${ob.avance.toLocaleString('es-AR')}/${ob.meta.toLocaleString('es-AR')} ${ob.unidad}]`
               : ` [${ob.estadoLabel}]`;
           doc.text(`· ${ob.titulo}${avanceTxt}`, 16, y);
-          y += 4.3;
+          y += 4;
           if (ob.detalle) {
             doc.setTextColor(...muted);
             doc.setFont('helvetica', 'normal');
-            doc.setFontSize(7.8);
+            doc.setFontSize(7.6);
             const dLines = doc.splitTextToSize(ob.detalle, 176);
             doc.text(dLines.slice(0, 2), 19, y);
-            y += dLines.slice(0, 2).length * 3.8;
+            y += dLines.slice(0, 2).length * 3.5;
           }
-          y += 1.2;
+          y += 0.8;
         });
-        y += 3;
+        y += 2;
       }
 
       // SECCIÓN 3: LOGROS Y ACTIVIDADES CERRADAS EN EL MES
       ensureSpace(16);
       doc.setTextColor(...dark);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.5);
       doc.text('3. LOGROS Y ACTIVIDADES CERRADAS EN EL MES', 14, y);
-      y += 6;
+      y += 5;
 
       const secciones = [
         { title: 'Infraestructura & Mantenimiento', items: bloque2.logros.infraestructura },
@@ -578,24 +579,24 @@ export default function CapitalizacionParteMensualView({
       ];
 
       secciones.forEach((sec) => {
-        ensureSpace(16);
+        ensureSpace(14);
         doc.setFillColor(241, 245, 249);
-        doc.rect(14, y - 4, 182, 6, 'F');
+        doc.rect(14, y - 3.6, 182, 5.5, 'F');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9);
+        doc.setFontSize(8.6);
         doc.setTextColor(...primary);
-        doc.text(`${sec.title} (${sec.items.length})`, 16, y + 0.2);
-        y += 6;
+        doc.text(`${sec.title} (${sec.items.length})`, 16, y + 0.1);
+        y += 5;
 
         if (sec.items.length === 0) {
           doc.setFont('helvetica', 'italic');
-          doc.setFontSize(8);
+          doc.setFontSize(7.8);
           doc.setTextColor(...muted);
           doc.text('Sin registros cerrados en este periodo.', 18, y);
-          y += 5;
+          y += 4.5;
         } else {
           sec.items.forEach((it) => {
-            ensureSpace(10);
+            ensureSpace(8);
             const isObj = it && typeof it === 'object';
             const tit = isObj ? it.titulo : String(it);
             const det = isObj ? it.detalle : '';

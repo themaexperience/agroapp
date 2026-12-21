@@ -33,6 +33,37 @@ export {
 let cachedLogoDataUrl = null;
 let loadingPromise = null;
 
+export function ensurePdfSpace(doc, y, neededHeight = 16, bottomMargin = 16, topMargin = 16) {
+  const pageH = doc.internal.pageSize.getHeight();
+  if (y + neededHeight > pageH - bottomMargin) {
+    doc.addPage();
+    return topMargin;
+  }
+  return y;
+}
+
+export function stampPdfPageFooters(doc, options = {}) {
+  const {
+    leftText = 'Establecimiento San José · Agroganadera Rincón del Sur S.A.',
+    margin = 14,
+  } = options || {};
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i += 1) {
+    doc.setPage(i);
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(margin, pageH - 12, pageW - margin, pageH - 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`${leftText} · Hoja ${i} de ${totalPages}`, pageW / 2, pageH - 7.5, {
+      align: 'center',
+    });
+  }
+}
+
 export function getSanJoseLogoDataUrl() {
   if (cachedLogoDataUrl) return Promise.resolve(cachedLogoDataUrl);
   if (loadingPromise) return loadingPromise;
