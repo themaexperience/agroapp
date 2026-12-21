@@ -18,10 +18,89 @@ import {
 import { getGeminiAuthHeaders } from '../services/geminiService.js';
 
 const CHIPS_CONSULTAS = [
-  '🌱 Resumen de siembras y ventanas',
-  '🐄 Vencimientos sanitarios próximos',
-  '📋 Pendientes de la semana',
+  '📊 Resumen del mes',
+  '💰 ¿Cómo vamos de gastos?',
+  '📅 Tareas clave y calendario',
+  '🐂 Balance de stock y hacienda',
 ];
+
+function KpiBlockRenderer({ rawJson }) {
+  try {
+    const parsed = JSON.parse(rawJson);
+    const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items : [];
+    if (items.length === 0) return null;
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 my-2">
+        {items.slice(0, 6).map((it, idx) => (
+          <div
+            key={idx}
+            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col justify-between"
+          >
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
+              {String(it.label || it.titulo || '')}
+            </span>
+            <span className="text-sm font-black text-slate-950 tabular-nums mt-1 leading-tight">
+              {String(it.value ?? it.valor ?? '')}
+            </span>
+            {(it.sub || it.detalle) && (
+              <span className="text-[10px] text-emerald-700 font-semibold mt-0.5 truncate">
+                {String(it.sub || it.detalle)}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  } catch {
+    return null;
+  }
+}
+
+function ChartBlockRenderer({ rawJson }) {
+  try {
+    const parsed = JSON.parse(rawJson);
+    const data = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
+    if (data.length === 0) return null;
+    const maxVal = Math.max(...data.map((d) => Math.abs(Number(d.value ?? d.valor) || 0)), 1);
+    const unit = parsed?.unit ? ` ${parsed.unit}` : '';
+    const title = parsed?.title || '';
+    const barColors = ['bg-emerald-700', 'bg-teal-600', 'bg-sky-600', 'bg-amber-500', 'bg-slate-600'];
+    return (
+      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 my-2 space-y-2">
+        {title && (
+          <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600">
+            {title}
+          </div>
+        )}
+        <div className="space-y-1.5">
+          {data.slice(0, 8).map((d, idx) => {
+            const val = Number(d.value ?? d.valor) || 0;
+            const pct = Math.max(2, Math.min(100, Math.round((Math.abs(val) / maxVal) * 100)));
+            const label = String(d.label || d.nombre || `Ítem ${idx + 1}`);
+            return (
+              <div key={idx} className="space-y-0.5" title={`${label}: ${val.toLocaleString('es-AR')}${unit}`}>
+                <div className="flex items-center justify-between text-[11px] gap-2">
+                  <span className="font-semibold text-slate-700 truncate">{label}</span>
+                  <span className="font-black text-slate-900 tabular-nums shrink-0">
+                    {val.toLocaleString('es-AR')}{unit}
+                  </span>
+                </div>
+                <div className="h-2 w-full bg-slate-200/80 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${barColors[idx % barColors.length]}`}
+                    style={{ width: `${val === 0 ? 0 : pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  } catch {
+    return null;
+  }
+}
 
 function renderInlineMarkdown(text = '') {
   const parts = [];
@@ -56,55 +135,79 @@ function renderInlineMarkdown(text = '') {
 }
 
 function renderCopilotMarkdown(rawText = '') {
-  const lines = String(rawText || '').split(/\r?\n/);
-  const blocks = [];
-  let listItems = [];
-  let blockKey = 0;
-
-  const flushList = () => {
-    if (listItems.length === 0) return;
-    blocks.push(
-      <ul key={`ul-${blockKey++}`} className="list-disc pl-5 space-y-1.5 text-slate-700">
-        {listItems.map((li, i) => (
-          <li key={i} className="leading-relaxed">
-            {renderInlineMarkdown(li)}
-          </li>
-        ))}
-      </ul>
-    );
-    listItems = [];
-  };
-
-  lines.forEach((rawLine) => {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      flushList();
-      return;
+  // Separar bloques especiales ```kpi y ```chart antes de parsear markdown
+  const segments = [];
+  const fenceRegex = /```(kpi|chart)\s*\r?\n([\s\S]*?)```/gi;
+  let lastIdx = 0;
+  let fm;
+  while ((fm = fenceRegex.exec(String(rawText || ''))) !== null) {
+    if (fm.index > lastIdx) {
+      segments.push({ type: 'md', content: rawText.slice(lastIdx, fm.index) });
     }
-    if (/^#{1,3}\s+/.test(trimmed)) {
-      flushList();
-      const heading = trimmed.replace(/^#{1,3}\s+/, '');
-      blocks.push(
-        <h4 key={`h-${blockKey++}`} className="font-bold text-slate-950 text-sm pt-1">
-          {renderInlineMarkdown(heading)}
-        </h4>
-      );
-      return;
-    }
-    if (/^([-*•])\s+/.test(trimmed)) {
-      listItems.push(trimmed.replace(/^([-*•])\s+/, ''));
-      return;
-    }
-    flushList();
-    blocks.push(
-      <p key={`p-${blockKey++}`} className="leading-relaxed text-slate-700">
-        {renderInlineMarkdown(trimmed)}
-      </p>
-    );
-  });
-  flushList();
+    segments.push({ type: fm[1].toLowerCase(), content: fm[2].trim() });
+    lastIdx = fm.index + fm[0].length;
+  }
+  if (lastIdx < String(rawText || '').length) {
+    segments.push({ type: 'md', content: String(rawText || '').slice(lastIdx) });
+  }
 
-  return <div className="space-y-2">{blocks}</div>;
+  return (
+    <div className="space-y-2">
+      {segments.map((seg, sIdx) => {
+        if (seg.type === 'kpi') return <KpiBlockRenderer key={`seg-${sIdx}`} rawJson={seg.content} />;
+        if (seg.type === 'chart') return <ChartBlockRenderer key={`seg-${sIdx}`} rawJson={seg.content} />;
+
+        const lines = String(seg.content || '').split(/\r?\n/);
+        const blocks = [];
+        let listItems = [];
+        let blockKey = 0;
+
+        const flushList = () => {
+          if (listItems.length === 0) return;
+          blocks.push(
+            <ul key={`ul-${blockKey++}`} className="list-disc pl-5 space-y-1 text-slate-700">
+              {listItems.map((li, i) => (
+                <li key={i} className="leading-relaxed">
+                  {renderInlineMarkdown(li)}
+                </li>
+              ))}
+            </ul>
+          );
+          listItems = [];
+        };
+
+        lines.forEach((rawLine) => {
+          const trimmed = rawLine.trim();
+          if (!trimmed) {
+            flushList();
+            return;
+          }
+          if (/^#{1,3}\s+/.test(trimmed)) {
+            flushList();
+            const heading = trimmed.replace(/^#{1,3}\s+/, '');
+            blocks.push(
+              <h4 key={`h-${blockKey++}`} className="font-bold text-slate-950 text-sm pt-1">
+                {renderInlineMarkdown(heading)}
+              </h4>
+            );
+            return;
+          }
+          if (/^([-*•])\s+/.test(trimmed)) {
+            listItems.push(trimmed.replace(/^([-*•])\s+/, ''));
+            return;
+          }
+          flushList();
+          blocks.push(
+            <p key={`p-${blockKey++}`} className="leading-relaxed text-slate-700">
+              {renderInlineMarkdown(trimmed)}
+            </p>
+          );
+        });
+        flushList();
+        return <div key={`seg-${sIdx}`} className="space-y-1.5">{blocks}</div>;
+      })}
+    </div>
+  );
 }
 
 function calcHeads(r) {
@@ -131,7 +234,9 @@ export default function CopilotoSanJose({
   dolarRef = 1600,
   fechaOperacion = '',
   appMode = 'admin',
+  activeTabLabel = 'Inicio',
   isOpen = false,
+  onOpen,
   onClose,
 }) {
   const open = Boolean(isOpen);
@@ -339,9 +444,14 @@ export default function CopilotoSanJose({
     setLoading(true);
 
     try {
-      const systemPrompt = `Sos el Copiloto Técnico-Ganadero de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
-Respondé siempre en español rioplatense claro, conciso, directo y con listas con viñetas cuando ayude.
-PROHIBIDO usar LaTeX ni inventar datos. Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
+      const systemPrompt = `Sos el Copiloto Técnico-Ganadero v2 de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
+Vista actual del usuario: ${activeTabLabel}.
+Respondé en español rioplatense, claro, directo y sin relleno corporativo.
+Cuando la pregunta involucre números, gastos, comparativas o stock:
+1. Empezá con 1–2 frases claras de conclusión.
+2. Incluí un bloque \`\`\`kpi con un array JSON de 2 a 3 objetos {"label":"...","value":"...","sub":"..."} y/o un bloque \`\`\`chart con JSON {"title":"...","unit":"...","data":[{"label":"...","value":123}]}.
+3. Cerrá con 1 sugerencia concreta y práctica.
+REGLA ESTRICTA: NO inventes datos, NO uses LaTeX y NO dispares alertas críticas de potreros sobrecargados si el usuario no pregunta por rotación. Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
 
 ${liveSnapshot}`;
 
@@ -397,14 +507,29 @@ ${liveSnapshot}`;
     }
   }
 
-  if (!open) return null;
+  if (!open) {
+    if (typeof onOpen !== 'function') return null;
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label="Abrir Copiloto IA"
+        title="Copiloto San José · v2"
+        className="fixed bottom-5 right-5 z-50 print:hidden bg-gradient-to-r from-emerald-950 via-emerald-900 to-teal-900 text-white border border-emerald-500/30 shadow-xl hover:scale-[1.03] active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer w-12 h-12 rounded-full md:w-auto md:h-auto md:px-4 md:py-2.5"
+      >
+        <Sparkles className="w-4 h-4 text-emerald-300 shrink-0" />
+        <span className="hidden md:inline text-xs font-extrabold tracking-tight">Copiloto</span>
+        <span className="hidden md:inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+      </button>
+    );
+  }
 
   return (
     <div
       className={
         fullscreen
-          ? 'fixed inset-0 w-screen h-[100dvh] z-50 print:hidden bg-white flex flex-col'
-          : 'fixed inset-x-0 bottom-0 h-[85dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[400px] sm:h-[560px] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden'
+          ? 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[680px] sm:h-[680px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
+          : 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[440px] sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
       }
     >
           {/* Cabecera */}
@@ -414,7 +539,12 @@ ${liveSnapshot}`;
                 <Sparkles className="w-4 h-4 text-emerald-300" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-black truncate">Copiloto Estancia San José</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-black truncate">Copiloto San José · v2</span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[9.5px] font-bold text-emerald-200 shrink-0">
+                    En: {activeTabLabel}
+                  </span>
+                </div>
                 <div className="text-[10px] text-emerald-300/90 truncate">
                   Conectado en vivo · {isProduccion ? 'Modo Producción' : 'Modo Admin'}
                 </div>

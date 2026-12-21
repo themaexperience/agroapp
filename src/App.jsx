@@ -2958,7 +2958,11 @@ export default function App() {
       {/* COPILOTO IA GLOBAL (DISPARADO DESDE EL SIDEBAR, SIN BOTÓN FLOTANTE INFERIOR DERECHO) */}
       <CopilotoSanJose
         isOpen={showCopilotoSanJose}
+        onOpen={() => setShowCopilotoSanJose(true)}
         onClose={() => setShowCopilotoSanJose(false)}
+        activeTabLabel={
+          (visibleNavItems.find((n) => n.id === activeTab)?.label || activeTab || 'Inicio')
+        }
         rodeos={rodeos}
         potreros={potreros}
         laboresSiembras={laboresSiembras}
