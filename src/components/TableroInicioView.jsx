@@ -1028,7 +1028,7 @@ export default function TableroInicioView({
     proveedoresEsperadosPendientes.length;
 
   return (
-    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
+    <div className="space-y-6 w-full max-w-full overflow-visible">
       {/* Encabezado Ejecutivo del Tablero (con botón de campana desplegable en lugar de banners intrusivos) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -1077,7 +1077,7 @@ export default function TableroInicioView({
                   className="fixed inset-0 z-40"
                   onClick={() => setShowAvisosPopover(false)}
                 />
-                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-96 max-w-[92vw] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-x-4 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:left-auto sm:top-full sm:mt-2 w-auto sm:w-80 max-w-[92vw] max-h-[80vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-in fade-in zoom-in-95 duration-150">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
                       🔔 Avisos & Decisiones Activas
