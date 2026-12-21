@@ -238,6 +238,11 @@ function formatMoney(val) {
   return `$ ${num.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
+function formatUsdOrder(val) {
+  const num = Number(val) || 0;
+  return `USD ${num.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function clasificarRecursoForrajero(cultivo = '', variedad = '') {
   const txt = `${cultivo} ${variedad}`
     .toLowerCase()
@@ -2665,7 +2670,7 @@ export default function SiembrasView({
               </div>
 
               {/* Contenido con Scroll */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              <div className="flex-1 overflow-y-auto px-5 pb-5 pt-4 space-y-5 text-xs">
                 {/* PESTAÑA 1: FICHA TÉCNICA (OPERATIVA — 0% PRECIOS) */}
                 {fichaTab === 'tecnica' && (
                   <>
@@ -2738,11 +2743,13 @@ export default function SiembrasView({
                                 return (
                                   <tr key={ins._key || i} className="hover:bg-slate-50">
                                     <td className="py-2.5 px-3 font-bold text-slate-900">
-                                      {ins.producto}
+                                      <div>{ins.producto}</div>
                                       {avisoDosis && (
-                                        <span className="ml-2 inline-flex px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                                          ⚠️ {avisoDosis}
-                                        </span>
+                                        <div className="mt-1">
+                                          <span className="whitespace-nowrap inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                            ⚠️ {avisoDosis}
+                                          </span>
+                                        </div>
                                       )}
                                     </td>
                                     <td className="py-2.5 px-3">
@@ -2865,12 +2872,12 @@ export default function SiembrasView({
                         <div className="text-[10px] font-black uppercase tracking-wider text-emerald-800">
                           Costo Insumos / ha
                         </div>
-                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums">
-                          {formatMoney(fichaData.insumosHa)}
+                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums whitespace-nowrap">
+                          {formatUsdOrder(fichaData.insumosHa)}
                           <span className="text-xs font-bold text-slate-500"> /ha</span>
                         </div>
-                        <div className="text-[11px] text-emerald-800 font-semibold mt-0.5 tabular-nums">
-                          Total insumos: {formatMoney(fichaData.totalInsumos)}
+                        <div className="text-[11px] text-emerald-800 font-semibold mt-0.5 tabular-nums whitespace-nowrap">
+                          Total insumos: {formatUsdOrder(fichaData.totalInsumos)}
                         </div>
                       </div>
 
@@ -2878,12 +2885,12 @@ export default function SiembrasView({
                         <div className="text-[10px] font-black uppercase tracking-wider text-amber-800">
                           Costo Laboreos / ha
                         </div>
-                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums">
-                          {formatMoney(fichaData.laboreosHa)}
+                        <div className="text-xl font-black text-slate-900 mt-1 tabular-nums whitespace-nowrap">
+                          {formatUsdOrder(fichaData.laboreosHa)}
                           <span className="text-xs font-bold text-slate-500"> /ha</span>
                         </div>
-                        <div className="text-[11px] text-amber-900 font-semibold mt-0.5 tabular-nums">
-                          Total laboreos: {formatMoney(fichaData.totalLaboreos)}
+                        <div className="text-[11px] text-amber-900 font-semibold mt-0.5 tabular-nums whitespace-nowrap">
+                          Total laboreos: {formatUsdOrder(fichaData.totalLaboreos)}
                         </div>
                       </div>
 
@@ -2891,12 +2898,12 @@ export default function SiembrasView({
                         <div className="text-[10px] font-black uppercase tracking-wider text-emerald-300">
                           Costo Total Implantación / ha
                         </div>
-                        <div className="text-xl font-black text-white mt-1 tabular-nums">
-                          {formatMoney(fichaData.totalHa)}
+                        <div className="text-xl font-black text-white mt-1 tabular-nums whitespace-nowrap">
+                          {formatUsdOrder(fichaData.totalHa)}
                           <span className="text-xs font-bold text-slate-300"> /ha</span>
                         </div>
-                        <div className="text-[11px] text-emerald-300 font-bold mt-0.5 tabular-nums">
-                          Total invertido lote ({fichaData.ha} ha): {formatMoney(fichaData.totalInvertido)}
+                        <div className="text-[11px] text-emerald-300 font-bold mt-0.5 tabular-nums whitespace-nowrap">
+                          Total invertido lote ({fichaData.ha} ha): {formatUsdOrder(fichaData.totalInvertido)}
                         </div>
                       </div>
                     </div>
@@ -2918,11 +2925,11 @@ export default function SiembrasView({
                               <tr>
                                 <th className="py-2 px-3">Producto</th>
                                 <th className="py-2 px-3">Tipo</th>
-                                <th className="py-2 px-3 text-right">Dosis/ha</th>
-                                <th className="py-2 px-3 text-right">Total Lote</th>
-                                <th className="py-2 px-3 text-right">Precio Unit.</th>
-                                <th className="py-2 px-3 text-right">Costo/ha</th>
-                                <th className="py-2 px-3 text-right">Subtotal ($)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Dosis/ha</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Total Lote</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Precio Unit.</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Costo/ha</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Subtotal (USD)</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
@@ -2932,20 +2939,20 @@ export default function SiembrasView({
                                     {ins.producto}
                                   </td>
                                   <td className="py-2 px-3 text-slate-600">{ins.tipo}</td>
-                                  <td className="py-2 px-3 text-right tabular-nums">
+                                  <td className="py-2 px-3 text-right whitespace-nowrap tabular-nums">
                                     {ins.dosis_ha} {ins.unidad}
                                   </td>
-                                  <td className="py-2 px-3 text-right tabular-nums">
+                                  <td className="py-2 px-3 text-right whitespace-nowrap tabular-nums">
                                     {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
                                   </td>
-                                  <td className="py-2 px-3 text-right tabular-nums">
-                                    {formatMoney(ins.precio_unitario)}
+                                  <td className="py-2 px-3 text-right whitespace-nowrap tabular-nums">
+                                    {formatUsdOrder(ins.precio_unitario)}
                                   </td>
-                                  <td className="py-2 px-3 text-right font-semibold tabular-nums">
-                                    {formatMoney(ins.costo_ha)}
+                                  <td className="py-2 px-3 text-right font-semibold whitespace-nowrap tabular-nums">
+                                    {formatUsdOrder(ins.costo_ha)}
                                   </td>
-                                  <td className="py-2 px-3 text-right font-black text-emerald-900 tabular-nums">
-                                    {formatMoney(ins.subtotal)}
+                                  <td className="py-2 px-3 text-right font-black text-emerald-900 whitespace-nowrap tabular-nums">
+                                    {formatUsdOrder(ins.subtotal)}
                                   </td>
                                 </tr>
                               ))}
@@ -2972,9 +2979,9 @@ export default function SiembrasView({
                               <tr>
                                 <th className="py-2 px-3">Labor</th>
                                 <th className="py-2 px-3">Modalidad</th>
-                                <th className="py-2 px-3">Fecha</th>
-                                <th className="py-2 px-3 text-right">Costo/ha ($)</th>
-                                <th className="py-2 px-3 text-right">Subtotal Labor ($)</th>
+                                <th className="py-2 px-3 whitespace-nowrap">Fecha</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Costo/ha (USD)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Subtotal Labor (USD)</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
@@ -2982,14 +2989,14 @@ export default function SiembrasView({
                                 <tr key={lb._key || i} className="hover:bg-slate-50">
                                   <td className="py-2 px-3 font-bold text-slate-900">{lb.labor}</td>
                                   <td className="py-2 px-3 text-slate-600">{lb.modalidad}</td>
-                                  <td className="py-2 px-3 text-slate-600">
+                                  <td className="py-2 px-3 text-slate-600 whitespace-nowrap">
                                     {lb.fecha ? formatFechaAR(lb.fecha) : '-'}
                                   </td>
-                                  <td className="py-2 px-3 text-right font-semibold tabular-nums">
-                                    {formatMoney(lb.costo_ha)}
+                                  <td className="py-2 px-3 text-right font-semibold whitespace-nowrap tabular-nums">
+                                    {formatUsdOrder(lb.costo_ha)}
                                   </td>
-                                  <td className="py-2 px-3 text-right font-black text-amber-900 tabular-nums">
-                                    {formatMoney(lb.subtotal)}
+                                  <td className="py-2 px-3 text-right font-black text-amber-900 whitespace-nowrap tabular-nums">
+                                    {formatUsdOrder(lb.subtotal)}
                                   </td>
                                 </tr>
                               ))}
