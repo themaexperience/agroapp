@@ -15,6 +15,7 @@ import {
   MapPin,
   FileCheck,
   Percent,
+  Pencil,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { confirmAction } from './ConfirmDialog';
@@ -114,10 +115,25 @@ export default function FacturaDetalleModal({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [amountsEdited, setAmountsEdited] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+
+  const formatFechaARLocal = (iso) => {
+    if (!iso) return 'Sin fecha';
+    const parts = String(iso).slice(0, 10).split('-');
+    if (parts.length !== 3) return iso;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  };
+
+  const formatNumAR = (n) =>
+    (Number(n) || 0).toLocaleString('es-AR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
 
   // Inicializar o actualizar formData si cambia gasto
   useEffect(() => {
     if (gasto) {
+      setIsEditing(false);
       const tc = Number(gasto.tipo_cambio) || Number(dolarRef) || 1600;
       const moneda = String(gasto.moneda_carga || 'ARS').toUpperCase() === 'USD' ? 'USD' : 'ARS';
       const ars = Math.abs(Number(gasto.monto_ars) || 0);
@@ -337,62 +353,239 @@ export default function FacturaDetalleModal({
     }
   };
 
+  const isUsdOrigin = String(formData.moneda_carga || 'ARS').toUpperCase() === 'USD';
+  const signPrefix = formData.es_nota_credito ? '-' : '';
+  const unitSym = isUsdOrigin ? 'USD ' : '$';
+  const potreroObj = (potreros || []).find((p) => String(p.numero) === String(formData.potrero_numero));
+
   return (
     <div
-      className="fixed inset-0 z-[1000] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-[1000] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]"
+        className={`bg-white rounded-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh] transition-all ${
+          isEditing ? 'max-w-3xl' : 'max-w-2xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ENCABEZADO TIPO FACTURA OFICIAL */}
-        <div className="bg-slate-900 text-white p-4 sm:p-5 border-b border-slate-800">
+        {/* ENCABEZADO LIMPIO ESTILO RECIBO EJECUTIVO */}
+        <div className="bg-white px-5 py-4 border-b border-slate-100 shrink-0">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <FileText className="w-6 h-6" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700/60">
-                    Comprobante / Factura Oficial
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/80">
+                  {formData.tipo_comprobante}
+                  {formData.comprobante ? ` · ${formData.comprobante}` : ''}
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  {formatFechaARLocal(formData.fecha)}
+                </span>
+                {formData.es_nota_credito && (
+                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200">
+                    Nota de Crédito
                   </span>
-                  {formData.es_nota_credito && (
-                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-purple-900 text-purple-200 border border-purple-600">
-                      🏷️ Nota de Crédito
-                    </span>
-                  )}
-                  <span
-                    className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${
-                      formData.estado_pago === 'Pagado'
-                        ? 'bg-emerald-900/80 text-emerald-200'
-                        : 'bg-amber-900/80 text-amber-200'
-                    }`}
-                  >
-                    ● {formData.estado_pago}
-                  </span>
-                </div>
-                <h3 className="text-base sm:text-lg font-black text-white mt-1 leading-tight">
-                  {formData.proveedor || 'Proveedor Sin Especificar'}
-                </h3>
-                <p className="text-xs text-slate-300 font-medium">
-                  {formData.tipo_comprobante} {formData.comprobante ? `N° ${formData.comprobante}` : '(S/N)'} · Fecha: {formData.fecha}
-                </p>
+                )}
+                <span
+                  className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
+                    formData.estado_pago === 'Pagado'
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  }`}
+                >
+                  ● {formData.estado_pago}
+                </span>
               </div>
+              <h3 className="text-lg sm:text-xl font-black text-slate-950 leading-snug break-words">
+                {formData.proveedor || 'Proveedor Sin Especificar'}
+              </h3>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isEditing ? (
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Editar</span>
+                </button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                  Modo Edición
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar"
+                className="w-8 h-8 rounded-full border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* CUERPO DEL COMPROBANTE EDITABLE */}
+        {/* ================================================================= */}
+        {/* MODO LECTURA (POR DEFECTO): RECIBO EJECUTIVO LIMPIO               */}
+        {/* ================================================================= */}
+        {!isEditing ? (
+          <>
+            <div className="p-5 overflow-y-auto space-y-5 text-xs">
+              {/* Bloque Hero de Importe */}
+              <div className="bg-emerald-50/70 border border-emerald-100 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800">
+                    {isUsdOrigin ? 'Importe Comprobante (USD)' : 'Importe Total (ARS)'}
+                  </div>
+                  <div className="text-3xl font-black text-emerald-950 tabular-nums tracking-tight mt-0.5 whitespace-nowrap">
+                    {isUsdOrigin
+                      ? `${signPrefix}USD ${formatNumAR(calculatedTotals.totalUsd)}`
+                      : `${signPrefix}$${formatNumAR(calculatedTotals.totalArs)}`}
+                  </div>
+                </div>
+                <div className="sm:text-right space-y-1">
+                  <div className="text-sm font-extrabold text-slate-800 tabular-nums whitespace-nowrap">
+                    {isUsdOrigin
+                      ? `${signPrefix}$${formatNumAR(calculatedTotals.totalArs)} ARS`
+                      : `${signPrefix}USD ${formatNumAR(calculatedTotals.totalUsd)}`}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-600 tabular-nums">
+                    TC ${formatNumAR(formData.tipo_cambio)}
+                    {formData.tdc_fuente ? ` (${formData.tdc_fuente})` : ''}
+                  </div>
+                </div>
+              </div>
+
+              {/* Concepto a ancho completo */}
+              <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
+                  Concepto / Detalle
+                </div>
+                <p className="text-sm font-bold text-slate-900 leading-relaxed whitespace-pre-line">
+                  {formData.concepto || 'Sin detalle cargado.'}
+                </p>
+              </div>
+
+              {/* Desglose tipo ticket en 2 columnas */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                {/* Columna Izquierda: Desglose Impositivo */}
+                <div className="space-y-2.5">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                    Desglose Impositivo ({isUsdOrigin ? 'USD' : 'ARS'})
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Neto gravado</span>
+                      <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                        {unitSym}{formatNumAR(formData.neto_gravado)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">IVA ({formData.alicuota_iva}%)</span>
+                      <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                        {unitSym}{formatNumAR(formData.monto_iva)}
+                      </span>
+                    </div>
+                    {(Number(formData.percepciones_iva) > 0 ||
+                      Number(formData.percepciones_iibb) > 0 ||
+                      Number(formData.otras_percepciones) > 0) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">Percepciones</span>
+                        <span className="font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                          {unitSym}
+                          {formatNumAR(
+                            (Number(formData.percepciones_iva) || 0) +
+                              (Number(formData.percepciones_iibb) || 0) +
+                              (Number(formData.otras_percepciones) || 0)
+                          )}
+                        </span>
+                      </div>
+                    )}
+                    <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-sm">
+                      <span className="font-black text-slate-900">Total</span>
+                      <span className="font-black text-emerald-900 tabular-nums whitespace-nowrap">
+                        {isUsdOrigin
+                          ? `${signPrefix}USD ${formatNumAR(calculatedTotals.totalUsd)}`
+                          : `${signPrefix}$${formatNumAR(calculatedTotals.totalArs)}`}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Columna Derecha: Imputación y Pago */}
+                <div className="space-y-2.5">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1.5">
+                    Imputación y Pago
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-slate-500 shrink-0">Rubro</span>
+                      <span className="font-bold text-slate-900 text-right">{formData.rubro}</span>
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-slate-500 shrink-0">Potrero</span>
+                      <span className="font-semibold text-slate-800 text-right">
+                        {potreroObj
+                          ? `Potrero #${potreroObj.numero} · ${potreroObj.nombre}`
+                          : 'General de Campo'}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-slate-500 shrink-0">Rodeo</span>
+                      <span className="font-semibold text-slate-800 text-right">
+                        {formData.rodeo_nombre || 'General (Sin rodeo)'}
+                      </span>
+                    </div>
+                    {formData.nota_manuscrita_util && (
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="text-slate-500 shrink-0">Medio / Nota</span>
+                        <span className="font-bold text-emerald-900 text-right">
+                          {formData.nota_manuscrita_util}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Observaciones completas sin recortar */}
+              {formData.observaciones && (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
+                    Observaciones
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                    {formData.observaciones}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Footer discreto Modo Lectura */}
+            <div className="px-5 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="px-3 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 font-bold text-xs inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deleting ? 'Eliminando...' : 'Eliminar'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </>
+        ) : (
+        /* CUERPO DEL COMPROBANTE EDITABLE */
         <form onSubmit={handleSave} className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs">
           {/* SECCIÓN 1: DATOS FISCALES BÁSICOS */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
@@ -766,7 +959,7 @@ export default function FacturaDetalleModal({
             <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => setIsEditing(false)}
                 disabled={saving}
                 className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer"
               >
@@ -778,11 +971,12 @@ export default function FacturaDetalleModal({
                 className="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 <Save className="w-4 h-4 text-emerald-300" />
-                {saving ? 'Guardando Cambios...' : 'Guardar Cambios en Supabase'}
+                {saving ? 'Guardando Cambios...' : 'Guardar Cambios'}
               </button>
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );
