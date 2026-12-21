@@ -1954,108 +1954,141 @@ Datos en vivo de San José:
             </div>
           </div>
 
-          {/* GRÁFICO COMPARATIVO: ALTAS (VERDE) VS BAJAS / VENTAS (ROJO) + TABLA RESUMEN MENSUAL */}
+          {/* COMPOSICIÓN DEL RODEO, EMBUDO REPRODUCTIVO Y RESUMEN DE SALIDAS */}
           <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                  Balance Dinámico: Altas en Verde vs. Bajas y Ventas en Rojo
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Evolución por período con stock total acumulado al cierre de cada mes
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
-                <span className="flex items-center gap-1.5 text-emerald-700">
-                  <span className="w-3 h-3 rounded-sm bg-emerald-500" />
-                  Altas (+{dinamicaStockData.totalAltas.toLocaleString('es-AR')})
-                </span>
-                <span className="flex items-center gap-1.5 text-rose-700">
-                  <span className="w-3 h-3 rounded-sm bg-rose-500" />
-                  Bajas / Ventas (-{(dinamicaStockData.totalBajas + dinamicaStockData.totalVentas).toLocaleString('es-AR')})
-                </span>
-                <span className="flex items-center gap-1.5 text-slate-700">
-                  <span className="w-3 h-3 rounded-sm bg-slate-300" />
-                  Saldo Neto ({dinamicaStockData.deltaReal >= 0 ? '+' : ''}{dinamicaStockData.deltaReal.toLocaleString('es-AR')})
-                </span>
-              </div>
-            </div>
+            {(() => {
+              let cVacas = 0;
+              let cTern = 0;
+              let cVaq = 0;
+              let cToros = 0;
+              let cCut = 0;
+              (rodeos || []).forEach((r) => {
+                cVacas += parseInt(r.vacas, 10) || 0;
+                const tm = parseInt(r.terneros_m ?? r.terneros_machos, 10) || 0;
+                const th = parseInt(r.terneros_h ?? r.terneros_hembras, 10) || 0;
+                cTern += tm + th > 0 ? tm + th : parseInt(r.terneros, 10) || 0;
+                cVaq += parseInt(r.vaquillonas_reposicion, 10) || 0;
+                cToros += (parseInt(r.toros_padres, 10) || 0) + (parseInt(r.toritos, 10) || 0);
+                cCut += parseInt(r.vacas_cut, 10) || 0;
+              });
+              const totalComp = Math.max(1, cVacas + cTern + cVaq + cToros + cCut);
+              const categoriasComp = [
+                { label: 'Vacas Cría', count: cVacas, bar: 'bg-emerald-700' },
+                { label: 'Terneros al pie', count: cTern, bar: 'bg-sky-600' },
+                { label: 'Vaquillonas Reposición', count: cVaq, bar: 'bg-purple-600' },
+                { label: 'Toros', count: cToros, bar: 'bg-amber-500' },
+                { label: 'CUT / Refugo', count: cCut, bar: 'bg-rose-500' },
+              ].filter((c) => c.count > 0);
 
-            {/* Barras Comparativas distribuidas a ancho completo con líneas de referencia sutiles */}
-            <div className="relative pt-4 pb-2">
-              {/* Líneas horizontales de referencia */}
-              <div className="pointer-events-none absolute inset-x-2 top-12 bottom-20 flex flex-col justify-between">
-                <div className="border-t border-dashed border-slate-200 w-full" />
-                <div className="border-t border-dashed border-slate-200 w-full" />
-                <div className="border-t border-dashed border-slate-200 w-full" />
-              </div>
+              const vientresTot = cVacas + cVaq;
+              const pctParicion = vientresTot > 0 ? Math.min(100, Math.round((cTern / vientresTot) * 100)) : 0;
+              const faltanParir = Math.max(0, cVacas - cTern);
+              const ventasCab = (ventas || []).reduce((acc, v) => acc + (Number(v.cantidad_cabezas) || 0), 0);
+              const ventasKg = (ventas || []).reduce((acc, v) => acc + (Number(v.kilos_totales) || 0), 0);
 
-              <div
-                className="relative z-10 grid gap-3 sm:gap-5 items-end min-h-[210px] px-2"
-                style={{
-                  gridTemplateColumns: `repeat(${Math.max(dinamicaStockData.buckets.length, 1)}, minmax(0, 1fr))`,
-                }}
-              >
-                {dinamicaStockData.buckets.map((b) => {
-                  const hAltas = Math.min(100, Math.round((b.altas / dinamicaStockData.maxBucketVal) * 100));
-                  const hEgresos = Math.min(100, Math.round((b.egresos / dinamicaStockData.maxBucketVal) * 100));
-
-                  return (
-                    <div key={b.id} className="flex flex-col items-center gap-2 group min-w-0">
-                      {/* Movimiento neto superior */}
-                      <div className="text-[11px] font-black tabular-nums flex items-center gap-1 bg-white/90 px-1.5 py-0.5 rounded-md border border-slate-100">
-                        <span className="text-emerald-700">+{b.altas}</span>
-                        <span className="text-slate-300">/</span>
-                        <span className="text-rose-700">-{b.egresos}</span>
+              return (
+                <>
+                  {/* 1. Composición Actual del Rodeo */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <div>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          Composición Actual del Rodeo
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Distribución por categoría sobre {totalComp.toLocaleString('es-AR')} cabezas activas
+                        </p>
                       </div>
-
-                      {/* Contenedor de las dos barras */}
-                      <div className="flex items-end gap-2 h-36 w-full max-w-[72px] bg-slate-50/90 rounded-xl p-2 border border-slate-200/80">
-                        {/* Barra Altas */}
-                        <div className="flex-1 flex flex-col justify-end h-full">
-                          <div
-                            className="w-full bg-emerald-500 hover:bg-emerald-600 rounded-md transition-all"
-                            style={{ height: `${Math.max(hAltas, b.altas > 0 ? 12 : 4)}%` }}
-                            title={`Altas: +${b.altas} cab.`}
-                          />
-                        </div>
-                        {/* Barra Bajas / Ventas */}
-                        <div className="flex-1 flex flex-col justify-end h-full">
-                          <div
-                            className="w-full bg-rose-500 hover:bg-rose-600 rounded-md transition-all"
-                            style={{ height: `${Math.max(hEgresos, b.egresos > 0 ? 12 : 4)}%` }}
-                            title={`Bajas / Ventas: -${b.egresos} cab.`}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Etiqueta del mes / período */}
-                      <span className="text-xs font-extrabold text-slate-800 truncate max-w-full text-center">
-                        {b.label}
-                      </span>
-
-                      {/* Stock Total Acumulado al Cierre del Mes */}
-                      <span className="text-[11px] font-black text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-lg tabular-nums whitespace-nowrap">
-                        {Number(b.stockFinal || 0).toLocaleString('es-AR')} cab.
-                      </span>
-
-                      {/* Badge Variación Neta */}
-                      <span
-                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full tabular-nums ${
-                          b.neto > 0
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : b.neto < 0
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-slate-100 text-slate-500'
-                        }`}
-                      >
-                        {b.neto > 0 ? `+${b.neto}` : b.neto}
+                      <span className="text-xs font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full tabular-nums">
+                        {totalComp.toLocaleString('es-AR')} cab.
                       </span>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+
+                    <div className="space-y-2.5">
+                      {categoriasComp.map((cat) => {
+                        const pct = Math.round((cat.count / totalComp) * 1000) / 10;
+                        return (
+                          <div key={cat.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs gap-2">
+                              <span className="font-bold text-slate-800">{cat.label}</span>
+                              <span className="tabular-nums font-black text-slate-900 whitespace-nowrap">
+                                {cat.count.toLocaleString('es-AR')} cab.{' '}
+                                <span className="text-[11px] font-semibold text-slate-500">({pct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${cat.bar}`}
+                                style={{ width: `${Math.max(pct, 1.5)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Embudo Reproductivo de la Campaña */}
+                  <div className="pt-4 border-t border-slate-200/80 space-y-3">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      Embudo Reproductivo de la Campaña
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                        <div className="text-[10px] font-bold uppercase text-slate-500">1. Vientres / Servicio</div>
+                        <div className="text-xl font-black text-slate-950 mt-0.5">
+                          {vientresTot.toLocaleString('es-AR')} cab.
+                        </div>
+                        <div className="text-[11px] text-slate-600 mt-0.5">
+                          {cVacas} vacas · {cVaq} vaquillonas
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                        <div className="text-[10px] font-bold uppercase text-emerald-800">2. Relación Terneros / Vientres</div>
+                        <div className="text-xl font-black text-emerald-900 mt-0.5">
+                          {pctParicion}%
+                        </div>
+                        <div className="text-[11px] text-emerald-800 mt-0.5">
+                          {cTern.toLocaleString('es-AR')} terneros al pie registrados
+                        </div>
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                        <div className="text-[10px] font-bold uppercase text-amber-800">3. Diferencia / Por Parir o Vacías</div>
+                        <div className="text-xl font-black text-amber-950 mt-0.5">
+                          {faltanParir.toLocaleString('es-AR')} vacas
+                        </div>
+                        <div className="text-[11px] text-amber-900 mt-0.5">
+                          Brecha entre vacas y terneros al pie
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. Resumen Compacto de Salidas de Campaña */}
+                  <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs tabular-nums">
+                    <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-600">Ventas Acumuladas</span>
+                      <span className="font-black text-slate-900 whitespace-nowrap">
+                        {ventasCab > 0 ? ventasCab : dinamicaStockData.totalVentas} cab.
+                        {ventasKg > 0 ? ` · ${Math.round(ventasKg).toLocaleString('es-AR')} kg` : ''}
+                      </span>
+                    </div>
+                    <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 flex items-center justify-between gap-2">
+                      <span className="font-bold text-emerald-800">Altas / Nacimientos</span>
+                      <span className="font-black text-emerald-900 whitespace-nowrap">
+                        +{dinamicaStockData.totalAltas.toLocaleString('es-AR')} cab.
+                      </span>
+                    </div>
+                    <div className="px-3.5 py-2.5 rounded-xl bg-rose-50/60 border border-rose-200 flex items-center justify-between gap-2">
+                      <span className="font-bold text-rose-800">Mortandad (meta &lt;2.5%)</span>
+                      <span className="font-black text-rose-900 whitespace-nowrap">
+                        {dinamicaStockData.tasaMortandad}%
+                      </span>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             {/* TABLA COMPACTA DE RESUMEN POR MES / PERÍODO */}
             <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
