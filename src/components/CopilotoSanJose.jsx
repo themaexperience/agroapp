@@ -62,7 +62,8 @@ function ChartBlockRenderer({ rawJson }) {
     const data = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
     if (data.length === 0) return null;
     const maxVal = Math.max(...data.map((d) => Math.abs(Number(d.value ?? d.valor) || 0)), 1);
-    const unit = parsed?.unit ? ` ${parsed.unit}` : '';
+    const unitRaw = parsed?.unit ? String(parsed.unit).trim() : '';
+    const unit = unitRaw && !/^cantidad$/i.test(unitRaw) ? ` ${unitRaw}` : '';
     const title = parsed?.title || '';
     const barColors = ['bg-emerald-700', 'bg-teal-600', 'bg-sky-600', 'bg-amber-500', 'bg-slate-600'];
     return (
@@ -311,17 +312,55 @@ export default function CopilotoSanJose({
       const pr = String(t.prioridad || '').toLowerCase();
       return pr.includes('urg') || pr.includes('alta') || (t.fecha_limite && t.fecha_limite <= hoyIso);
     });
-    const tareasTop = tareasPend
-      .slice(0, 10)
-      .map((t) => `[${t.prioridad || 'Media'}] ${t.titulo} (${t.responsable || 'Campo'}, vence: ${t.fecha_limite || 's/f'})`)
-      .join(' | ');
+    const hoyMs = Date.parse(`${hoyIso}T12:00:00Z`) || Date.now();
+    const tareasDetalle = tareasPend.slice(0, 15).map((t) => {
+      let diasInfo = 's/f';
+      if (t.fecha_limite) {
+        const fMs = Date.parse(`${String(t.fecha_limite).slice(0, 10)}T12:00:00Z`);
+        if (!Number.isNaN(fMs)) {
+          const diff = Math.round((fMs - hoyMs) / 86400000);
+          diasInfo = diff < 0 ? `${Math.abs(diff)}d vencida` : diff === 0 ? 'vence hoy' : `en ${diff}d`;
+        }
+      }
+      return {
+        titulo: t.titulo,
+        categoria: t.categoria || 'General',
+        prioridad: t.prioridad || 'Media',
+        fecha_limite: t.fecha_limite || null,
+        dias_atraso_o_faltantes: diasInfo,
+        potrero: t.potrero_numero ? `P#${t.potrero_numero}` : null,
+        responsable: t.responsable || 'Campo',
+      };
+    });
 
     const eventosPend = (eventosSanitarios || [])
       .filter((e) => !e.realizado && !e.completado)
-      .slice(0, 6);
-    const eventosPendTxt = eventosPend
-      .map((e) => `${e.nombre_protocolo || e.titulo || e.tipo} (${e.fecha_programada || e.fecha || 's/f'})`)
-      .join(' | ');
+      .slice(0, 10);
+    const vencimientosDetalle = eventosPend.map((e) => {
+      const f = String(e.fecha_programada || e.fecha || '').slice(0, 10);
+      let dias = null;
+      if (f) {
+        const fMs = Date.parse(`${f}T12:00:00Z`);
+        if (!Number.isNaN(fMs)) dias = Math.round((fMs - hoyMs) / 86400000);
+      }
+      return {
+        nombre: e.nombre_protocolo || e.titulo || e.tipo,
+        estado: dias !== null && dias < 0 ? 'Vencido' : 'Próximo',
+        dias,
+        fecha: f || null,
+        rodeo: e.rodeo_aplicado || null,
+      };
+    });
+
+    const siembrasProximas = (laboresSiembras || [])
+      .filter((s) => /planif|barbecho|pendiente/i.test(String(s.estado || '')))
+      .slice(0, 8)
+      .map((s) => ({
+        cultivo: s.cultivo_variedad || 'Cultivo',
+        potrero: s.potrero_numero ? `P#${s.potrero_numero}` : null,
+        ha: Number(s.ha_sembradas || s.hectareas || 0),
+        fecha: s.fecha || null,
+      }));
 
     const lluviaTotal = (registrosLluvias || []).reduce((acc, l) => acc + (Number(l.milimetros) || 0), 0);
 
@@ -341,8 +380,9 @@ export default function CopilotoSanJose({
       `Stock: ${totalCab} cabezas activas, ${totalEv.toFixed(1)} EV totales, ${totalHa.toFixed(1)} ha GIS (${ocupadosSet.size} potreros ocupados / ${Math.max(0, potreros.length - ocupadosSet.size)} en descanso).`,
       `Rodeos: ${rodeosResumen.join(' ; ')}`,
       `Siembras activas: ${siembrasActivas.length} órdenes (${haSiembras.toFixed(1)} ha): ${siembrasActivas.map((s) => `${s.cultivo_variedad} P#${s.potrero_numero} (${s.estado})`).join(', ') || 'Ninguna'}.`,
-      `Tareas pendientes (${tareasPend.length}): ${tareasTop || 'Ninguna'}.`,
-      `Próximos hitos sanitarios: ${eventosPendTxt || 'Ninguno'}.`,
+      `tareas_pendientes_detalle (${tareasPend.length} total): ${JSON.stringify(tareasDetalle)}`,
+      `vencimientos_sanitarios: ${JSON.stringify(vencimientosDetalle)}`,
+      `siembras_proximas: ${JSON.stringify(siembrasProximas)}`,
       `Lluvias acumuladas campaña: ${lluviaTotal} mm.`,
       finLine,
     ].join('\n');
@@ -446,12 +486,16 @@ export default function CopilotoSanJose({
     try {
       const systemPrompt = `Sos el Copiloto Técnico-Ganadero v2 de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
 Vista actual del usuario: ${activeTabLabel}.
-Respondé en español rioplatense, claro, directo y sin relleno corporativo.
-Cuando la pregunta involucre números, gastos, comparativas o stock:
-1. Empezá con 1–2 frases claras de conclusión.
-2. Incluí un bloque \`\`\`kpi con un array JSON de 2 a 3 objetos {"label":"...","value":"...","sub":"..."} y/o un bloque \`\`\`chart con JSON {"title":"...","unit":"...","data":[{"label":"...","value":123}]}.
-3. Cerrá con 1 sugerencia concreta y práctica.
-REGLA ESTRICTA: NO inventes datos, NO uses LaTeX y NO dispares alertas críticas de potreros sobrecargados si el usuario no pregunta por rotación. Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
+Respondé en español rioplatense, claro, directo y accionable.
+PROHIBIDO usar frases genéricas de relleno (tipo "meterle foco a las tareas prioritarias", "antes de que venzan o se acumulen"), LaTeX o inventar datos.
+Cuando te pregunten qué hacer esta semana o por tareas/agenda:
+- Armá una hoja de ruta concreta agrupada en: **🔴 Vencidas / Urgentes**, **🟡 Esta semana**, **🟢 Para ir preparando**.
+- Nombrá TEXTUALMENTE cada tarea/vencimiento del snapshot, sus días de atraso o fecha, y una línea clara explicando el "por qué" operativo.
+Cuando uses bloques \`\`\`kpi o \`\`\`chart:
+- Hacelos 100% pertinentes a la pregunta (NO muestres Stock Activo ni Gastos si solo preguntaron por tareas).
+- NUNCA uses la palabra "cantidad" como unidad en gráficos: usá unidades naturales (tareas, cab., ha, USD, días).
+- NUNCA grafiques el "Total" como una barra junto a las partes.
+Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
 
 ${liveSnapshot}`;
 
@@ -540,7 +584,7 @@ ${liveSnapshot}`;
         }
       >
           {/* Cabecera */}
-          <div className="px-4 py-3 bg-[#0B1915] text-white flex items-center justify-between gap-2 shrink-0">
+          <div className="px-4 py-3.5 bg-[#0B1915] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
                 <Sparkles className="w-4 h-4 text-emerald-300" />
