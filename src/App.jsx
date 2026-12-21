@@ -2942,6 +2942,10 @@ export default function App() {
         isOpen={showCopilotoSanJose}
         onOpen={() => setShowCopilotoSanJose(true)}
         onClose={() => setShowCopilotoSanJose(false)}
+        onNavigate={(tab) => {
+          setActiveTab(tab);
+          setShowCopilotoSanJose(false);
+        }}
         activeTabLabel={
           (visibleNavItems.find((n) => n.id === activeTab)?.label || activeTab || 'Inicio')
         }

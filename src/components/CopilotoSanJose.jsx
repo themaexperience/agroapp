@@ -239,6 +239,7 @@ export default function CopilotoSanJose({
   isOpen = false,
   onOpen,
   onClose,
+  onNavigate,
 }) {
   const open = Boolean(isOpen);
   const setOpen = (val) => {
@@ -408,62 +409,98 @@ export default function CopilotoSanJose({
     };
   }, [rodeos, potreros, laboresSiembras, tareas, eventosSanitarios, gastos, ventas, registrosLluvias, tc, hoyIso, isProduccion]);
 
-  // Motor de respuesta instantánea local (0 ms, sin API) para consultas directas de datos vivos
+  function formatShortDateAR(isoStr) {
+    if (!isoStr || typeof isoStr !== 'string') return 's/f';
+    const parts = isoStr.slice(0, 10).split('-');
+    if (parts.length !== 3) return isoStr;
+    return `${parts[2]}/${parts[1]}`;
+  }
+
+  function getQuickActionChips(queryText, replyText) {
+    const combined = `${queryText || ''} ${replyText || ''}`.toLowerCase();
+    const actions = [];
+    if (combined.includes('tarea') || combined.includes('cuaderno') || combined.includes('vencid') || combined.includes('mantenimiento')) {
+      actions.push({ label: 'Ir a Cuaderno →', tab: 'tareas' });
+    }
+    if (combined.includes('calendario') || combined.includes('sanidad') || combined.includes('vacuna') || combined.includes('semana') || combined.includes('agenda')) {
+      actions.push({ label: 'Ir a Calendario →', tab: 'calendario' });
+    }
+    if (combined.includes('siembra') || combined.includes('verdeo') || combined.includes('lote') || combined.includes('potrero')) {
+      actions.push({ label: 'Ir a Siembras →', tab: 'siembras' });
+    }
+    if (combined.includes('rodeo') || combined.includes('stock') || combined.includes('hacienda') || combined.includes('vaca') || combined.includes('toro')) {
+      actions.push({ label: 'Ir a Rodeos →', tab: 'rodeos' });
+    }
+    if (!isProduccion && (combined.includes('gasto') || combined.includes('venta') || combined.includes('finanza') || combined.includes('usd'))) {
+      actions.push({ label: 'Ir a Finanzas →', tab: 'costos' });
+    }
+    return actions.slice(0, 3);
+  }
+
+  // Fallback local estructurado (solo si falla la API de Gemini)
   function tryLocalInstantReply(rawQuery) {
     const q = String(rawQuery || '').toLowerCase();
     const d = liveData;
+    const hoyMs = new Date(`${hoyIso}T00:00:00`).getTime();
 
-    if (q.includes('resumen operativo') || q.includes('resumen de hoy')) {
+    if (q.includes('tarea') || q.includes('pendiente') || q.includes('urgente') || q.includes('calendario')) {
+      if (d.tareasPend.length === 0) {
+        return '✅ No tenés tareas pendientes en el Cuaderno de Campo.';
+      }
+      const vencidas = [];
+      const estaSemana = [];
+      const proximas = [];
+      d.tareasPend.forEach((t) => {
+        const fIso = t.fecha_limite ? String(t.fecha_limite).slice(0, 10) : '';
+        const diff = fIso ? Math.round((new Date(`${fIso}T00:00:00`).getTime() - hoyMs) / 86400000) : null;
+        const item = {
+          titulo: t.titulo || 'Tarea sin título',
+          resp: t.responsable || 'Campo',
+          fShort: formatShortDateAR(fIso),
+          diff,
+        };
+        if (diff !== null && diff < 0) vencidas.push(item);
+        else if (diff !== null && diff <= 7) estaSemana.push(item);
+        else proximas.push(item);
+      });
       const lines = [
-        `📊 Resumen Operativo — Estancia San José (${hoyIso})`,
-        `• Hacienda: ${d.totalCab.toLocaleString('es-AR')} cab. activas (${d.totalEv.toFixed(1)} EV) en ${d.ocupadosCount} potreros ocupados (${d.descansoCount} en descanso).`,
-        `• Carga global: ${safeDiv(d.totalCab, d.totalHa, 0).toFixed(2)} cab/ha (${safeDiv(d.totalEv, d.totalHa, 0).toFixed(2)} EV/ha) sobre ${d.totalHa.toFixed(1)} ha.`,
-        `• Siembras activas: ${d.siembrasActivas.length} órdenes (${d.haSiembras.toFixed(1)} ha).`,
-        `• Cuaderno de Campo: ${d.tareasPend.length} tareas pendientes (${d.tareasUrgentes.length} urgentes/vencidas).`,
-        `• Sanidad: ${d.eventosPend.length} hitos próximos pendientes · Lluvias acumuladas: ${d.lluviaTotal} mm.`,
+        `Tenés **${d.tareasPend.length} tareas pendientes** (${vencidas.length} vencidas y ${estaSemana.length} para esta semana).`,
       ];
-      if (!isProduccion) {
-        const margenUsd = Math.round(d.metV.ingresosNetosUsd - d.gastoTotUsd);
-        lines.push(
-          `• Finanzas (TC $${tc.toLocaleString('es-AR')}): Gastos USD ${d.gastoTotUsd.toLocaleString('es-AR')} · Ventas netas USD ${Math.round(d.metV.ingresosNetosUsd).toLocaleString('es-AR')} · Margen USD ${margenUsd.toLocaleString('es-AR')}.`
-        );
+      if (vencidas.length > 0) {
+        lines.push('### 🔴 Vencidas');
+        vencidas.slice(0, 5).forEach((x) => {
+          lines.push(`- **${x.titulo}** (${x.resp}) — ${x.fShort}, vencida hace ${Math.abs(x.diff)}d.`);
+        });
+      }
+      if (estaSemana.length > 0) {
+        lines.push('### 🟡 Esta semana');
+        estaSemana.slice(0, 5).forEach((x) => {
+          lines.push(`- **${x.titulo}** (${x.resp}) — ${x.fShort}, ${x.diff === 0 ? 'vence hoy' : `vence en ${x.diff}d`}.`);
+        });
+      }
+      if (proximas.length > 0) {
+        lines.push('### 🟢 Próximas');
+        proximas.slice(0, 4).forEach((x) => {
+          lines.push(`- **${x.titulo}** (${x.resp}) — ${x.fShort}${x.diff !== null ? `, vence en ${x.diff}d` : ''}.`);
+        });
       }
       return lines.join('\n');
     }
 
-    if (q.includes('tarea') || q.includes('pendiente') || q.includes('urgente')) {
-      if (d.tareasPend.length === 0) {
-        return '✅ No tenés tareas pendientes en el Cuaderno de Campo.';
-      }
-      const top = [...d.tareasUrgentes, ...d.tareasPend.filter((t) => !d.tareasUrgentes.includes(t))].slice(0, 8);
-      const list = top.map(
-        (t) => `• [${t.prioridad || 'Media'}] ${t.titulo} — ${t.responsable || 'Campo'} (vence: ${t.fecha_limite || 's/f'})`
-      );
-      return `✅ Tareas pendientes (${d.tareasPend.length} totales · ${d.tareasUrgentes.length} urgentes/vencidas):\n${list.join('\n')}`;
-    }
-
-    if (q.includes('potrero') || q.includes('carga') || q.includes('ocupaci') || q.includes('stock') || q.includes('rodeo')) {
-      const sorted = [...d.rodeosDetallados].sort((a, b) => b.carga - a.carga).slice(0, 8);
-      const list = sorted.map(
-        (r) => `• ${r.nombre} (P#${r.potrero ?? '-'} · ${r.ha} ha): ${r.cab.toLocaleString('es-AR')} cab · ${r.carga.toFixed(2)} cab/ha · CC ${r.cc.toFixed(1)}`
-      );
-      return `🐄 Stock y Carga por Potrero (${d.totalCab.toLocaleString('es-AR')} cab · ${d.ocupadosCount} ocupados / ${d.descansoCount} en descanso):\n${list.join('\n') || '• Sin rodeos activos registrados.'}`;
-    }
-
-    if (q.includes('gasto') || q.includes('venta') || q.includes('finanza') || q.includes('ejercicio')) {
-      if (isProduccion) {
-        return '🔒 Estás en Modo Producción: las cifras financieras están ocultas. Cambiá a Modo Admin para consultar gastos y ventas.';
-      }
+    const lines = [
+      `📊 **Resumen Operativo — Estancia San José (${formatShortDateAR(hoyIso)})**`,
+      `- **Hacienda:** ${d.totalCab.toLocaleString('es-AR')} cab. activas (${d.totalEv.toFixed(1)} EV) en ${d.ocupadosCount} potreros ocupados (${d.descansoCount} en descanso).`,
+      `- **Siembras activas:** ${d.siembrasActivas.length} órdenes (${d.haSiembras.toFixed(1)} ha).`,
+      `- **Cuaderno de Campo:** ${d.tareasPend.length} tareas pendientes (${d.tareasUrgentes.length} urgentes/vencidas).`,
+      `- **Sanidad:** ${d.eventosPend.length} hitos próximos pendientes · Lluvias acumuladas: ${d.lluviaTotal} mm.`,
+    ];
+    if (!isProduccion) {
       const margenUsd = Math.round(d.metV.ingresosNetosUsd - d.gastoTotUsd);
-      return [
-        `💰 Resumen Financiero del Ejercicio (Dólar ref: $${tc.toLocaleString('es-AR')}):`,
-        `• Gastos acumulados (operativos + siembras): USD ${d.gastoTotUsd.toLocaleString('es-AR')} ($${Math.round(d.gastoTotUsd * tc).toLocaleString('es-AR')} ARS)`,
-        `• Ventas netas de hacienda: USD ${Math.round(d.metV.ingresosNetosUsd).toLocaleString('es-AR')} (${d.metV.cabezasTotales} cab · ${Math.round(d.metV.kilosTotales).toLocaleString('es-AR')} kg)`,
-        `• Margen operativo neto: USD ${margenUsd.toLocaleString('es-AR')} ($${Math.round(margenUsd * tc).toLocaleString('es-AR')} ARS)`,
-      ].join('\n');
+      lines.push(
+        `- **Finanzas (TC $${tc.toLocaleString('es-AR')}):** Gastos USD ${d.gastoTotUsd.toLocaleString('es-AR')} · Ventas netas USD ${Math.round(d.metV.ingresosNetosUsd).toLocaleString('es-AR')} · Margen USD ${margenUsd.toLocaleString('es-AR')}.`
+      );
     }
-
-    return null;
+    return lines.join('\n');
   }
 
   async function handleSend(customPrompt = null) {
@@ -473,24 +510,20 @@ export default function CopilotoSanJose({
 
     const nextMessages = [...messages, { role: 'user', text }];
     setMessages(nextMessages);
-
-    // 1. Modo instantáneo local (0 ms, sin API) para consultas directas de datos vivos
-    const instantReply = tryLocalInstantReply(text);
-    if (instantReply) {
-      setMessages((prev) => [...prev, { role: 'assistant', text: instantReply }]);
-      return;
-    }
-
     setLoading(true);
 
     try {
       const systemPrompt = `Sos el Copiloto Técnico-Ganadero v2 de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
 Vista actual del usuario: ${activeTabLabel}.
-Respondé en español rioplatense, claro, directo y accionable.
-PROHIBIDO usar frases genéricas de relleno (tipo "meterle foco a las tareas prioritarias", "antes de que venzan o se acumulen"), LaTeX o inventar datos.
-Cuando te pregunten qué hacer esta semana o por tareas/agenda:
-- Armá una hoja de ruta concreta agrupada en: **🔴 Vencidas / Urgentes**, **🟡 Esta semana**, **🟢 Para ir preparando**.
-- Nombrá TEXTUALMENTE cada tarea/vencimiento del snapshot, sus días de atraso o fecha, y una línea clara explicando el "por qué" operativo.
+Respondé en español rioplatense, claro, ejecutivo y accionable.
+PROHIBIDO usar frases genéricas de relleno, LaTeX, inventar datos, o devolver listas crudas con formato "[Prioridad] Titulo — Lugar (vence: YYYY-MM-DD)".
+REGLA DE FECHAS: Formateá SIEMPRE las fechas como DD/MM (ej: 15/12, NUNCA 2026-12-15) e indicá explícitamente "vencida hace Xd" o "vence en Xd" (o "vence hoy").
+
+Cuando te pregunten por tareas, agenda, calendario o qué hacer esta semana, estructurá la respuesta en EXACTAMENTE 3 bloques:
+1. **Diagnóstico en 1 línea** (ej: "Tenés 5 tareas ya vencidas; priorizar sanidad y maquinaria antes del cierre de semana.").
+2. **Secciones agrupadas** con títulos markdown \`### 🔴 Vencidas\`, \`### 🟡 Esta semana\` y \`### 🟢 Próximas\`: en cada ítem poné el **nombre en negrita**, responsable, fecha DD/MM (vencida hace Xd / vence en Xd) y 1 frase corta de acción o por qué importa.
+3. **1 recomendación final concreta** en un párrafo breve sobre cómo encarar la semana.
+
 Cuando uses bloques \`\`\`kpi o \`\`\`chart:
 - Hacelos 100% pertinentes a la pregunta (NO muestres Stock Activo ni Gastos si solo preguntaron por tareas).
 - NUNCA uses la palabra "cantidad" como unidad en gráficos: usá unidades naturales (tareas, cab., ha, USD, días).
@@ -535,15 +568,16 @@ ${liveSnapshot}`;
         data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() ||
         'No pude generar una respuesta en este momento.';
 
-      setMessages((prev) => [...prev, { role: 'assistant', text: reply }]);
+      setMessages((prev) => [...prev, { role: 'assistant', text: reply, query: text }]);
     } catch (err) {
       // Fallback local inteligente con datos reales si falla la API externa
-      const fallbackSummary = tryLocalInstantReply('resumen operativo de hoy');
+      const fallbackSummary = tryLocalInstantReply(text);
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
           text: `⚠️ La consulta a IA externa no respondió (${err.message}). Mientras tanto, te dejo los datos vivos actuales:\n\n${fallbackSummary}`,
+          query: text,
         },
       ]);
     } finally {
@@ -671,8 +705,30 @@ ${liveSnapshot}`;
                       <div className="w-8 h-8 rounded-xl bg-emerald-900 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
                         <Sparkles className="w-4 h-4" />
                       </div>
-                      <div className="max-w-[90%] bg-white border border-slate-200/80 shadow-sm rounded-2xl rounded-tl-sm p-4 text-slate-700 text-[13.5px] leading-relaxed space-y-3">
+                      <div className="max-w-[90%] bg-white border border-slate-200/80 shadow-sm rounded-2xl rounded-tl-sm p-4 text-slate-700 text-[13.5px] leading-relaxed space-y-2.5">
                         {renderCopilotMarkdown(m.text)}
+                        {typeof onNavigate === 'function' && (() => {
+                          const quickActions = getQuickActionChips(m.query, m.text);
+                          if (quickActions.length === 0) return null;
+                          return (
+                            <div className="pt-2.5 mt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                              {quickActions.map((act) => (
+                                <button
+                                  key={act.tab}
+                                  type="button"
+                                  onClick={() => {
+                                    onNavigate(act.tab);
+                                    setOpen(false);
+                                    setFullscreen(false);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 text-emerald-900 text-[11px] font-bold transition cursor-pointer"
+                                >
+                                  {act.label}
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   )
