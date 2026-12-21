@@ -572,14 +572,14 @@ ${liveSnapshot}`;
     <>
       {fullscreen && (
         <div
-          className="fixed inset-0 z-40 print:hidden bg-slate-950/40 backdrop-blur-[2px]"
+          className="fixed inset-0 z-40 print:hidden bg-slate-950/45 backdrop-blur-[2px]"
           onClick={() => setFullscreen(false)}
         />
       )}
       <div
         className={
           fullscreen
-            ? 'fixed inset-3 sm:inset-5 rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
+            ? 'fixed inset-3 sm:inset-6 rounded-2xl overflow-hidden z-50 print:hidden bg-white shadow-2xl border border-slate-200/80 flex flex-col transition-all'
             : 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[460px] sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
         }
       >
@@ -637,9 +637,9 @@ ${liveSnapshot}`;
             </div>
           </div>
 
-          {/* Cuerpo del Chat (centrado max-w-4xl en pantalla completa) */}
+          {/* Cuerpo del Chat (centrado max-w-3xl para una columna limpia) */}
           <div className="flex-1 overflow-y-auto px-4 py-5 bg-slate-50/70">
-            <div className={`${fullscreen ? 'max-w-4xl' : 'max-w-3xl'} mx-auto w-full space-y-4`}>
+            <div className="max-w-3xl mx-auto w-full space-y-4">
               {messages.length === 0 ? (
                 <div className="space-y-3 py-2">
                   <p className="text-slate-600 text-sm font-medium leading-relaxed">
@@ -688,26 +688,32 @@ ${liveSnapshot}`;
             </div>
           </div>
 
-          {/* Input centrado max-w-3xl */}
+          {/* Input tipo cápsula unificada centrado max-w-3xl */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend();
             }}
-            className="p-3 bg-white border-t border-slate-200 shrink-0"
+            className="px-4 py-3 bg-white border-t border-slate-200 shrink-0"
           >
-            <div className="max-w-3xl mx-auto w-full flex items-center gap-2">
-              <input
-                type="text"
+            <div className="max-w-3xl mx-auto w-full flex items-end gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-sm focus-within:border-emerald-600 focus-within:ring-2 focus-within:ring-emerald-500/20 transition">
+              <textarea
+                rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
                 placeholder="Preguntá sobre rodeos, potreros, siembras o tareas..."
-                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                className="border-0 focus:ring-0 outline-none bg-transparent flex-1 resize-none text-sm text-slate-900 placeholder:text-slate-400 py-1.5 max-h-28"
               />
               <button
                 type="submit"
                 disabled={loading || !input.trim()}
-                className="p-2.5 rounded-xl bg-emerald-900 hover:bg-emerald-800 disabled:opacity-50 text-white cursor-pointer transition shrink-0"
+                className="w-9 h-9 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:bg-slate-200 disabled:text-slate-400 text-white flex items-center justify-center cursor-pointer transition shrink-0"
                 title="Enviar consulta"
               >
                 <Send className="w-4 h-4" />
