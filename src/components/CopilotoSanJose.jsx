@@ -39,11 +39,11 @@ function KpiBlockRenderer({ rawJson }) {
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
               {String(it.label || it.titulo || '')}
             </span>
-            <span className="text-sm font-black text-slate-950 tabular-nums mt-1 leading-tight">
+            <span className="text-base font-bold text-slate-950 tabular-nums whitespace-nowrap mt-1 leading-tight">
               {String(it.value ?? it.valor ?? '')}
             </span>
             {(it.sub || it.detalle) && (
-              <span className="text-[10px] text-emerald-700 font-semibold mt-0.5 truncate">
+              <span className="text-[11px] text-emerald-700 font-semibold mt-0.5 leading-snug">
                 {String(it.sub || it.detalle)}
               </span>
             )}
@@ -85,9 +85,9 @@ function ChartBlockRenderer({ rawJson }) {
                     {val.toLocaleString('es-AR')}{unit}
                   </span>
                 </div>
-                <div className="h-2 w-full bg-slate-200/80 rounded-full overflow-hidden">
+                <div className="h-2.5 w-full bg-slate-200/80 rounded-full overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all ${barColors[idx % barColors.length]}`}
+                    className={`h-full rounded-full transition-all bg-gradient-to-r from-emerald-600 to-teal-500 ${idx === 0 ? '' : 'opacity-85'}`}
                     style={{ width: `${val === 0 ? 0 : pct}%` }}
                   />
                 </div>
@@ -525,13 +525,20 @@ ${liveSnapshot}`;
   }
 
   return (
-    <div
-      className={
-        fullscreen
-          ? 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[680px] sm:h-[680px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
-          : 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[440px] sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
-      }
-    >
+    <>
+      {fullscreen && (
+        <div
+          className="fixed inset-0 z-40 print:hidden bg-slate-950/40 backdrop-blur-[2px]"
+          onClick={() => setFullscreen(false)}
+        />
+      )}
+      <div
+        className={
+          fullscreen
+            ? 'fixed inset-3 sm:inset-5 rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
+            : 'fixed inset-x-0 bottom-0 h-[86dvh] w-full rounded-t-2xl sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[460px] sm:h-[640px] sm:max-h-[calc(100vh-3rem)] sm:rounded-2xl z-50 print:hidden bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden transition-all'
+        }
+      >
           {/* Cabecera */}
           <div className="px-4 py-3 bg-[#0B1915] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
@@ -586,9 +593,9 @@ ${liveSnapshot}`;
             </div>
           </div>
 
-          {/* Cuerpo del Chat (centrado max-w-3xl) */}
+          {/* Cuerpo del Chat (centrado max-w-4xl en pantalla completa) */}
           <div className="flex-1 overflow-y-auto px-4 py-5 bg-slate-50/70">
-            <div className="max-w-3xl mx-auto w-full space-y-4">
+            <div className={`${fullscreen ? 'max-w-4xl' : 'max-w-3xl'} mx-auto w-full space-y-4`}>
               {messages.length === 0 ? (
                 <div className="space-y-3 py-2">
                   <p className="text-slate-600 text-sm font-medium leading-relaxed">
@@ -620,7 +627,7 @@ ${liveSnapshot}`;
                       <div className="w-8 h-8 rounded-xl bg-emerald-900 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
                         <Sparkles className="w-4 h-4" />
                       </div>
-                      <div className="max-w-[88%] bg-white border border-slate-200/80 shadow-sm rounded-2xl rounded-tl-sm px-5 py-4 text-slate-700 text-sm">
+                      <div className="max-w-[90%] bg-white border border-slate-200/80 shadow-sm rounded-2xl rounded-tl-sm p-4 text-slate-700 text-[13.5px] leading-relaxed space-y-3">
                         {renderCopilotMarkdown(m.text)}
                       </div>
                     </div>
@@ -663,6 +670,7 @@ ${liveSnapshot}`;
               </button>
             </div>
           </form>
-        </div>
+      </div>
+    </>
   );
 }

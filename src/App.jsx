@@ -1971,24 +1971,6 @@ export default function App() {
             </button>
           )}
 
-          {/* Botón Copiloto IA en Sidebar (evita superposición con modales y tablas) */}
-          <button
-            type="button"
-            onClick={() => {
-              setShowCopilotoSanJose((v) => !v);
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer border ${
-              showCopilotoSanJose
-                ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
-                : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/35'
-            }`}
-            title="Abrir o cerrar Copiloto IA de Estancia San José"
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Copiloto IA</span>
-          </button>
-
           {/* Fila 1: Utilidades discretas en 3 columnas */}
           <div className="grid grid-cols-3 gap-1">
             <button
