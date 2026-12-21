@@ -6,6 +6,7 @@ import {
   calcularMetricasVentas,
   calcularPuntoEquilibrioGanadero,
 } from '../utils/valuationEngine.js';
+import InfoTooltip from './InfoTooltip.jsx';
 
 const MESES_CAMPANA_DEF = [
   { m: 9, label: 'Sep', pesoEstacional: 1.15, nota: 'Sanidad / Siembras' },
@@ -73,11 +74,13 @@ export default function CostosMargenesPanel({
       : (resumenEficiencia?.costoTotalActual || 0) / Math.max(1, mesesTranscurridos.length || 1);
 
     const meses = mesesBase.map((m) => {
-      const montoUsd = m.isCerradoOActual
+      const esActualSinCierre = m.ym === hoyYm && m.realUsd <= 0;
+      const montoUsd = m.isCerradoOActual && !esActualSinCierre
         ? m.realUsd
         : Math.round(promedioMensualUsd * m.pesoEstacional);
       return {
         ...m,
+        esActualSinCierre,
         montoUsd,
         montoArs: Math.round(montoUsd * tcRef),
       };
@@ -179,9 +182,32 @@ export default function CostosMargenesPanel({
       ? '1 mes'
       : `${flujo12Meses.mesesConMovimientos} meses`;
 
-  const rubrosActivos = (resumenEficiencia?.rubrosComparativa || []).filter(
-    (r) => (Number(r.actual) || 0) > 0
-  );
+  const rubrosActivos = useMemo(() => {
+    const fromResumen = (resumenEficiencia?.rubrosComparativa || []).filter(
+      (r) => (Number(r.actual) || 0) > 0
+    );
+    if (fromResumen.length > 0) return fromResumen;
+
+    // Fallback directo desde gastos + laboresSiembras para nunca mostrar tabla vacía si hay gastos reales
+    const map = new Map();
+    (gastos || []).forEach((g) => {
+      const usd = getGastoUsd(g, tcRef);
+      if (usd <= 0) return;
+      const k = String(g.rubro || g.categoria || 'Varios').trim() || 'Varios';
+      map.set(k, (map.get(k) || 0) + usd);
+    });
+    const siembraUsd = (laboresSiembras || []).reduce(
+      (acc, l) => acc + (getSiembraCostoUsd(l, tcRef) || 0),
+      0
+    );
+    if (siembraUsd > 0) {
+      map.set('Siembras & Pasturas', (map.get('Siembras & Pasturas') || 0) + siembraUsd);
+    }
+    return Array.from(map.entries())
+      .map(([rubro, actual]) => ({ rubro, actual }))
+      .sort((a, b) => b.actual - a.actual);
+  }, [resumenEficiencia, gastos, laboresSiembras, tcRef]);
+
   const totalRubrosUsd =
     rubrosActivos.reduce((acc, r) => acc + (Number(r.actual) || 0), 0) || 1;
 
@@ -191,8 +217,13 @@ export default function CostosMargenesPanel({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* 1. Gasto Acumulado vs Proyección Anualizada 12M */}
         <div className="bg-white rounded-2xl border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-[0_2px_12px_-3px_rgba(15,23,42,0.08)] p-5 space-y-1.5 tabular-nums">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Gasto Acumulado vs. Proyección 12M
+          <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Gasto Acumulado vs. Proyección 12M</span>
+            <InfoTooltip
+              title="Gasto Acumulado vs. Proyección 12M"
+              description={`Suma el gasto real de los ${mesesLabel} con movimientos registrados y proyecta los 12 meses del ejercicio según ese ritmo mensual y estacionalidad.`}
+              align="left"
+            />
           </div>
           <div className="text-2xl font-black text-slate-950 tracking-tight">
             ${metricasFinancieras.gastoAcumArs.toLocaleString('es-AR')}{' '}
@@ -271,10 +302,10 @@ export default function CostosMargenesPanel({
           </div>
           <div className="flex items-center gap-3 text-[11px] font-bold">
             <span className="inline-flex items-center gap-1.5 text-slate-700">
-              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Real ({flujo12Meses.mesesCerradosCount}m)
+              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-700" /> Ejecutado ({mesesLabel})
             </span>
             <span className="inline-flex items-center gap-1.5 text-slate-600">
-              <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 border border-dashed border-slate-500" /> Proyectado
+              <span className="w-2.5 h-2.5 rounded-sm bg-slate-300 border border-dashed border-slate-500" /> En curso / Proyectado
             </span>
           </div>
         </div>
@@ -293,12 +324,12 @@ export default function CostosMargenesPanel({
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
                     className={`w-full max-w-[28px] rounded-t-lg transition-all ${
-                      m.isCerradoOActual
+                      m.isCerradoOActual && !m.esActualSinCierre
                         ? 'bg-emerald-700 hover:bg-emerald-800'
                         : 'bg-slate-200 border border-dashed border-slate-400 hover:bg-slate-300'
                     }`}
                     style={{ height: `${pctH}%` }}
-                    title={`${m.label} ${m.yr} (${m.isCerradoOActual ? 'Real' : 'Proyectado'}): USD ${Math.round(m.montoUsd).toLocaleString('es-AR')} · ${m.nota}`}
+                    title={`${m.label} ${m.yr} (${m.esActualSinCierre ? 'En curso / Proyectado' : m.isCerradoOActual ? 'Real' : 'Proyectado'}): $${Math.round(m.montoArs).toLocaleString('es-AR')} ARS · USD ${Math.round(m.montoUsd).toLocaleString('es-AR')} · ${m.nota}`}
                   />
                 </div>
                 <span className="text-[10px] font-extrabold text-slate-700">{m.label}</span>
@@ -309,7 +340,7 @@ export default function CostosMargenesPanel({
 
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
           <span className="font-semibold text-slate-600">
-            Total Proyectado 12 Meses (Sep → Ago):
+            Total Proyectado 12 Meses (Sep → Ago) · <span className="text-slate-400 font-normal">TC ref: ${tcRef.toLocaleString('es-AR')} ARS/USD</span>
           </span>
           <span className="font-black text-slate-950">
             ${metricasFinancieras.proy12mArs.toLocaleString('es-AR')} ARS{' '}
