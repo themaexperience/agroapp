@@ -400,6 +400,112 @@ export default function SiembrasView({
   const [fichaSiembraId, setFichaSiembraId] = useState(null);
   const [fichaTab, setFichaTab] = useState('tecnica'); // 'tecnica' | 'presupuesto'
 
+  // Selección múltiple y Panel de "Impacto en Hacienda y Terreno"
+  const [selectedSiembraIds, setSelectedSiembraIds] = useState([]);
+  const [showImpactoModal, setShowImpactoModal] = useState(false);
+  const [impactoCatCarne, setImpactoCatCarne] = useState('ternero'); // 'ternero' | 'vaca' | 'vaquillona'
+  const [impactoParams, setImpactoParams] = useState({
+    rindeKgHa: 4500,
+    consumoKgDia: 12,
+    cargaEvHa: 2.2,
+    diasUso: 90,
+    anosAmortizacion: 4,
+  });
+
+  const toggleSelectSiembra = (id) => {
+    const sid = String(id);
+    setSelectedSiembraIds((prev) =>
+      prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]
+    );
+  };
+
+  const impactoConsolidado = useMemo(() => {
+    const selList = (siembras || []).filter((s) => selectedSiembraIds.includes(String(s.id)));
+    let totalHa = 0;
+    let totalUsd = 0;
+    let gastoCampanaUsd = 0;
+    let inversionPlurianualUsd = 0;
+    const potMap = new Map();
+
+    selList.forEach((s) => {
+      const multiMeta = parseMultiPotreroMeta(s, potreros);
+      const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
+      const ha =
+        multiMeta.superficie_total_ha ||
+        Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+      const res = calcResumenEconomicoSiembra(s, ha);
+      totalHa += ha;
+      totalUsd += res.totalInvertido;
+
+      const tipoTxt = `${multiMeta.tipo_recurso || ''} ${multiMeta.modalidad_agronomica || ''} ${s.cultivo_variedad || ''}`.toLowerCase();
+      const esPlurianual = tipoTxt.includes('perenne') || tipoTxt.includes('pastura') || tipoTxt.includes('promoci');
+      if (esPlurianual) inversionPlurianualUsd += res.totalInvertido;
+      else gastoCampanaUsd += res.totalInvertido;
+
+      const lotes = multiMeta.lotes_asignados.length > 0
+        ? multiMeta.lotes_asignados
+        : s.potrero_numero != null
+          ? [{ potrero_numero: s.potrero_numero, potrero_nombre: potObj?.nombre || `Potrero ${s.potrero_numero}`, hectareas_sembradas: ha }]
+          : [];
+      lotes.forEach((l) => {
+        const key = String(l.potrero_numero);
+        const prev = potMap.get(key) || { numero: l.potrero_numero, nombre: l.potrero_nombre || `Potrero ${l.potrero_numero}`, ha: 0 };
+        prev.ha += Number(l.hectareas_sembradas || 0);
+        potMap.set(key, prev);
+      });
+    });
+
+    const totalArs = Math.round(totalUsd * tcDolar);
+    const usdHa = totalHa > 0 ? totalUsd / totalHa : 0;
+
+    // Equivalente en carne (referencia MAG vigente)
+    const MAG_REF = {
+      ternero: { label: 'Ternero', precioKg: 3400, pesoCab: 200 },
+      vaca: { label: 'Vaca', precioKg: 2350, pesoCab: 420 },
+      vaquillona: { label: 'Vaquillona', precioKg: 3100, pesoCab: 300 },
+    };
+    const catRef = MAG_REF[impactoCatCarne] || MAG_REF.ternero;
+    const kgCarneEquiv = catRef.precioKg > 0 ? Math.round(totalArs / catRef.precioKg) : 0;
+    const cabEquiv = catRef.pesoCab > 0 ? Math.round((kgCarneEquiv / catRef.pesoCab) * 10) / 10 : 0;
+
+    // Impacto en Hacienda
+    const rinde = Math.max(0, Number(impactoParams.rindeKgHa) || 0);
+    const consumo = Math.max(0.1, Number(impactoParams.consumoKgDia) || 12);
+    const cargaEv = Math.max(0, Number(impactoParams.cargaEvHa) || 0);
+    const produccionTotalKg = Math.round(totalHa * rinde);
+    const animalesSostenidos = Math.round(totalHa * cargaEv);
+    const diasComidaEst = animalesSostenidos > 0 ? Math.round(produccionTotalKg / (animalesSostenidos * consumo)) : 0;
+
+    // Impacto en Terreno
+    const metaHa = Math.max(1, Number(superficieTrabajableHa) || 450);
+    const supCampoTotal = (potreros || []).reduce((acc, p) => acc + (Number(p.hectareas) || 0), 0) || 2068.1;
+    const pctMeta = Math.round((totalHa / metaHa) * 1000) / 10;
+    const pctCampo = Math.round((totalHa / supCampoTotal) * 1000) / 10;
+
+    return {
+      count: selList.length,
+      items: selList,
+      totalHa,
+      totalUsd,
+      totalArs,
+      usdHa,
+      gastoCampanaUsd,
+      inversionPlurianualUsd,
+      cuotaAnualPlurianualUsd: inversionPlurianualUsd / Math.max(1, Number(impactoParams.anosAmortizacion) || 4),
+      catRef,
+      kgCarneEquiv,
+      cabEquiv,
+      produccionTotalKg,
+      animalesSostenidos,
+      diasComidaEst,
+      potrerosInvolucrados: Array.from(potMap.values()),
+      metaHa,
+      supCampoTotal,
+      pctMeta,
+      pctCampo,
+    };
+  }, [siembras, selectedSiembraIds, potreros, tcDolar, impactoCatCarne, impactoParams, superficieTrabajableHa]);
+
   // Si se cambia a Modo Producción mientras está abierta la pestaña Presupuesto, volver a Ficha Técnica
   useEffect(() => {
     if (!showMoney && fichaTab === 'presupuesto') {
@@ -2356,6 +2462,7 @@ export default function SiembrasView({
               const totalArs = Math.round(res.totalInvertido * tcDolar);
               const totalHaArs = Math.round(res.totalHa * tcDolar);
 
+              const isSelected = selectedSiembraIds.includes(String(s.id));
               return (
                 <div
                   key={s.id}
@@ -2364,11 +2471,24 @@ export default function SiembrasView({
                     setFichaSiembraId(s.id);
                     setFichaTab('tecnica');
                   }}
-                  className="bg-white rounded-2xl border border-slate-200/90 hover:border-emerald-400 hover:shadow-md shadow-sm p-4 transition cursor-pointer group"
+                  className={`bg-white rounded-2xl border shadow-sm p-4 transition cursor-pointer group ${
+                    isSelected
+                      ? 'border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-50/20'
+                      : 'border-slate-200/90 hover:border-emerald-400 hover:shadow-md'
+                  }`}
                 >
                   {/* Fila 1: Header de ancho completo */}
                   <div className="flex items-center justify-between gap-3 w-full pb-2 mb-2 border-b border-slate-100">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelectSiembra(s.id)}
+                        aria-label={`Seleccionar ${s.cultivo_variedad}`}
+                        title="Seleccionar para calcular impacto consolidado"
+                        className="w-4 h-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-600 cursor-pointer shrink-0"
+                      />
                       <h3 className="text-base font-black text-slate-950 group-hover:text-emerald-900">
                         {s.cultivo_variedad}
                       </h3>
@@ -4035,6 +4155,262 @@ export default function SiembrasView({
             <div className="text-center">
               <div className="border-b border-slate-400 mb-1 h-5" />
               <div className="font-bold">V°B° Administración — Estancia San José</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BARRA FLOTANTE DE SELECCIÓN MÚLTIPLE */}
+      {impactoConsolidado.count > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 print:hidden max-w-[95vw]">
+          <div className="bg-slate-900 text-white rounded-2xl px-4 py-2.5 shadow-2xl border border-emerald-500/30 flex flex-wrap items-center gap-3">
+            <div className="text-xs font-bold tabular-nums">
+              <span className="text-emerald-300 font-black">
+                {impactoConsolidado.count} {impactoConsolidado.count === 1 ? 'siembra seleccionada' : 'siembras seleccionadas'}
+              </span>
+              <span className="text-slate-400 mx-1.5">·</span>
+              <span>{impactoConsolidado.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales</span>
+              {showMoney && (
+                <>
+                  <span className="text-slate-400 mx-1.5">·</span>
+                  <span className="text-amber-300 font-black">
+                    USD {Math.round(impactoConsolidado.totalUsd).toLocaleString('es-AR')} invertidos
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => setShowImpactoModal(true)}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition cursor-pointer whitespace-nowrap"
+              >
+                Ver Impacto
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedSiembraIds([])}
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-bold transition cursor-pointer"
+              >
+                Limpiar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: IMPACTO DE INVERSIÓN EN HACIENDA Y TERRENO */}
+      {showImpactoModal && (
+        <div
+          className="fixed inset-0 z-[1150] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in duration-150"
+          onClick={() => setShowImpactoModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  Análisis Consolidado · {impactoConsolidado.count} {impactoConsolidado.count === 1 ? 'lote' : 'lotes'}
+                </div>
+                <h3 className="text-base sm:text-lg font-black mt-0.5">
+                  Impacto de Inversión en Hacienda y Terreno
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  {impactoConsolidado.items.map((x) => x.cultivo_variedad).join(' + ')} ·{' '}
+                  {impactoConsolidado.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowImpactoModal(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5 text-xs">
+              {/* BLOQUE 1: INVERSIÓN & EQUIVALENTE EN CARNE */}
+              {showMoney && (
+                <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-black uppercase tracking-wider text-emerald-900">
+                      1. Inversión & Equivalente en Carne (MAG)
+                    </h4>
+                    <div className="inline-flex items-center gap-1 bg-white border border-emerald-200 rounded-lg p-0.5">
+                      {[
+                        { id: 'ternero', label: 'Ternero' },
+                        { id: 'vaca', label: 'Vaca' },
+                        { id: 'vaquillona', label: 'Vaquillona' },
+                      ].map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setImpactoCatCarne(cat.id)}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                            impactoCatCarne === cat.id
+                              ? 'bg-emerald-800 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">Total Invertido</div>
+                      <div className="text-xl font-black text-emerald-950 tabular-nums mt-0.5">
+                        USD {Math.round(impactoConsolidado.totalUsd).toLocaleString('es-AR')}
+                      </div>
+                      <div className="text-[11px] text-slate-600 font-semibold tabular-nums">
+                        ${impactoConsolidado.totalArs.toLocaleString('es-AR')} ARS · USD {Math.round(impactoConsolidado.usdHa).toLocaleString('es-AR')}/ha
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">
+                        Equivalente en Carne ({impactoConsolidado.catRef.label})
+                      </div>
+                      <div className="text-xl font-black text-slate-900 tabular-nums mt-0.5">
+                        {impactoConsolidado.kgCarneEquiv.toLocaleString('es-AR')} kg
+                      </div>
+                      <div className="text-[11px] text-emerald-800 font-bold tabular-nums">
+                        ≈ {impactoConsolidado.cabEquiv.toLocaleString('es-AR')} cab. ({impactoConsolidado.catRef.pesoCab} kg · ${impactoConsolidado.catRef.precioKg.toLocaleString('es-AR')}/kg)
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-white border border-emerald-200">
+                      <div className="text-[10px] font-bold uppercase text-slate-500">Campaña vs. Plurianual</div>
+                      <div className="text-[11px] text-slate-700 font-semibold mt-1 space-y-0.5 tabular-nums">
+                        <div>
+                          Campaña (1 año): <strong className="text-slate-950">USD {Math.round(impactoConsolidado.gastoCampanaUsd).toLocaleString('es-AR')}</strong>
+                        </div>
+                        <div>
+                          Plurianual ({impactoParams.anosAmortizacion}a):{' '}
+                          <strong className="text-emerald-900">USD {Math.round(impactoConsolidado.inversionPlurianualUsd).toLocaleString('es-AR')}</strong>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* BLOQUE 2: IMPACTO EN HACIENDA (ESTIMACIÓN EDITABLE) */}
+              <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-sky-900">
+                  2. Impacto en Hacienda (Estimación Productiva)
+                </h4>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Rinde (kg MS/ha)
+                    </label>
+                    <input
+                      type="number"
+                      value={impactoParams.rindeKgHa}
+                      onChange={(e) => setImpactoParams({ ...impactoParams, rindeKgHa: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white font-bold text-slate-900 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Consumo (kg/cab/día)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={impactoParams.consumoKgDia}
+                      onChange={(e) => setImpactoParams({ ...impactoParams, consumoKgDia: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white font-bold text-slate-900 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                      Carga Obj. (EV/ha)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={impactoParams.cargaEvHa}
+                      onChange={(e) => setImpactoParams({ ...impactoParams, cargaEvHa: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white font-bold text-slate-900 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-white border border-sky-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Producción Total Est.</div>
+                    <div className="text-lg font-black text-sky-950 tabular-nums mt-0.5">
+                      {impactoConsolidado.produccionTotalKg.toLocaleString('es-AR')} kg MS
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-sky-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Animales Sostenidos</div>
+                    <div className="text-lg font-black text-sky-950 tabular-nums mt-0.5">
+                      {impactoConsolidado.animalesSostenidos.toLocaleString('es-AR')} EV
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-sky-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Días de Comida / Pastoreo</div>
+                    <div className="text-lg font-black text-sky-950 tabular-nums mt-0.5">
+                      {impactoConsolidado.diasComidaEst} días
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* BLOQUE 3: IMPACTO EN TERRENO */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-700">
+                  3. Impacto en Terreno & Cobertura
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Superficie Mejorada</div>
+                    <div className="text-lg font-black text-slate-950 tabular-nums mt-0.5">
+                      {impactoConsolidado.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Sobre Meta Trabajable</div>
+                    <div className="text-lg font-black text-emerald-900 tabular-nums mt-0.5">
+                      {impactoConsolidado.pctMeta}% <span className="text-xs font-semibold text-slate-500">de {impactoConsolidado.metaHa} ha</span>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">Sobre Campo Total GIS</div>
+                    <div className="text-lg font-black text-slate-900 tabular-nums mt-0.5">
+                      {impactoConsolidado.pctCampo}% <span className="text-xs font-semibold text-slate-500">de {impactoConsolidado.supCampoTotal.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {impactoConsolidado.potrerosInvolucrados.map((p) => (
+                    <span
+                      key={p.numero}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-800 tabular-nums"
+                    >
+                      Potrero {p.numero} · {p.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowImpactoModal(false)}
+                className="px-4 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Cerrar
+              </button>
             </div>
           </div>
         </div>
