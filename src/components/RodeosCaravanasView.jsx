@@ -3854,59 +3854,84 @@ export default function RodeosCaravanasView({
 
       let y = drawSanJosePdfHeader(doc, {
         title: 'PLANILLA DE RECUENTO DE RODEOS EN CAMPO',
-        customSubline: `Las Flores, Pcia. de Buenos Aires (2.068,1 ha) · Stock Oficial: ${rodeos.length} rodeos = ${(totalesRodeos.total || 0).toLocaleString('es-AR')} cabezas`,
+        customSubline: `Las Flores, Bs. As. (2.068,1 ha) · Stock Oficial: ${rodeos.length} rodeos = ${(totalesRodeos.total || 0).toLocaleString('es-AR')} cab.`,
         subtitle: 'Planilla de manga y control a caballo',
         fechaOperacion,
         logoDataUrl,
       });
 
-      // Bloque resumen comparativo sutil debajo del encabezado
+      // Tira de 4 tarjetas KPI compactas (reemplaza la barra gris larga)
+      let corteSubStr = `${rodeos.length} rodeos activos`;
       if (tieneComparativa) {
-        // Formatear fecha y hora limpia sin caracteres corruptos ni desfases
         let fechaSnapshotStr = '';
         if (ultimoSnapshot.fecha_corte) {
           const d = new Date(ultimoSnapshot.fecha_corte);
           if (!isNaN(d.getTime())) {
-            const dayStr = new Intl.DateTimeFormat('es-AR', {
+            fechaSnapshotStr = new Intl.DateTimeFormat('es-AR', {
               day: '2-digit',
               month: '2-digit',
               year: 'numeric',
               timeZone: 'America/Argentina/Buenos_Aires',
             }).format(d);
-            const timeStr = new Intl.DateTimeFormat('es-AR', {
-              hour: '2-digit',
-              minute: '2-digit',
-              hour12: false,
-              timeZone: 'America/Argentina/Buenos_Aires',
-            }).format(d);
-            fechaSnapshotStr = `${dayStr} · ${timeStr} hs`;
           }
         }
-        if (!fechaSnapshotStr) {
-          fechaSnapshotStr = formatFechaHoraCorteAR(ultimoSnapshot.fecha_corte);
-        }
+        const corteNum = ultimoSnapshot.numero_corte ? `#${ultimoSnapshot.numero_corte}` : 'previo';
+        corteSubStr = `Corte ${corteNum}${fechaSnapshotStr ? ` · ${fechaSnapshotStr}` : ''}`;
+      }
 
-        const corteNum = ultimoSnapshot.numero_corte ? `#${ultimoSnapshot.numero_corte}` : '';
-        const corteLabel = corteNum ? `Corte ${corteNum}` : 'Corte previo';
+      const totTorosKpi = (totalesRodeos.toros_padres || 0) + (totalesRodeos.toritos || 0);
+      const kpiCards = [
+        {
+          label: 'STOCK OFICIAL',
+          value: `${(totalesRodeos.total || 0).toLocaleString('es-AR')} cab.`,
+          sub: corteSubStr,
+          accent: [6, 78, 59],
+        },
+        {
+          label: 'VACAS',
+          value: `${(totalesRodeos.vacas || 0).toLocaleString('es-AR')} cab.`,
+          sub: `${totalesRodeos.potrerosOcupados?.size || 0} potreros ocupados`,
+          accent: [15, 23, 42],
+        },
+        {
+          label: 'TERNEROS',
+          value: `${(totalesRodeos.terneros || 0).toLocaleString('es-AR')} cab.`,
+          sub: `${totalesRodeos.terneros_machos || 0}M / ${totalesRodeos.terneros_hembras || 0}H`,
+          accent: [15, 23, 42],
+        },
+        {
+          label: 'TOROS / VAQUILLONAS',
+          value: `${totTorosKpi} Toros · ${totalesRodeos.vaquillonas_reposicion || 0} Vaq.`,
+          sub: 'Reproductores y reposición',
+          accent: [15, 23, 42],
+        },
+      ];
 
-        const stockAnterior = Number(ultimoSnapshot.total_cabezas) || 0;
-        const stockActual = Number(totalesRodeos.total) || 0;
-        const ajustesN = stockActual - (stockAnterior + nacCount - ventCount - mortCount);
-        const ajustesSign = ajustesN > 0 ? `+${ajustesN.toLocaleString('es-AR')}` : `${ajustesN.toLocaleString('es-AR')}`;
-
-        const ecuacionText = `${corteLabel} (${fechaSnapshotStr}): ${stockAnterior.toLocaleString('es-AR')} cab.  ·  Altas: +${nacCount.toLocaleString('es-AR')}  ·  Ventas: -${ventCount.toLocaleString('es-AR')}  ·  Bajas: -${mortCount.toLocaleString('es-AR')}  ·  Ajustes: ${ajustesSign}  ·  Stock Actual: ${stockActual.toLocaleString('es-AR')} cab.`;
-
+      const cardGap = 3;
+      const cardW = (273 - cardGap * 3) / 4;
+      const cardH = 12.5;
+      kpiCards.forEach((k, i) => {
+        const cx = 12 + i * (cardW + cardGap);
         doc.setFillColor(248, 250, 252);
         doc.setDrawColor(203, 213, 225);
-        doc.roundedRect(12, y, 273, 7.5, 1.2, 1.2, 'FD');
+        doc.roundedRect(cx, y, cardW, cardH, 1.5, 1.5, 'FD');
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.3);
-        doc.setTextColor(15, 23, 42);
-        doc.text(ecuacionText, 148.5, y + 5, { align: 'center' });
+        doc.setFontSize(6.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(k.label, cx + 3, y + 3.6);
 
-        y += 9.5;
-      }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.2);
+        doc.setTextColor(k.accent[0], k.accent[1], k.accent[2]);
+        doc.text(k.value, cx + 3, y + 8.1);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.3);
+        doc.setTextColor(100, 116, 139);
+        doc.text(k.sub, cx + 3, y + 11.2);
+      });
+      y += cardH + 2.5;
 
       // Mapeo separado de VENTAS y BAJAS/MORTANDADES ocurridas desde el último corte
       const fechaUltCorte = ultimoSnapshot && ultimoSnapshot.fecha_corte
@@ -3967,41 +3992,45 @@ export default function RodeosCaravanasView({
         }
       });
 
-      // Encabezado de tabla: 9 columnas oficiales limpias (VENTAS y BAJAS separadas)
+      // Encabezado de tabla: 10 columnas compactas (con columna RECUENTO para lapicera en manga)
       const cols = [
         { label: 'RODEO', x: 14, align: 'left' },
-        { label: 'POTRERO / LOTE', x: 58, align: 'left' },
-        { label: 'VACAS', x: 100, align: 'center' },
-        { label: 'TERNEROS (M/H)', x: 121, align: 'center' },
-        { label: 'TOROS / VAQ.', x: 146, align: 'center' },
-        { label: 'STOCK SIST.', x: 170, align: 'center' },
-        { label: 'VENTAS', x: 192, align: 'center' },
-        { label: 'BAJAS', x: 212, align: 'center' },
-        { label: 'NOTAS / NOVEDADES EN MANGA', x: 228, align: 'left' },
+        { label: 'POTRERO / LOTE', x: 54, align: 'left' },
+        { label: 'VACAS', x: 93, align: 'center' },
+        { label: 'TERNEROS (M/H)', x: 114, align: 'center' },
+        { label: 'TOROS / VAQ.', x: 139, align: 'center' },
+        { label: 'STOCK SIST.', x: 162, align: 'center' },
+        { label: 'RECUENTO', x: 181, align: 'center' },
+        { label: 'VENTAS', x: 199, align: 'center' },
+        { label: 'BAJAS', x: 215, align: 'center' },
+        { label: 'NOTAS / NOVEDADES EN MANGA', x: 229, align: 'left' },
       ];
 
       doc.setFillColor(15, 23, 42);
-      doc.rect(12, y, 273, 7.5, 'F');
+      doc.rect(12, y, 273, 6.6, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7);
+      doc.setFontSize(6.6);
       cols.forEach((c) =>
-        doc.text(c.label, c.x, y + 5, { align: c.align || 'left' })
+        doc.text(c.label, c.x, y + 4.4, { align: c.align || 'left' })
       );
-      y += 7.5;
+      y += 6.6;
+
+      // Alto dinámico compacto para asegurar 1 sola hoja A4 landscape (hasta 14 rodeos)
+      const rowH = rodeos.length > 13 ? 6.4 : 7.1;
 
       rodeos.forEach((r, idx) => {
         const edit = editedRodeos[r.id] || r;
-        if (y > 175) {
+        if (y > 180) {
           doc.addPage();
           y = 18;
         }
         if (idx % 2 === 0) {
           doc.setFillColor(248, 250, 252);
-          doc.rect(12, y, 273, 8.2, 'F');
+          doc.rect(12, y, 273, rowH, 'F');
         }
         doc.setDrawColor(226, 232, 240);
-        doc.line(12, y + 8.2, 285, y + 8.2);
+        doc.line(12, y + rowH, 285, y + rowH);
 
         const rowTotal = calcTotalRodeoRow(edit);
 
@@ -4029,25 +4058,27 @@ export default function RodeosCaravanasView({
             }${cambioPotrero ? ' *Trasladado*' : ''}`
           : 'Sin potrero';
 
+        const textY = y + rowH * 0.65;
+
         doc.setTextColor(15, 23, 42);
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.3);
-        doc.text(String(edit.nombre || '').slice(0, 26), 14, y + 5.3);
+        doc.setFontSize(7.1);
+        doc.text(String(edit.nombre || '').slice(0, 24), 14, textY);
 
         doc.setFont('helvetica', cambioPotrero ? 'bold' : 'normal');
         if (cambioPotrero) doc.setTextColor(14, 116, 144);
-        doc.text(potStr.slice(0, 23), 58, y + 5.3);
+        doc.text(potStr.slice(0, 21), 54, textY);
         doc.setTextColor(15, 23, 42);
 
         doc.setFont('helvetica', 'normal');
-        doc.text(String(edit.vacas || 0), 100, y + 5.3, { align: 'center' });
+        doc.text(String(edit.vacas || 0), 93, textY, { align: 'center' });
 
         const m = parseInt(edit.terneros_machos, 10) || 0;
         const h = parseInt(edit.terneros_hembras, 10) || 0;
         const tTot = parseInt(edit.terneros, 10) || 0;
         const ternStr =
           m + h > 0 ? `${tTot} (${m}M / ${h}H)` : String(tTot);
-        doc.text(ternStr, 121, y + 5.3, { align: 'center' });
+        doc.text(ternStr, 114, textY, { align: 'center' });
 
         const tPadres = parseInt(edit.toros_padres, 10) || 0;
         const toritos = parseInt(edit.toritos, 10) || 0;
@@ -4064,15 +4095,19 @@ export default function RodeosCaravanasView({
           parts.push(`${vaq} Vaq.`);
         }
         const torosVaqStr = parts.length > 0 ? parts.join(' · ') : '-';
-        doc.text(torosVaqStr, 146, y + 5.3, { align: 'center' });
+        doc.text(torosVaqStr, 139, textY, { align: 'center' });
 
         // Total cabezas con delta si cambió
         doc.setFont('helvetica', 'bold');
         if (deltaRowStr) {
-          doc.text(`${rowTotal}${deltaRowStr}`, 170, y + 5.3, { align: 'center' });
+          doc.text(`${rowTotal}${deltaRowStr}`, 162, textY, { align: 'center' });
         } else {
-          doc.text(String(rowTotal), 170, y + 5.3, { align: 'center' });
+          doc.text(String(rowTotal), 162, textY, { align: 'center' });
         }
+
+        // Recuadro en blanco para anotar RECUENTO a lapicera en manga
+        doc.setDrawColor(203, 213, 225);
+        doc.rect(173.5, y + 1.2, 15, rowH - 2.4);
 
         const rIdKey = String(r.id);
         const rNomKey = (r.nombre || '').trim().toLowerCase();
@@ -4082,14 +4117,14 @@ export default function RodeosCaravanasView({
         const cantVentasRodeo = ventasRodeo.reduce((acc, v) => acc + v.cantidad, 0);
         if (cantVentasRodeo > 0) {
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.1);
+          doc.setFontSize(6.9);
           doc.setTextColor(3, 105, 161);
-          doc.text(`-${cantVentasRodeo} cab.`, 192, y + 5.3, { align: 'center' });
+          doc.text(`-${cantVentasRodeo}`, 199, textY, { align: 'center' });
         } else {
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.3);
+          doc.setFontSize(7.1);
           doc.setTextColor(148, 163, 184);
-          doc.text('-', 192, y + 5.3, { align: 'center' });
+          doc.text('-', 199, textY, { align: 'center' });
         }
 
         // Columna BAJAS (mortandades / bajas no comerciales)
@@ -4099,78 +4134,78 @@ export default function RodeosCaravanasView({
         if (cantBajasRodeo > 0) {
           const fechaStr = bajasRodeo[0]?.fechaDDMM || '';
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(7.1);
+          doc.setFontSize(6.8);
           doc.setTextColor(185, 28, 28);
           doc.text(
             `-${cantBajasRodeo}${fechaStr ? ` (${fechaStr})` : ''}`,
-            212,
-            y + 5.3,
+            215,
+            textY,
             { align: 'center' }
           );
         } else {
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.3);
+          doc.setFontSize(7.1);
           doc.setTextColor(148, 163, 184);
-          doc.text('-', 212, y + 5.3, { align: 'center' });
+          doc.text('-', 215, textY, { align: 'center' });
         }
 
         // Renglón punteado para NOTAS / NOVEDADES EN MANGA
         doc.setDrawColor(203, 213, 225);
         doc.setLineDashPattern([1.5, 1.5], 0);
-        doc.line(228, y + 5.5, 283, y + 5.5);
+        doc.line(229, y + rowH - 1.8, 283, y + rowH - 1.8);
         doc.setLineDashPattern([], 0);
 
-        y += 8.2;
+        y += rowH;
       });
 
       // Fila totalizadora oficial
+      const totH = 7.2;
       doc.setFillColor(6, 78, 59);
-      doc.rect(12, y, 273, 8.2, 'F');
+      doc.rect(12, y, 273, totH, 'F');
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.3);
-      doc.text(`TOTAL OFICIAL (${rodeos.length} RODEOS)`, 14, y + 5.4);
-      doc.text(`${totalesRodeos.potrerosOcupados.size} potreros ocupados`, 58, y + 5.4);
-      doc.text(String(totalesRodeos.vacas), 100, y + 5.4, { align: 'center' });
+      doc.setFontSize(7);
+      const totY = y + 4.8;
+      doc.text(`TOTAL OFICIAL (${rodeos.length} RODEOS)`, 14, totY);
+      doc.text(`${totalesRodeos.potrerosOcupados.size} potreros ocupados`, 54, totY);
+      doc.text(String(totalesRodeos.vacas), 93, totY, { align: 'center' });
       doc.text(
         `${totalesRodeos.terneros} (${totalesRodeos.terneros_machos}M / ${totalesRodeos.terneros_hembras}H)`,
-        121,
-        y + 5.4,
+        114,
+        totY,
         { align: 'center' }
       );
       const totToros = totalesRodeos.toros_padres + totalesRodeos.toritos;
       doc.text(
         `${totToros} Toros · ${totalesRodeos.vaquillonas_reposicion} Vaq.`,
-        146,
-        y + 5.4,
+        139,
+        totY,
         { align: 'center' }
       );
       doc.text(
         `${totalesRodeos.total.toLocaleString('es-AR')} cab.`,
-        170,
-        y + 5.4,
+        162,
+        totY,
+        { align: 'center' }
+      );
+      doc.text('_______', 181, totY, { align: 'center' });
+      doc.text(
+        totalVentasPeriodo > 0 ? `-${totalVentasPeriodo}` : '-',
+        199,
+        totY,
         { align: 'center' }
       );
       doc.text(
-        totalVentasPeriodo > 0 ? `-${totalVentasPeriodo} cab.` : '-',
-        192,
-        y + 5.4,
+        totalBajasPeriodo > 0 ? `-${totalBajasPeriodo}` : '-',
+        215,
+        totY,
         { align: 'center' }
       );
-      doc.text(
-        totalBajasPeriodo > 0 ? `-${totalBajasPeriodo} cab.` : '-',
-        212,
-        y + 5.4,
-        { align: 'center' }
-      );
-      doc.text('-', 255, y + 5.4, { align: 'center' });
+      doc.text('-', 255, totY, { align: 'center' });
 
-      // Margen superior de firmas ajustado a margin-top: 36px para un pie prolijo y aireado
-      if (y + 50 > 190) {
-        doc.addPage();
-        y = 20;
-      }
-      drawSanJoseSignatureFooter(doc, y + 36, {
+      // Firmas alineadas en la base de la Hoja 1 (garantiza 1 sola hoja A4 horizontal)
+      const sigY = Math.min(Math.max(y + totH + 18, 174), 185);
+      drawSanJoseSignatureFooter(doc, sigY, {
         twoSignatures: true,
         leftLabel: 'Encargado / Responsable de Campo',
         rightLabel: 'V°B° Administración San José',
