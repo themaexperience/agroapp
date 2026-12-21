@@ -1963,8 +1963,8 @@ export default function SiembrasView({
         {/* 2. KPIs GANADERO-AGRONÓMICOS Y ECONÓMICOS REALES */}
         <div className={`grid grid-cols-1 sm:grid-cols-2 ${showMoney ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3.5`}>
           {/* Tarjeta 1: Cobertura Forrajera Mejorada */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between gap-2">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-emerald-600 shadow-sm flex flex-col h-full">
+            <div className="min-h-[2.25rem] flex items-start justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Cobertura Forrajera Mejorada
               </span>
@@ -1975,7 +1975,7 @@ export default function SiembrasView({
                 {kpis.pctGis.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% GIS
               </span>
             </div>
-            <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
+            <div className="text-2xl font-black text-slate-950 mt-2 tabular-nums">
               {kpis.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
               <span className="text-sm font-bold text-slate-500">ha</span>
             </div>
@@ -2051,15 +2051,17 @@ export default function SiembrasView({
           </div>
 
           {/* Tarjeta 2: Estado de Lotes y Días de Ciclo */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Estado de Lotes y Días de Ciclo
-            </span>
-            <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-sky-600 shadow-sm flex flex-col h-full">
+            <div className="min-h-[2.25rem] flex items-start justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Estado de Lotes y Días de Ciclo
+              </span>
+            </div>
+            <div className="text-2xl font-black text-slate-950 mt-2 tabular-nums">
               {kpis.haEnCrecimiento.toLocaleString('es-AR', { maximumFractionDigits: 1 })}{' '}
               <span className="text-sm font-bold text-sky-700">ha sembradas</span>
             </div>
-            <div className="text-[11px] text-slate-600 font-medium mt-1 tabular-nums truncate">
+            <div className="text-[11px] text-slate-600 font-medium mt-auto pt-3 tabular-nums truncate">
               {kpis.loteMasProximoPastoreo ? (
                 <span className="text-sky-900 font-semibold">
                   {kpis.loteMasProximoPastoreo.cultivo}:{' '}
@@ -2079,8 +2081,8 @@ export default function SiembrasView({
 
           {/* Tarjeta 3: Inversión Promedio / ha (USD y ARS explícitos) */}
           {showMoney && (
-            <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2">
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-amber-500 shadow-sm flex flex-col h-full">
+              <div className="min-h-[2.25rem] flex items-start justify-between gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   Inversión Promedio / ha
                 </span>
@@ -2090,7 +2092,7 @@ export default function SiembrasView({
                   </span>
                 )}
               </div>
-              <div className="mt-1.5 tabular-nums">
+              <div className="mt-2 tabular-nums">
                 {kpis.lotesValorizados > 0 ? (
                   <div className="flex items-baseline gap-1.5 flex-wrap">
                     <span className="text-2xl font-black text-slate-950">
@@ -2105,7 +2107,7 @@ export default function SiembrasView({
                   <span className="text-base font-bold text-slate-500">Sin costos cargados</span>
                 )}
               </div>
-              <div className="text-[11px] mt-1 tabular-nums flex items-center justify-between gap-2">
+              <div className="text-[11px] mt-auto pt-3 tabular-nums flex items-center justify-between gap-2">
                 {kpis.lotesSinValorizar > 0 ? (
                   <span className="text-amber-700 font-semibold">
                     {kpis.lotesSinValorizar}{' '}
@@ -2121,11 +2123,13 @@ export default function SiembrasView({
           )}
 
           {/* Tarjeta 4: Próxima Siembra / Labor a Preparar */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-slate-800 shadow-sm flex flex-col justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-              Próxima Siembra / Labor a Preparar
-            </span>
-            <div className="text-2xl font-black text-slate-950 mt-1.5 tabular-nums">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 border-t-[3px] border-t-slate-800 shadow-sm flex flex-col h-full">
+            <div className="min-h-[2.25rem] flex items-start justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                Próxima Siembra / Labor a Preparar
+              </span>
+            </div>
+            <div className="text-2xl font-black text-slate-950 mt-2 tabular-nums">
               {kpis.proximaPendiente ? (
                 <div className="flex items-baseline gap-1.5 flex-wrap">
                   <span>{kpis.proximaPendiente.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })}</span>
@@ -2384,7 +2388,7 @@ export default function SiembrasView({
                             </span>
                           );
                         })()}
-                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums whitespace-nowrap shrink-0">
                           {ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha totales
                         </span>
                       </div>
