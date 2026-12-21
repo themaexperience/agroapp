@@ -49,7 +49,24 @@ const TIPOS_RECURSO = ['Verdeo Anual', 'Verdeo Estival', 'Pastura Perenne', 'Gra
 
 const TIPOS_INSUMO = ['Semilla', 'Fertilizante', 'Agroquímico/Coadyuvante'];
 
-const UNIDADES_DOSIS = ['kg/ha', 'L/ha', 'cc/ha', 'bolsas/ha'];
+const UNIDADES_DOSIS = ['kg/ha', 'L/ha', 'cc/ha', 'bolsas/ha', 'un/ha'];
+
+function getAvisoDosisAnomala(ins = {}, cultivo = '') {
+  const dosis = Number(ins.dosis_ha) || 0;
+  if (dosis <= 0) return null;
+  const prod = String(ins.producto || '').toLowerCase();
+  const cult = String(cultivo || '').toLowerCase();
+  const u = String(ins.unidad || '').toLowerCase();
+  if (cult.includes('maíz') || cult.includes('maiz')) {
+    if (ins.tipo === 'Semilla' && u === 'kg/ha' && dosis < 10) {
+      return 'Dosis baja para semilla de maíz';
+    }
+  }
+  if (/herbic|glifosat|atrazin|2,4-d|coadyuv|aceite|insectic|fungic/i.test(prod) && u === 'kg/ha') {
+    return 'Revisar unidad (¿L/ha o cc/ha?)';
+  }
+  return null;
+}
 
 const LABORES_PRESET = [
   'Disqueada',
@@ -2706,31 +2723,53 @@ export default function SiembrasView({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200">
-                              {fichaData.insumos.map((ins, i) => (
-                                <tr key={ins._key || i} className="hover:bg-slate-50">
-                                  <td className="py-2.5 px-3 font-bold text-slate-900">
-                                    {ins.producto}
-                                  </td>
-                                  <td className="py-2.5 px-3">
-                                    <span
-                                      className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTipoInsumoBadge(
-                                        ins.tipo
-                                      )}`}
-                                    >
-                                      {ins.tipo}
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right font-semibold text-slate-800 tabular-nums">
-                                    {Number(ins.dosis_ha || 0).toLocaleString('es-AR', {
-                                      maximumFractionDigits: 3,
-                                    })}{' '}
-                                    {ins.unidad}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right font-black text-emerald-900 tabular-nums">
-                                    {formatTotalLoteInsumo(ins.total_lote, ins.unidad)}
-                                  </td>
-                                </tr>
-                              ))}
+                              {fichaData.insumos.map((ins, i) => {
+                                const dosisNum = Number(ins.dosis_ha) || 0;
+                                const sinDosis = dosisNum <= 0;
+                                const avisoDosis = getAvisoDosisAnomala(ins, fichaSiembra?.cultivo_variedad);
+                                return (
+                                  <tr key={ins._key || i} className="hover:bg-slate-50">
+                                    <td className="py-2.5 px-3 font-bold text-slate-900">
+                                      {ins.producto}
+                                      {avisoDosis && (
+                                        <span className="ml-2 inline-flex px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                          ⚠️ {avisoDosis}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3">
+                                      <span
+                                        className={`inline-flex px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTipoInsumoBadge(
+                                          ins.tipo
+                                        )}`}
+                                      >
+                                        {ins.tipo}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                                      {sinDosis ? (
+                                        <span className="inline-flex px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-bold">
+                                          Sin dosis
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-800">
+                                          {dosisNum.toLocaleString('es-AR', {
+                                            maximumFractionDigits: 3,
+                                          })}{' '}
+                                          {ins.unidad}
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right font-black text-emerald-900 tabular-nums">
+                                      {sinDosis ? (
+                                        <span className="text-slate-400 font-semibold">—</span>
+                                      ) : (
+                                        formatTotalLoteInsumo(ins.total_lote, ins.unidad)
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
