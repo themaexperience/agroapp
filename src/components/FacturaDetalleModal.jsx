@@ -23,10 +23,53 @@ export const RUBROS_GASTOS = [
   'Sanidad / Vacunas',
   'Honorarios Veterinarios',
   'Suplementación / Reservas',
+  'Siembras y Labores Agrícolas',
+  'Combustible',
+  'Maquinaria / Repuestos',
+  'Alambrados / Mejoras',
   'Administración / Estructura',
   'Impuestos / Tasas',
   'Infraestructura / Proveedores Externos',
 ];
+
+function MoneyInputAR({ value, onChange, prefix = '$', className = '' }) {
+  const [focused, setFocused] = useState(false);
+  const [rawText, setRawText] = useState('');
+
+  const numVal = Number(value) || 0;
+  const formatted = numVal.toLocaleString('es-AR', {
+    minimumFractionDigits: numVal % 1 !== 0 ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+
+  return (
+    <div className="relative">
+      <span className="absolute left-2 top-1.5 text-slate-400 font-bold text-[11px] pointer-events-none">
+        {prefix}
+      </span>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={focused ? rawText : formatted}
+        onFocus={() => {
+          setFocused(true);
+          setRawText(numVal === 0 ? '' : String(numVal).replace('.', ','));
+        }}
+        onBlur={() => {
+          setFocused(false);
+        }}
+        onChange={(e) => {
+          const txt = e.target.value;
+          setRawText(txt);
+          const cleaned = txt.replace(/\./g, '').replace(',', '.').replace(/[^0-9.-]/g, '');
+          const parsed = parseFloat(cleaned);
+          onChange(Number.isFinite(parsed) ? parsed : 0);
+        }}
+        className={`w-full ${prefix.length > 1 ? 'pl-9' : 'pl-6'} pr-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white text-right tabular-nums ${className}`}
+      />
+    </div>
+  );
+}
 
 export default function FacturaDetalleModal({
   gasto,
@@ -70,20 +113,24 @@ export default function FacturaDetalleModal({
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [amountsEdited, setAmountsEdited] = useState(false);
 
   // Inicializar o actualizar formData si cambia gasto
   useEffect(() => {
     if (gasto) {
       const tc = Number(gasto.tipo_cambio) || Number(dolarRef) || 1600;
+      const moneda = String(gasto.moneda_carga || 'ARS').toUpperCase() === 'USD' ? 'USD' : 'ARS';
       const ars = Math.abs(Number(gasto.monto_ars) || 0);
+      const usdGuardado = Math.abs(Number(gasto.monto_usd) || 0);
       const neto = Number(gasto.neto_gravado) || 0;
       const alic = gasto.alicuota_iva != null ? Number(gasto.alicuota_iva) : 21.0;
       let iva = Number(gasto.monto_iva) || 0;
-      if (iva === 0 && neto > 0) {
+      if (iva === 0 && neto > 0 && moneda === 'ARS') {
         iva = Math.round(neto * (alic / 100) * 100) / 100;
       }
       const pIva = Number(gasto.percepciones_iva) || 0;
 
+      setAmountsEdited(false);
       setFormData({
         fecha: gasto.fecha || new Date().toISOString().slice(0, 10),
         proveedor: gasto.proveedor || '',
@@ -93,7 +140,7 @@ export default function FacturaDetalleModal({
         rubro: gasto.rubro || 'Infraestructura / Proveedores Externos',
         concepto: gasto.concepto || '',
         estado_pago: gasto.estado_pago || 'Pagado',
-        moneda_carga: gasto.moneda_carga || 'ARS',
+        moneda_carga: moneda,
         tipo_cambio: tc,
         tdc_fuente: gasto.tdc_fuente || 'Dólar Blue Histórico',
         neto_gravado: neto,
@@ -103,7 +150,7 @@ export default function FacturaDetalleModal({
         percepciones_iibb: Number(gasto.percepciones_iibb) || 0,
         otras_percepciones: Number(gasto.otras_percepciones) || 0,
         monto_ars: ars,
-        monto_usd: Number(gasto.monto_usd) || (tc > 0 ? Math.round((ars / tc) * 100) / 100 : 0),
+        monto_usd: usdGuardado > 0 ? usdGuardado : (tc > 0 ? Math.round((ars / tc) * 100) / 100 : 0),
         rodeo_nombre: gasto.rodeo_nombre || '',
         potrero_numero: gasto.potrero_numero != null ? String(gasto.potrero_numero) : '',
         nota_manuscrita_util: gasto.nota_manuscrita_util || '',
@@ -112,7 +159,7 @@ export default function FacturaDetalleModal({
     }
   }, [gasto, dolarRef]);
 
-  // Recálculo automático de Total ARS y Total USD
+  // Recálculo automático respetando moneda_carga (ARS vs USD) sin pisar valores guardados al abrir
   const calculatedTotals = useMemo(() => {
     const neto = parseFloat(formData.neto_gravado) || 0;
     const iva = parseFloat(formData.monto_iva) || 0;
@@ -120,9 +167,35 @@ export default function FacturaDetalleModal({
     const pIibb = parseFloat(formData.percepciones_iibb) || 0;
     const pOtras = parseFloat(formData.otras_percepciones) || 0;
     const tc = parseFloat(formData.tipo_cambio) || Number(dolarRef) || 1600;
+    const isUsd = String(formData.moneda_carga || 'ARS').toUpperCase() === 'USD';
 
-    let subtotalDesglose = neto + iva + pIva + pIibb + pOtras;
-    // Si el usuario cargó directamente el total ARS sin desglose detallado
+    if (!amountsEdited) {
+      const savedArs = Math.abs(parseFloat(formData.monto_ars) || 0);
+      const savedUsd = Math.abs(parseFloat(formData.monto_usd) || 0);
+      if (isUsd && savedUsd > 0) {
+        return {
+          totalUsd: Math.round(savedUsd * 100) / 100,
+          totalArs: Math.round((savedArs > 0 ? savedArs : savedUsd * tc) * 100) / 100,
+        };
+      }
+      if (savedArs > 0) {
+        return {
+          totalArs: Math.round(savedArs * 100) / 100,
+          totalUsd: Math.round((savedUsd > 0 ? savedUsd : (tc > 0 ? savedArs / tc : 0)) * 100) / 100,
+        };
+      }
+    }
+
+    const subtotalDesglose = neto + iva + pIva + pIibb + pOtras;
+    if (isUsd) {
+      const totalUsd = subtotalDesglose > 0 ? subtotalDesglose : (parseFloat(formData.monto_usd) || 0);
+      const totalArs = totalUsd * tc;
+      return {
+        totalArs: Math.round(totalArs * 100) / 100,
+        totalUsd: Math.round(totalUsd * 100) / 100,
+      };
+    }
+
     const totalArs = subtotalDesglose > 0 ? subtotalDesglose : (parseFloat(formData.monto_ars) || 0);
     const totalUsd = tc > 0 ? totalArs / tc : 0;
 
@@ -131,18 +204,22 @@ export default function FacturaDetalleModal({
       totalUsd: Math.round(totalUsd * 100) / 100,
     };
   }, [
+    amountsEdited,
+    formData.moneda_carga,
     formData.neto_gravado,
     formData.monto_iva,
     formData.percepciones_iva,
     formData.percepciones_iibb,
     formData.otras_percepciones,
     formData.monto_ars,
+    formData.monto_usd,
     formData.tipo_cambio,
     dolarRef,
   ]);
 
   // Manejador cuando cambia el Neto Gravado o la Alícuota para sugerir IVA
   const handleNetoChange = (val) => {
+    setAmountsEdited(true);
     const neto = parseFloat(val) || 0;
     const alic = parseFloat(formData.alicuota_iva) || 0;
     const nuevoIva = Math.round(neto * (alic / 100) * 100) / 100;
@@ -154,6 +231,7 @@ export default function FacturaDetalleModal({
   };
 
   const handleAlicuotaChange = (val) => {
+    setAmountsEdited(true);
     const alic = parseFloat(val) || 0;
     const neto = parseFloat(formData.neto_gravado) || 0;
     const nuevoIva = Math.round(neto * (alic / 100) * 100) / 100;
@@ -399,6 +477,9 @@ export default function FacturaDetalleModal({
                   onChange={(e) => setFormData({ ...formData, rubro: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white"
                 >
+                  {formData.rubro && !RUBROS_GASTOS.includes(formData.rubro) && (
+                    <option value={formData.rubro}>{formData.rubro}</option>
+                  )}
                   {RUBROS_GASTOS.map((r) => (
                     <option key={r} value={r}>
                       {r}
@@ -427,45 +508,56 @@ export default function FacturaDetalleModal({
               <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                 Concepto / Detalle del Comprobante *
               </label>
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 required
                 value={formData.concepto}
                 onChange={(e) => setFormData({ ...formData, concepto: e.target.value })}
                 placeholder="Ej: Pintura para instalaciones / Honorarios veterinarios / Boyero solar..."
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white resize-y"
               />
             </div>
           </div>
 
           {/* SECCIÓN 2: DESGLOSE ECONÓMICO (NETO, IVA, PERCEPCIONES, TC, USD) */}
           <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-3">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 flex items-center justify-between border-b border-emerald-200/80 pb-1.5">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200/80 pb-1.5">
               <span className="flex items-center gap-1.5">
                 <DollarSign className="w-3.5 h-3.5 text-emerald-700" />
                 2. Desglose Impositivo & Tipo de Cambio
               </span>
-              <span className="text-[10px] font-bold text-emerald-700">
-                Recalcula ARS y USD automáticamente
-              </span>
+              <div className="inline-flex items-center gap-1 bg-white border border-emerald-200 rounded-lg p-0.5">
+                {['ARS', 'USD'].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setAmountsEdited(true);
+                      setFormData((prev) => ({ ...prev, moneda_carga: m }));
+                    }}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-black transition cursor-pointer ${
+                      formData.moneda_carga === m
+                        ? 'bg-emerald-800 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m === 'ARS' ? 'ARS $' : 'USD'}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {/* Importe Neto */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                  Importe Neto ARS
+                  Importe Neto {formData.moneda_carga === 'USD' ? 'USD' : 'ARS'}
                 </label>
-                <div className="relative">
-                  <span className="absolute left-2 top-1.5 text-slate-400 font-bold">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={formData.neto_gravado}
-                    onChange={(e) => handleNetoChange(e.target.value)}
-                    className="w-full pl-6 pr-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white text-right tabular-nums"
-                  />
-                </div>
+                <MoneyInputAR
+                  prefix={formData.moneda_carga === 'USD' ? 'U$S' : '$'}
+                  value={formData.neto_gravado}
+                  onChange={(val) => handleNetoChange(val)}
+                />
               </div>
 
               {/* Alícuota IVA */}
@@ -488,87 +580,91 @@ export default function FacturaDetalleModal({
               {/* Monto IVA */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                  Monto IVA ARS
+                  Monto IVA {formData.moneda_carga === 'USD' ? 'USD' : 'ARS'}
                 </label>
-                <div className="relative">
-                  <span className="absolute left-2 top-1.5 text-slate-400 font-bold">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={formData.monto_iva}
-                    onChange={(e) => setFormData({ ...formData, monto_iva: e.target.value })}
-                    className="w-full pl-6 pr-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white text-right tabular-nums"
-                  />
-                </div>
+                <MoneyInputAR
+                  prefix={formData.moneda_carga === 'USD' ? 'U$S' : '$'}
+                  value={formData.monto_iva}
+                  onChange={(val) => {
+                    setAmountsEdited(true);
+                    setFormData({ ...formData, monto_iva: val });
+                  }}
+                />
               </div>
 
               {/* Percepción IVA */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                  Percepción IVA ARS
+                  Percepción IVA {formData.moneda_carga === 'USD' ? 'USD' : 'ARS'}
                 </label>
-                <div className="relative">
-                  <span className="absolute left-2 top-1.5 text-slate-400 font-bold">$</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={formData.percepciones_iva}
-                    onChange={(e) => setFormData({ ...formData, percepciones_iva: e.target.value })}
-                    className="w-full pl-6 pr-2 py-1.5 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white text-right tabular-nums"
-                  />
-                </div>
+                <MoneyInputAR
+                  prefix={formData.moneda_carga === 'USD' ? 'U$S' : '$'}
+                  value={formData.percepciones_iva}
+                  onChange={(val) => {
+                    setAmountsEdited(true);
+                    setFormData({ ...formData, percepciones_iva: val });
+                  }}
+                />
               </div>
             </div>
 
             {/* Fila de Tipo de Cambio & Totales Calculados */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-emerald-200/60 items-center">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
-                  Tipo de Cambio Aplicado ($/USD)
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    step="0.5"
+            <div className="space-y-2.5 pt-2 border-t border-emerald-200/60">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                    Tipo de Cambio Aplicado ($/USD)
+                  </label>
+                  <MoneyInputAR
+                    prefix="$"
                     value={formData.tipo_cambio}
-                    onChange={(e) => setFormData({ ...formData, tipo_cambio: e.target.value })}
-                    className="w-24 px-2 py-1.5 rounded-lg border border-slate-300 font-black text-slate-900 bg-white text-right tabular-nums"
+                    onChange={(val) => {
+                      setAmountsEdited(true);
+                      setFormData({ ...formData, tipo_cambio: val });
+                    }}
                   />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
+                    Fuente de Cotización
+                  </label>
                   <input
                     type="text"
                     value={formData.tdc_fuente}
                     onChange={(e) => setFormData({ ...formData, tdc_fuente: e.target.value })}
-                    placeholder="Fuente (ej. Dólar Blue)"
-                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-[11px] text-slate-600 bg-white"
+                    placeholder="Fuente (ej. Dólar Blue Histórico)"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 bg-white"
                   />
                 </div>
               </div>
 
-              {/* Caja Total ARS */}
-              <div className="p-2.5 rounded-xl bg-white border border-emerald-300 shadow-2xs">
-                <div className="text-[10px] font-extrabold uppercase text-slate-500">
-                  Total Final ARS
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {/* Caja Total ARS */}
+                <div className="p-2.5 rounded-xl bg-white border border-emerald-300 shadow-2xs">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                    Total Final ARS
+                  </div>
+                  <div className="text-base font-black text-slate-900 tabular-nums whitespace-nowrap">
+                    {formData.es_nota_credito ? '-' : ''}$
+                    {calculatedTotals.totalArs.toLocaleString('es-AR', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
                 </div>
-                <div className="text-base font-black text-slate-900 tabular-nums">
-                  {formData.es_nota_credito ? '-' : ''}$
-                  {calculatedTotals.totalArs.toLocaleString('es-AR', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </div>
-              </div>
 
-              {/* Caja Total USD */}
-              <div className="p-2.5 rounded-xl bg-emerald-900 text-white shadow-2xs">
-                <div className="text-[10px] font-bold uppercase text-emerald-300">
-                  Total Equivalente USD
-                </div>
-                <div className="text-base font-black text-emerald-100 tabular-nums">
-                  {formData.es_nota_credito ? '-' : ''}USD{' '}
-                  {calculatedTotals.totalUsd.toLocaleString('es-AR', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                {/* Caja Total USD */}
+                <div className="p-2.5 rounded-xl bg-emerald-900 text-white shadow-2xs">
+                  <div className="text-[10px] font-bold uppercase text-emerald-300">
+                    Total Equivalente USD
+                  </div>
+                  <div className="text-base font-black text-emerald-100 tabular-nums whitespace-nowrap">
+                    {formData.es_nota_credito ? '-' : ''}USD{' '}
+                    {calculatedTotals.totalUsd.toLocaleString('es-AR', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -644,12 +740,12 @@ export default function FacturaDetalleModal({
                 <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
                   Observaciones Adicionales
                 </label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={formData.observaciones}
                   onChange={(e) => setFormData({ ...formData, observaciones: e.target.value })}
                   placeholder="Detalles sobre entrega o retiro en sucursal..."
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 bg-white resize-y"
                 />
               </div>
             </div>

@@ -2395,8 +2395,8 @@ export default function CostosFinanzasView({
                               maximumFractionDigits: 0,
                             })}
                             {g.tdc_fuente && (
-                              <span className="block text-[9px] font-bold text-slate-400">
-                                TdC: ${g.tipo_cambio} ({g.tdc_fuente.slice(0, 15)})
+                              <span className="block text-[9px] font-bold text-slate-400 tabular-nums whitespace-nowrap">
+                                TdC: ${Number(g.tipo_cambio || 0).toLocaleString('es-AR', { minimumFractionDigits: Number(g.tipo_cambio) % 1 !== 0 ? 2 : 0, maximumFractionDigits: 2 })} ({g.tdc_fuente.slice(0, 15)})
                               </span>
                             )}
                           </td>
