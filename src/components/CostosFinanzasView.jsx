@@ -1747,7 +1747,19 @@ export default function CostosFinanzasView({
             )}
           </div>
         </div>
+        )}
       </div>
+
+      {/* SUB-VISTA 6: PRECIOS DE REFERENCIA Y CALCULADORA EXPORTABLE (ANCHO COMPLETO) */}
+      {subTab === 'directorio' && (
+        <div className="w-full">
+          <DirectorioPreciosView
+            dolarRef={dolarRef}
+            fechaOperacion={fechaOperacion}
+            notify={notify}
+          />
+        </div>
+      )}
 
       {/* GRÁFICO DE DISTRIBUCIÓN POR RUBRO (INCLUYENDO SIEMBRAS AUTOMÁTICAS) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6">
@@ -1892,19 +1904,12 @@ export default function CostosFinanzasView({
                 : 'text-slate-600 hover:text-slate-950'
             }`}
           >
-            <span>6. 📇 Directorio & Precios</span>
+            <span>6. 💲 Precios de Referencia</span>
           </button>
         </div>
 
-      {subTab === 'directorio' && (
-        <DirectorioPreciosView
-          dolarRef={dolarRef}
-          fechaOperacion={fechaOperacion}
-          notify={notify}
-        />
-      )}
-
-      {/* Barra de Acciones Estandarizada: 3 Controles */}
+        {/* Barra de Acciones Estandarizada: solo en Pestaña 1 (Gastos & Comprobantes) */}
+        {subTab === 'gastos' && (
         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
           {/* Control 1 — Botón Primario de Carga Manual (verde sólido #14532d) */}
           <button
@@ -1916,7 +1921,7 @@ export default function CostosFinanzasView({
             className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>+ Nuevo Movimiento</span>
+            <span>Nuevo Movimiento</span>
           </button>
 
           {/* Control 2 — Botón Único de Inteligencia Artificial (✨ Importar con IA) */}
@@ -1989,7 +1994,19 @@ export default function CostosFinanzasView({
             )}
           </div>
         </div>
+        )}
       </div>
+
+      {/* SUB-VISTA 6: PRECIOS DE REFERENCIA Y CALCULADORA EXPORTABLE (ANCHO COMPLETO) */}
+      {subTab === 'directorio' && (
+        <div className="w-full">
+          <DirectorioPreciosView
+            dolarRef={dolarRef}
+            fechaOperacion={fechaOperacion}
+            notify={notify}
+          />
+        </div>
+      )}
 
       {/* SUB-VISTA 1: CARGA Y LISTADO DE GASTOS DE CAMPO */}
       {subTab === 'gastos' && (

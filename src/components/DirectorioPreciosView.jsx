@@ -55,7 +55,7 @@ function cleanWhatsAppPhone(tel = '') {
 export default function DirectorioPreciosView({ dolarRef = 1600, fechaOperacion = '', notify }) {
   const tc = resolveDolarVenta(dolarRef);
   const todayIso = fechaOperacion || getLocalTodayIso();
-  const [activeTab, setActiveTab] = useState('directorio'); // 'directorio' | 'precios'
+  const [activeTab] = useState('precios'); // Pestaña 6 dedicada a Precios de Referencia
 
   // =========================================================================
   // 1. DIRECTORIO DE EQUIPO & PROVEEDORES
@@ -199,35 +199,61 @@ export default function DirectorioPreciosView({ dolarRef = 1600, fechaOperacion 
     );
   }, [calcLines]);
 
+  const handleExportCalcCSV = () => {
+    if (calcLines.length === 0) return;
+    const headers = ['Item', 'Cantidad', 'Unidad', 'Precio Unitario', 'Moneda', 'Subtotal ARS', 'Subtotal USD'];
+    const rows = calcLines.map((l) => [
+      `"${String(l.item.nombre || '').replace(/"/g, '""')}"`,
+      l.qty,
+      l.item.unidad,
+      l.item.precio_actual,
+      l.item.moneda,
+      Math.round(l.subtotalArs),
+      Math.round(l.subtotalUsd * 100) / 100,
+    ]);
+    rows.push(['"TOTAL ESTIMADO"', '', '', '', `TC $${tc}`, Math.round(calcTotals.ars), Math.round(calcTotals.usd * 100) / 100]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Presupuesto_Rapido_SanJose_${todayIso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify?.('Presupuesto exportado a CSV.', 'success');
+  };
+
+  const handleCopyCalcWhatsApp = () => {
+    if (calcLines.length === 0) return;
+    const lines = [
+      `📋 *Presupuesto Rápido — Estancia San José* (${formatFechaAR(todayIso)})`,
+      `TC Ref: $${tc.toLocaleString('es-AR')}`,
+      '',
+      ...calcLines.map(
+        (l) =>
+          `• ${l.item.nombre}: ${l.qty.toLocaleString('es-AR')} ${l.item.unidad} × ${l.item.moneda === 'USD' ? 'USD ' : '$'}${Number(l.item.precio_actual).toLocaleString('es-AR')} = $${Math.round(l.subtotalArs).toLocaleString('es-AR')} (USD ${Math.round(l.subtotalUsd).toLocaleString('es-AR')})`
+      ),
+      '',
+      `💰 *TOTAL ESTIMADO:* $${Math.round(calcTotals.ars).toLocaleString('es-AR')} ARS | USD ${Math.round(calcTotals.usd).toLocaleString('es-AR')}`,
+    ];
+    navigator.clipboard?.writeText(lines.join('\n'));
+    notify?.('Presupuesto copiado para WhatsApp.', 'success');
+  };
+
   return (
-    <div className="space-y-5">
-      {/* Selector interno: Equipo & Proveedores | Precios de Referencia */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-          <button
-            type="button"
-            onClick={() => setActiveTab('directorio')}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'directorio'
-                ? 'bg-emerald-900 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            <span>Equipo & Proveedores ({contactos.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('precios')}
-            className={`px-4 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'precios'
-                ? 'bg-emerald-900 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <DollarSign className="w-3.5 h-3.5" />
-            <span>Precios de Referencia ({precios.length})</span>
-          </button>
+    <div className="space-y-5 w-full">
+      {/* Encabezado limpio de Precios de Referencia */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="p-2 rounded-xl bg-emerald-900 text-emerald-300">
+            <DollarSign className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-black text-slate-900">Precios de Referencia & Presupuestador</h2>
+            <p className="text-[11px] text-slate-500">
+              {precios.length} ítems cargados · TC Ref. ${tc.toLocaleString('es-AR')}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -438,30 +464,79 @@ export default function DirectorioPreciosView({ dolarRef = 1600, fechaOperacion 
             </div>
 
             {calcLines.length > 0 && (
-              <div className="pt-2 border-t border-white/10 space-y-1.5 text-xs">
-                {calcLines.map((l) => (
-                  <div key={l.id} className="flex items-center justify-between gap-2 text-slate-200">
-                    <span>
-                      {l.item.nombre} × <strong>{l.qty.toLocaleString('es-AR')} {l.item.unidad}</strong>
+              <div className="pt-3 border-t border-white/15 space-y-3 text-xs">
+                <div className="overflow-x-auto rounded-xl border border-white/10">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-white/10 text-[10px] uppercase text-slate-300 font-bold">
+                      <tr>
+                        <th className="py-2 px-3">Ítem</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Cantidad</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Precio Unit.</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Subtotal ARS</th>
+                        <th className="py-2 px-3 text-right whitespace-nowrap">Subtotal USD</th>
+                        <th className="py-2 px-2 text-center w-8"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {calcLines.map((l) => (
+                        <tr key={l.id} className="hover:bg-white/5">
+                          <td className="py-2 px-3 font-semibold text-white">{l.item.nombre}</td>
+                          <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap text-slate-200">
+                            {l.qty.toLocaleString('es-AR')} {l.item.unidad}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums whitespace-nowrap text-slate-300">
+                            {l.item.moneda === 'USD' ? 'USD ' : '$'}
+                            {Number(l.item.precio_actual).toLocaleString('es-AR')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold tabular-nums whitespace-nowrap text-white">
+                            ${Math.round(l.subtotalArs).toLocaleString('es-AR')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-bold tabular-nums whitespace-nowrap text-emerald-300">
+                            USD {Math.round(l.subtotalUsd).toLocaleString('es-AR')}
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setCalcLines((prev) => prev.filter((x) => x.id !== l.id))}
+                              className="text-slate-400 hover:text-rose-400 font-bold cursor-pointer px-1"
+                              title="Quitar ítem"
+                            >
+                              ×
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="font-black text-sm">
+                    <span className="text-slate-300 mr-2">TOTAL ESTIMADO:</span>
+                    <span className="text-white tabular-nums">
+                      ${Math.round(calcTotals.ars).toLocaleString('es-AR')} ARS
                     </span>
-                    <div className="flex items-center gap-2 tabular-nums">
-                      <span className="font-bold">${Math.round(l.subtotalArs).toLocaleString('es-AR')}</span>
-                      <span className="text-emerald-300">(USD {Math.round(l.subtotalUsd).toLocaleString('es-AR')})</span>
-                      <button
-                        type="button"
-                        onClick={() => setCalcLines((prev) => prev.filter((x) => x.id !== l.id))}
-                        className="text-slate-400 hover:text-rose-400 cursor-pointer"
-                      >
-                        ×
-                      </button>
-                    </div>
+                    <span className="text-slate-400 mx-1.5">·</span>
+                    <span className="text-emerald-300 tabular-nums">
+                      USD {Math.round(calcTotals.usd).toLocaleString('es-AR')}
+                    </span>
                   </div>
-                ))}
-                <div className="pt-2 border-t border-white/15 flex items-center justify-between font-black text-sm">
-                  <span>TOTAL ESTIMADO</span>
-                  <span className="text-emerald-300 tabular-nums">
-                    ${Math.round(calcTotals.ars).toLocaleString('es-AR')} ARS · USD {Math.round(calcTotals.usd).toLocaleString('es-AR')}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportCalcCSV}
+                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-bold transition cursor-pointer"
+                    >
+                      📊 Exportar CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyCalcWhatsApp}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-black transition cursor-pointer"
+                    >
+                      💬 Copiar para WhatsApp
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
