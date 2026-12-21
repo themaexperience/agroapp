@@ -112,19 +112,14 @@ export default function InicioEjecutivoInferior({
     let fallbackBody = cicloActual.foco;
     let fallbackAction = 'Revisar agenda del mes y recorrida de aguadas.';
 
-    if (sobrecargados.length > 0) {
-      const top = sobrecargados[0];
-      fallbackTitle = `Priorizar rotación en ${top.potrero} (${top.carga} cab/ha)`;
-      fallbackBody = `El rodeo "${top.rodeo}" (${top.cab} cab.) supera el umbral de 2,5 cab/ha en ${top.potrero}. Conviene evaluar pase a un potrero en descanso para preservar rebrote.`;
-      fallbackAction = `Abrir Mapa y elegir potrero con >30 días de descanso.`;
-    } else if (vencidas.length > 0) {
+    if (vencidas.length > 0) {
       fallbackTitle = `Destrabar ${vencidas.length} ${vencidas.length === 1 ? 'tarea vencida' : 'tareas vencidas'}`;
       fallbackBody = `Pendiente prioritario: "${vencidas[0].titulo}"${vencidas[0].responsable ? ` (${vencidas[0].responsable})` : ''}. Cerrar este frente antes de avanzar con tareas nuevas.`;
-      fallbackAction = `Tildar o reprogramar en Cuaderno de Campo.`;
+      fallbackAction = `Revisar y reprogramar en Cuaderno de Campo o Calendario.`;
     } else if (ultimaLluvia && Number(ultimaLluvia.milimetros) >= 25) {
       fallbackTitle = `Aprovechar humedad tras ${ultimaLluvia.milimetros} mm`;
-      fallbackBody = `La última lluvia registrada (${formatFechaAR(ultimaLluvia.fecha)}) dejó buen perfil hídrico. Buen momento para revisar pisos, caminos y ventanas de siembra.`;
-      fallbackAction = `Verificar lotes planificados en Siembras.`;
+      fallbackBody = `La última lluvia registrada (${formatFechaAR(ultimaLluvia.fecha)}) dejó buen perfil hídrico para los hitos de ${cicloActual.etapa}.`;
+      fallbackAction = `Verificar calendario sanitario y ventanas de siembra.`;
     }
 
     return {
@@ -142,13 +137,28 @@ export default function InicioEjecutivoInferior({
   async function handleRefreshSugerenciaIa() {
     setLoadingIa(true);
     try {
+      const tareasPendText = (tareas || [])
+        .filter((t) => !t.completada && t.estado !== 'completada')
+        .slice(0, 5)
+        .map((t) => `${t.titulo}${t.fecha_limite ? ` (${t.fecha_limite})` : ''}`)
+        .join('; ') || 'Sin pendientes';
+      const sanidadProxText = (eventosSanitarios || [])
+        .filter((e) => !e.realizado && (e.fecha_programada || e.fecha) >= hoyIso)
+        .slice(0, 4)
+        .map((e) => `${e.nombre_protocolo || e.titulo || e.tipo}${e.fecha_programada || e.fecha ? ` (${e.fecha_programada || e.fecha})` : ''}`)
+        .join('; ') || 'Sin eventos próximos';
+
       const prompt = `Sos el consultor agronómico-ganadero de Estancia San José (Cuenca del Salado, Las Flores).
-Hoy es ${hoyIso} (${cicloActual.etapa}).
+Hoy es ${hoyIso} (${cicloActual.etapa} — foco estacional: ${cicloActual.foco}).
+Eje principal de tu lectura: fecha/estación actual, hitos del calendario ganadero/agrícola (entore, parición, tacto, sanidad, siembras próximas) y tareas vencidas o próximas.
+REGLA ESTRICTA: NO dispares alertas críticas de "potreros sobrecargados" ni menciones números de potrero específicos como urgencia (la rotación en el mapa puede no estar actualizada en tiempo real).
 Datos reales:
-- Potreros con alta carga (>2.5 cab/ha): ${contextoCampo.sobrecargados.length > 0 ? contextoCampo.sobrecargados.slice(0, 3).map((s) => `${s.potrero} ${s.rodeo} (${s.carga} cab/ha)`).join(', ') : 'Ninguno'}
 - Tareas vencidas: ${contextoCampo.vencidasCount}
+- Próximas tareas en Cuaderno: ${tareasPendText}
+- Próximos eventos sanitarios/calendario: ${sanidadProxText}
 - Última lluvia: ${contextoCampo.ultimaLluvia ? `${contextoCampo.ultimaLluvia.milimetros} mm el ${contextoCampo.ultimaLluvia.fecha}` : 'Sin registros recientes'}
-Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 caracteres","detalle":"2 oraciones concretas y accionables para hoy","accion":"1 paso práctico concreto"}. Sin markdown ni texto extra.`;
+Tono breve, claro y práctico.
+Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"1 título corto (máximo 60 caracteres)","detalle":"1 oración clara de contexto según estación y agenda","accion":"1 idea concreta de enfoque para esta semana"}. Sin markdown ni texto extra.`;
 
       const parsed = await callGeminiJSON({ prompt, model: 'gemini-2.5-flash' });
       if (parsed?.titulo && parsed?.detalle) {
@@ -304,13 +314,13 @@ Devuelve SOLO un JSON válido con las claves exactas: {"titulo":"máximo 65 cara
         </div>
 
         <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-          <span>Basado en carga, clima y agenda real</span>
+          <span>Basado en calendario, agenda y tareas clave</span>
           <button
             type="button"
-            onClick={() => onNavigate?.('mapa')}
+            onClick={() => onNavigate?.('calendario')}
             className="font-bold text-emerald-700 hover:underline cursor-pointer"
           >
-            Ver Mapa →
+            Ver Calendario →
           </button>
         </div>
       </div>
