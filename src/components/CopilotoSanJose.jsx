@@ -231,6 +231,7 @@ export default function CopilotoSanJose({
   eventosSanitarios = [],
   gastos = [],
   ventas = [],
+  stockInsumos = [],
   registrosLluvias = [],
   dolarRef = 1600,
   fechaOperacion = '',
@@ -503,6 +504,138 @@ export default function CopilotoSanJose({
     return lines.join('\n');
   }
 
+  function normalizeSearchText(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function buscarComprobantesEInsumos(queryText) {
+    const STOPWORDS = new Set([
+      'busca', 'buscar', 'buscame', 'fijate', 'decime', 'dime', 'mostrar', 'mostrame',
+      'factura', 'facturas', 'comprobante', 'comprobantes', 'compra', 'compras', 'compramos',
+      'gasto', 'gastos', 'insumo', 'insumos', 'stock', 'hay', 'tenemos', 'tengo', 'cuanto',
+      'cuantos', 'cuanta', 'cuantas', 'cual', 'cuales', 'donde', 'cuando', 'como', 'que',
+      'para', 'con', 'sin', 'por', 'sobre', 'entre', 'desde', 'hasta', 'este', 'esta',
+      'estos', 'estas', 'ese', 'esa', 'los', 'las', 'del', 'uno', 'una', 'unos', 'unas',
+      'todo', 'todos', 'toda', 'todas', 'ultimo', 'ultimos', 'ultima', 'ultimas', 'mes',
+      'ano', 'hoy', 'semana', 'campana', 'san', 'jose', 'campo', 'estancia',
+    ]);
+    const normQ = normalizeSearchText(queryText);
+    const tokens = normQ
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+
+    const pideFacturas =
+      normQ.includes('factura') ||
+      normQ.includes('comprobante') ||
+      normQ.includes('compr') ||
+      normQ.includes('bolsa') ||
+      normQ.includes('litro') ||
+      normQ.includes('kilo') ||
+      normQ.includes('proveedor') ||
+      normQ.includes('gasto') ||
+      tokens.length > 0;
+
+    if (!pideFacturas) {
+      return { terminos: [], comprobantes: [], insumosStock: [] };
+    }
+
+    const matchTokens = (haystack) => {
+      if (tokens.length === 0) return true;
+      const normH = normalizeSearchText(haystack);
+      return tokens.some((tk) => normH.includes(tk));
+    };
+
+    const comprobantes = [];
+    (gastos || []).forEach((g) => {
+      let partidas = [];
+      try {
+        if (Array.isArray(g.partidas_detalle)) partidas = g.partidas_detalle;
+        else if (typeof g.partidas_detalle === 'string' && g.partidas_detalle.trim().startsWith('[')) {
+          partidas = JSON.parse(g.partidas_detalle);
+        } else if (Array.isArray(g.items)) {
+          partidas = g.items;
+        }
+      } catch {
+        partidas = [];
+      }
+
+      const partidasText = partidas
+        .map((p) => `${p?.concepto || p?.descripcion || ''} ${p?.cantidad || ''} ${p?.unidad || ''}`)
+        .join(' ');
+      const fullText = [
+        g.descripcion,
+        g.proveedor,
+        g.categoria,
+        g.numero_comprobante,
+        g.observaciones,
+        g.notas,
+        g.notas_auditoria_ia,
+        partidasText,
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      if (!matchTokens(fullText)) return;
+
+      const partidasCoincidentes =
+        tokens.length > 0
+          ? partidas.filter((p) =>
+              matchTokens(`${p?.concepto || p?.descripcion || ''} ${p?.unidad || ''}`)
+            )
+          : partidas.slice(0, 6);
+
+      const item = {
+        fecha: formatShortDateAR(g.fecha),
+        fecha_iso: g.fecha ? String(g.fecha).slice(0, 10) : null,
+        proveedor: g.proveedor || 'Sin proveedor',
+        nro: g.numero_comprobante || null,
+        categoria: g.categoria || null,
+        descripcion: g.descripcion || '',
+        ...(partidasCoincidentes.length > 0
+          ? {
+              items: partidasCoincidentes.map((p) => ({
+                concepto: p?.concepto || p?.descripcion || '',
+                cantidad: p?.cantidad ?? null,
+                unidad: p?.unidad || null,
+                subtotal: !isProduccion ? (p?.subtotal ?? p?.total ?? null) : undefined,
+              })),
+            }
+          : {}),
+      };
+      if (!isProduccion) {
+        item.moneda_origen = g.moneda_carga || 'ARS';
+        item.monto_ars = Number(g.monto_ars || g.monto || 0);
+        item.monto_usd = Math.round(getGastoUsd(g, tc) * 100) / 100;
+        item.tc_pago = Number(g.tipo_cambio || 0) || null;
+      }
+      comprobantes.push(item);
+    });
+
+    comprobantes.sort((a, b) => String(b.fecha_iso || '').localeCompare(String(a.fecha_iso || '')));
+
+    const insumosStock = [];
+    (stockInsumos || []).forEach((ins) => {
+      const fullText = `${ins.nombre || ''} ${ins.producto || ''} ${ins.categoria || ''} ${ins.proveedor || ''} ${ins.notas || ''}`;
+      if (!matchTokens(fullText)) return;
+      insumosStock.push({
+        nombre: ins.nombre || ins.producto || 'Insumo',
+        categoria: ins.categoria || null,
+        stock_actual: Number(ins.cantidad_actual ?? ins.cantidad ?? ins.stock ?? 0),
+        unidad: ins.unidad || '',
+        proveedor: ins.proveedor || null,
+      });
+    });
+
+    return {
+      terminos: tokens,
+      comprobantes: comprobantes.slice(0, 25),
+      insumosStock: insumosStock.slice(0, 15),
+    };
+  }
+
   async function handleSend(customPrompt = null) {
     const text = String(customPrompt ?? input).trim();
     if (!text || loading) return;
@@ -512,12 +645,22 @@ export default function CopilotoSanJose({
     setMessages(nextMessages);
     setLoading(true);
 
+    const busquedaDocs = buscarComprobantesEInsumos(text);
+    const bloqueComprobantes = `\nBÚSQUEDA EN FACTURAS Y STOCK (términos: ${busquedaDocs.terminos.join(', ') || 'recientes'}):\ncomprobantes_encontrados (${busquedaDocs.comprobantes.length}): ${JSON.stringify(busquedaDocs.comprobantes)}\ninsumos_stock_encontrados (${busquedaDocs.insumosStock.length}): ${JSON.stringify(busquedaDocs.insumosStock)}`;
+
     try {
       const systemPrompt = `Sos el Copiloto Técnico-Ganadero v2 de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
 Vista actual del usuario: ${activeTabLabel}.
 Respondé en español rioplatense, claro, ejecutivo y accionable.
 PROHIBIDO usar frases genéricas de relleno, LaTeX, inventar datos, o devolver listas crudas con formato "[Prioridad] Titulo — Lugar (vence: YYYY-MM-DD)".
 REGLA DE FECHAS: Formateá SIEMPRE las fechas como DD/MM (ej: 15/12, NUNCA 2026-12-15) e indicá explícitamente "vencida hace Xd" o "vence en Xd" (o "vence hoy").
+
+ACCESO A FACTURAS, COMPRAS E INSUMOS:
+- SÍ tenés acceso directo a los registros de facturas, compras e insumos del campo mediante los bloques \`comprobantes_encontrados\` e \`insumos_stock_encontrados\` provistos abajo. NUNCA digas "no tengo acceso a las facturas" ni "no tengo acceso al sistema contable".
+- Si \`comprobantes_encontrados\` viene vacío para el término consultado, respondé exactamente: "No encontré facturas cargadas que mencionen '[término]' en el sistema." (y mencioná si apareció en \`insumos_stock_encontrados\`).
+- Cuando encuentres compras coincidentes, respondé con:
+  1. **Total exacto** (cantidad total de bolsas/litros/kg detectados y monto total en USD y ARS si corresponde).
+  2. **Detalle resumido** (fecha DD/MM · proveedor · descripción/ítems · cantidad · importe).
 
 Cuando te pregunten por tareas, agenda, calendario o qué hacer esta semana, estructurá la respuesta en EXACTAMENTE 3 bloques:
 1. **Diagnóstico en 1 línea** (ej: "Tenés 5 tareas ya vencidas; priorizar sanidad y maquinaria antes del cierre de semana.").
@@ -530,7 +673,7 @@ Cuando uses bloques \`\`\`kpi o \`\`\`chart:
 - NUNCA grafiques el "Total" como una barra junto a las partes.
 Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
 
-${liveSnapshot}`;
+${liveSnapshot}${bloqueComprobantes}`;
 
       const contents = [
         { role: 'user', parts: [{ text: systemPrompt }] },

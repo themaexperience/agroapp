@@ -2956,6 +2956,7 @@ export default function App() {
         eventosSanitarios={eventosSanitarios}
         gastos={gastosCampo}
         ventas={ventasHacienda}
+        stockInsumos={stockInsumos}
         registrosLluvias={registrosLluvias}
         dolarRef={dolarRef}
         fechaOperacion={fechaOperacion}
