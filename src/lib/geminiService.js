@@ -737,6 +737,8 @@ ATENCIÓN: Estas aclaraciones del usuario tienen prioridad para clasificar categ
   "nota_manuscrita_util": "Texto sintético de ANOTACIONES MANUSCRITAS financieras o de destino útiles detectadas a birome/lápiz (ej: tipo de cambio acordado 'TC 1420', destino 'Potrero 8', pagador 'yo tarjeta mía', condición 'cheque 30 días') o null si no hay",
   "nota_manuscrita_descartada": "Texto explicativo de anotaciones manuscritas descartadas por ser mero cálculo aritmético auxiliar en el margen, firma, sello de recepción o tildes (ej: 'Cálculo de multiplicación en margen inferior descartado') o null",
   "tipo_cambio_manuscrito": número flotante si hay una cotización del dólar escrita a mano en el comprobante o null,
+  "tipo_cambio_factura": número flotante si la factura tiene IMPRESO un tipo de cambio oficial/referencia (ej: 'TC BNA 1425,50', 'Cotización U$S 1390') o null,
+  "monto_usd_original": número flotante si la factura está emitida o expresada en dólares estadounidenses (USD / U$S) indicando el total exacto en USD o null,
   "notas_auditoria_ia": "Texto breve en español rioplatense con tu dictamen de auditoría contable (ej: 'Factura A con 21% de IVA; incluye $1.200.000 gravados y $252.000 de IVA. Se detectó anotación a birome indicando Potrero 14')",
   "partidas_detalle": [
     {
@@ -760,7 +762,10 @@ ATENCIÓN: Estas aclaraciones del usuario tienen prioridad para clasificar categ
 }
 
 REGLAS CRÍTICAS DE AUDITORÍA:
-1. DETECCIÓN ESTRICTA DE MONEDA (ARS vs. USD): Si el comprobante usa el signo '$' sin especificar 'USD' o 'U$S', y las tarifas son montos en pesos argentinos (ej: gasoil a $1.300/L, mano de obra o insumos > 1.000), 'moneda' y 'moneda_detectada' son OBLIGATORIAMENTE 'ARS'.
+1. DETECCIÓN ESTRICTA DE MONEDA (ARS vs. USD) Y TIPO DE CAMBIO DE FACTURA:
+   - Si el comprobante especifica 'USD', 'U$S', 'DÓLARES' o 'DOLARES' en el total o precios unitarios, devolvé 'moneda': 'USD', 'moneda_detectada': 'USD' y completá 'monto_usd_original' con el total exacto en dólares.
+   - Si la factura imprime un tipo de cambio de referencia (ej. 'Tipo de Cambio BNA', 'Cotización dólar'), devolvé ese número en 'tipo_cambio_factura'.
+   - Si solo usa '$' sin especificar 'USD' o 'U$S' y los montos son claramente pesos argentinos (ej: gasoil a $1.300/L, totales > 1.000), 'moneda' y 'moneda_detectada' son OBLIGATORIAMENTE 'ARS' y 'monto_usd_original': null.
 2. NOTAS DE CRÉDITO (NC): Si el comprobante dice 'NOTA DE CRÉDITO' (A, B o C), marcá 'es_nota_credito': true.
 3. ANOTACIONES MANUSCRITAS: Distinguí con agudeza si alguien anotó a birome un tipo de cambio ('a 1420', 'dólar 1390'), el pagador ('yo tarjeta mía') o el potrero de destino, colocándolo en 'nota_manuscrita_util', y descartá sumas y firmas auxiliares en 'nota_manuscrita_descartada'.
 4. DESGLOSE DE IVA Y MONTOS SIN FACTURAR: Extraé obligatoriamente el neto gravado, la alícuota de IVA (10.5%, 21%, 27%), las percepciones y si existen montos adicionales en negro/sin facturar.`;
