@@ -16,6 +16,7 @@ import {
   safeDiv,
 } from '../utils/valuationEngine.js';
 import { getGeminiAuthHeaders } from '../services/geminiService.js';
+import { supabase } from '../lib/supabase';
 
 const CHIPS_CONSULTAS = [
   '📊 Resumen del mes',
@@ -250,7 +251,26 @@ export default function CopilotoSanJose({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState([]);
+  const [libretaSanitaria, setLibretaSanitaria] = useState([]);
   const endRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    supabase
+      .from('cuaderno_veterinario')
+      .select('*')
+      .order('fecha', { ascending: false })
+      .limit(25)
+      .then(({ data, error }) => {
+        if (!active || error || !Array.isArray(data)) return;
+        setLibretaSanitaria(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   const tc = resolveDolarVenta(dolarRef);
   const hoyIso = fechaOperacion || new Date().toISOString().slice(0, 10);
@@ -523,6 +543,15 @@ export default function CopilotoSanJose({
       'ano', 'hoy', 'semana', 'campana', 'san', 'jose', 'campo', 'estancia',
     ]);
     const normQ = normalizeSearchText(queryText);
+    const esConsultaSanitaria =
+      /\b(libreta|sanitaria|sanitario|veterinari[oa]|vacuna|ivermectina|tacto|ecografia|servicio|toros|manga|diagnostico|tratamiento|posologia|prenad|vacias)\b/.test(
+        normQ
+      ) && !/\b(factura|facturas|comprobante|compramos|precio|gasto|gastos|costo)\b/.test(normQ);
+
+    if (esConsultaSanitaria) {
+      return { terminos: [], comprobantes: [], insumosStock: [], esConsultaSanitaria: true };
+    }
+
     const tokens = normQ
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
@@ -646,7 +675,20 @@ export default function CopilotoSanJose({
     setLoading(true);
 
     const busquedaDocs = buscarComprobantesEInsumos(text);
-    const bloqueComprobantes = `\nBÚSQUEDA EN FACTURAS Y STOCK (términos: ${busquedaDocs.terminos.join(', ') || 'recientes'}):\ncomprobantes_encontrados (${busquedaDocs.comprobantes.length}): ${JSON.stringify(busquedaDocs.comprobantes)}\ninsumos_stock_encontrados (${busquedaDocs.insumosStock.length}): ${JSON.stringify(busquedaDocs.insumosStock)}`;
+    const libretaCompacta = (libretaSanitaria || []).slice(0, 25).map((v) => ({
+      fecha: v.fecha ? String(v.fecha).slice(0, 10) : null,
+      tipo: v.tipo_labor || v.tipo || 'Intervención',
+      rodeo: v.rodeo_nombre || v.rodeo_vinculado || 'General',
+      veterinario: v.veterinario || 'Médico Veterinario',
+      diagnostico_hallazgos: v.diagnostico || v.diagnostico_hallazgos || '',
+      tratamiento_posologia: v.tratamiento || v.tratamiento_posologia || '',
+      medicamentos: v.medicamentos_usados || v.medicamentos || '',
+      recomendaciones_personal: v.recomendaciones || v.recomendaciones_personal || '',
+    }));
+    const bloqueLibreta = `\nLIBRETA SANITARIA DE MANGA & CUADERNO VETERINARIO (libreta_sanitaria, ${libretaCompacta.length} intervenciones recientes): ${JSON.stringify(libretaCompacta)}`;
+    const bloqueComprobantes = busquedaDocs.esConsultaSanitaria
+      ? ''
+      : `\nBÚSQUEDA EN FACTURAS Y STOCK (términos: ${busquedaDocs.terminos.join(', ') || 'recientes'}):\ncomprobantes_encontrados (${busquedaDocs.comprobantes.length}): ${JSON.stringify(busquedaDocs.comprobantes)}\ninsumos_stock_encontrados (${busquedaDocs.insumosStock.length}): ${JSON.stringify(busquedaDocs.insumosStock)}`;
 
     try {
       const systemPrompt = `Sos el Copiloto Técnico-Ganadero v2 de Estancia San José (Cuenca del Salado, Las Flores, Buenos Aires).
@@ -655,9 +697,17 @@ Respondé en español rioplatense, claro, ejecutivo y accionable.
 PROHIBIDO usar frases genéricas de relleno, LaTeX, inventar datos, o devolver listas crudas con formato "[Prioridad] Titulo — Lugar (vence: YYYY-MM-DD)".
 REGLA DE FECHAS: Formateá SIEMPRE las fechas como DD/MM (ej: 15/12, NUNCA 2026-12-15) e indicá explícitamente "vencida hace Xd" o "vence en Xd" (o "vence hoy").
 
+LIBRETA SANITARIA DE MANGA & CUADERNO VETERINARIO:
+- Tenés acceso directo a todas las intervenciones veterinarias en el bloque \`libreta_sanitaria\`.
+- Ante consultas sobre libreta sanitaria, veterinario, vacunas, ivermectina, tacto, ecografía, servicio o toros, basate en \`libreta_sanitaria\` y NUNCA digas "No encontré facturas cargadas...".
+- Cuando el usuario pida resumir, traducir o armar una guía de la libreta sanitaria, estructurá la respuesta en 3 bloques claros:
+  1. **Acciones inmediatas / Calendario sanitario** (vacunas, antiparasitarios, retiro de toros).
+  2. **Estado reproductivo y alertas por rodeo** (tactos, condición corporal, reglas de no mezclar lotes).
+  3. **Inconsistencias detectadas** (ej. fechas viejas o mal cargadas como años anteriores).
+
 ACCESO A FACTURAS, COMPRAS E INSUMOS:
 - SÍ tenés acceso directo a los registros de facturas, compras e insumos del campo mediante los bloques \`comprobantes_encontrados\` e \`insumos_stock_encontrados\` provistos abajo. NUNCA digas "no tengo acceso a las facturas" ni "no tengo acceso al sistema contable".
-- Si \`comprobantes_encontrados\` viene vacío para el término consultado, respondé exactamente: "No encontré facturas cargadas que mencionen '[término]' en el sistema." (y mencioná si apareció en \`insumos_stock_encontrados\`).
+- Si \`comprobantes_encontrados\` viene vacío para el término consultado (solo cuando el usuario preguntó por compras/facturas), respondé exactamente: "No encontré facturas cargadas que mencionen '[término]' en el sistema." (y mencioná si apareció en \`insumos_stock_encontrados\`).
 - Cuando encuentres compras coincidentes, respondé con:
   1. **Total exacto** (cantidad total de bolsas/litros/kg detectados y monto total en USD y ARS si corresponde).
   2. **Detalle resumido** (fecha DD/MM · proveedor · descripción/ítems · cantidad · importe).
@@ -673,7 +723,7 @@ Cuando uses bloques \`\`\`kpi o \`\`\`chart:
 - NUNCA grafiques el "Total" como una barra junto a las partes.
 Basate EXCLUSIVAMENTE en los datos reales del establecimiento:
 
-${liveSnapshot}${bloqueComprobantes}`;
+${liveSnapshot}${bloqueLibreta}${bloqueComprobantes}`;
 
       const contents = [
         { role: 'user', parts: [{ text: systemPrompt }] },
