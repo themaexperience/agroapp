@@ -9419,12 +9419,18 @@ export default function RodeosCaravanasView({
                       </div>
                     </div>
 
-                    {/* Observación del Snapshot */}
-                    {snap.observaciones && (
-                      <div className="px-5 py-2 bg-purple-50/40 text-[11px] text-purple-950 border-b border-purple-100/60 font-medium">
-                        💬 {snap.observaciones}
-                      </div>
-                    )}
+                    {/* Observación del Snapshot (sin tag técnico [CARAVANAS:...]) */}
+                    {(() => {
+                      const obsLimpia = String(snap.observaciones || '')
+                        .replace(/\s*\[CARAVANAS:[\s\S]*?\]/g, '')
+                        .trim();
+                      if (!obsLimpia) return null;
+                      return (
+                        <div className="px-5 py-2 bg-purple-50/40 text-[11px] text-purple-950 border-b border-purple-100/60 font-medium">
+                          💬 {obsLimpia}
+                        </div>
+                      );
+                    })()}
 
                     {/* Movimientos ocurridos durante este período */}
                     <div className="p-4 sm:p-5">
@@ -9562,7 +9568,10 @@ export default function RodeosCaravanasView({
                   <strong>Origen:</strong> {selectedSnapshotModal.origen === 'export_pdf' ? 'Exportación de Planilla Campo PDF' : 'Guardado Manual'}
                 </span>
                 <span>
-                  <strong>Observación:</strong> {selectedSnapshotModal.observaciones || 'Sin observaciones'}
+                  <strong>Observación:</strong>{' '}
+                  {String(selectedSnapshotModal.observaciones || '')
+                    .replace(/\s*\[CARAVANAS:[\s\S]*?\]/g, '')
+                    .trim() || 'Sin observaciones'}
                 </span>
               </div>
 

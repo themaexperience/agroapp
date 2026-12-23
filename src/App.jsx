@@ -472,7 +472,13 @@ export default function App() {
 
   const fetchAllData = useCallback(async (options = {}) => {
     const silent = Boolean(options?.silent);
-    if (!silent) setLoading(true);
+    let safetyTimer = null;
+    if (!silent) {
+      setLoading(true);
+      safetyTimer = setTimeout(() => {
+        setLoading(false);
+      }, 5000);
+    }
     setSyncError(null);
     const updateIfChanged = (setter, newVal) => {
       setter((prev) => (isDataEqual(prev, newVal) ? prev : newVal));
@@ -548,7 +554,7 @@ export default function App() {
         movInsRes,
         provEspRes,
         lluvRes,
-      ] = await Promise.all([
+      ] = (await Promise.allSettled([
         supabase.from('potreros').select('*').order('numero', { ascending: true }),
         supabase.from('molinos').select('*').order('numero', { ascending: true }),
         supabase.from('infraestructura').select('*').order('id', { ascending: true }),
@@ -628,7 +634,7 @@ export default function App() {
           .from('registros_lluvias')
           .select('*')
           .order('fecha', { ascending: false }),
-      ]);
+      ])).map((r) => (r.status === 'fulfilled' ? r.value : { data: null, error: r.reason }));
 
       const firstError =
         potRes.error || molRes.error || aniRes.error || cajRes.error || labRes.error;
@@ -704,6 +710,7 @@ export default function App() {
       console.error('Error sincronizando con Supabase:', err);
       setSyncError(err.message);
     } finally {
+      if (safetyTimer) clearTimeout(safetyTimer);
       if (!silent) setLoading(false);
     }
   }, [isSandboxMode]);
