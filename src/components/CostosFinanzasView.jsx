@@ -1799,22 +1799,24 @@ export default function CostosFinanzasView({
                 }`}
                 title="Clic para filtrar el listado por este rubro"
               >
-                <div className="flex items-center justify-between text-xs gap-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs gap-1.5 sm:gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${barColor}`} />
-                    <span className="font-bold text-slate-800">{item.rubro}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-bold">
+                    <span className="font-bold text-slate-800 truncate">{item.rubro}</span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-bold shrink-0 whitespace-nowrap">
                       {item.count} reg.
                     </span>
                   </div>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span className="font-extrabold text-slate-900">
-                      ${item.ars.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
-                    </span>
-                    <span className="text-[11px] font-bold text-emerald-800">
-                      (USD {item.usd.toLocaleString('es-AR', { maximumFractionDigits: 0 })})
-                    </span>
-                    <span className="text-slate-400 w-11 text-right font-bold">
+                  <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-4 sm:pl-0 tabular-nums">
+                    <div className="flex items-center gap-2">
+                      <span className="font-extrabold text-slate-900 whitespace-nowrap">
+                        ${item.ars.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
+                      </span>
+                      <span className="text-[11px] font-bold text-emerald-800 whitespace-nowrap">
+                        (USD {item.usd.toLocaleString('es-AR', { maximumFractionDigits: 0 })})
+                      </span>
+                    </div>
+                    <span className="text-slate-500 sm:w-11 text-right font-bold whitespace-nowrap">
                       {item.pct}%
                     </span>
                   </div>

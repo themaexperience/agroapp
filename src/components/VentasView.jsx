@@ -1117,8 +1117,8 @@ export default function VentasView({
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-900 border border-emerald-200">
               Módulo Administración · Exclusivo Admin
             </span>
-            <span className="text-xs font-bold text-slate-600">
-              Dólar Ref: ${dolarRef}
+            <span className="text-xs font-bold text-slate-600 tabular-nums">
+              Dólar Ref: ${Number(dolarRef || 0).toLocaleString('es-AR')}
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2 mt-1">
@@ -1138,7 +1138,7 @@ export default function VentasView({
             className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f4023] text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>{showManualForm ? 'Cerrar Formulario' : '+ Carga Manual'}</span>
+            <span>{showManualForm ? 'Cerrar Formulario' : 'Carga Manual'}</span>
           </button>
 
           {/* Control Secundario Discreto: Importar con IA */}

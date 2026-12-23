@@ -879,7 +879,7 @@ export default function InsumosReservasView({
             className="px-3.5 py-2 rounded-xl bg-[#14532d] hover:bg-[#0f3e21] text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4 text-emerald-300" />
-            + Nuevo Ítem
+            Nuevo Ítem
           </button>
 
           {/* Control Secundario Discreto: Importar con IA */}
@@ -913,7 +913,7 @@ export default function InsumosReservasView({
                   className="fixed inset-0 z-40 bg-transparent"
                   onClick={() => setShowGalponAcciones(false)}
                 />
-                <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
+                <div className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-60 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -2730,9 +2730,46 @@ export default function InsumosReservasView({
                 </div>
               </div>
 
+              {/* Fecha de vencimiento y Lote (visible y editable para medicamentos/vacunas e insumos) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    Fecha de Vencimiento
+                  </label>
+                  <input
+                    type="date"
+                    value={editingInsumo.fecha_vencimiento ? String(editingInsumo.fecha_vencimiento).slice(0, 10) : ''}
+                    onChange={(e) => setEditingInsumo({ ...editingInsumo, fecha_vencimiento: e.target.value || null })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-900"
+                  />
+                  {(() => {
+                    const b = calcularBadgeVencimiento(editingInsumo.fecha_vencimiento);
+                    if (!b) return null;
+                    return (
+                      <span className={`mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${b.color}`}>
+                        <Clock className="w-2.5 h-2.5" />
+                        {b.text}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                    N° Lote / Serie
+                  </label>
+                  <input
+                    type="text"
+                    value={editingInsumo.lote || ''}
+                    onChange={(e) => setEditingInsumo({ ...editingInsumo, lote: e.target.value })}
+                    placeholder="Ej. Lote 402-B"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white font-semibold text-slate-900"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                  Observaciones / Lote / Vencimiento
+                  Observaciones
                 </label>
                 <textarea
                   rows={2}
