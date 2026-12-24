@@ -6846,89 +6846,53 @@ export default function RodeosCaravanasView({
               const torosPctNum = Math.min(100, Math.max(0, (Number(kpisReproductivosRodeos.pctTorosVientre) || 0) * 15));
               const ccPctNum = Math.min(100, Math.max(0, ((Number(kpisReproductivosRodeos.ccPromedio) || 0) / 5) * 100));
 
+              const totTorosAll = (totalesRodeos.toros_padres || 0) + (totalesRodeos.toritos || 0);
+              const sinPotreroCount = rodeosRender.filter((r) => {
+                const ed = editedRodeos[r.id] || r;
+                return calcTotalRodeoRow(ed) > 0 && (ed.potrero_numero == null || ed.potrero_numero === '');
+              }).length;
+              const supGanaderaHa = Number(kpisReproductivosRodeos.haOcupadas) || 1653;
+              const cargaCabHa = supGanaderaHa > 0 ? ((totalesRodeos.total || 0) / supGanaderaHa).toFixed(2) : '0.00';
+              const pctCaravanasCampo =
+                (totalesRodeos.total || 0) > 0
+                  ? Math.round(((caravanasKpis.puestas || 0) / totalesRodeos.total) * 1000) / 10
+                  : 0;
+
               return (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 my-3">
-              {/* 1. % Preñez (Tacto) — Furrow KPI */}
-              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2 relative overflow-hidden">
-                <svg viewBox="0 0 120 36" className="w-24 h-8 absolute right-2 bottom-7 text-emerald-600 opacity-20 pointer-events-none" fill="none">
-                  <path d="M2 28 L24 22 L46 25 L68 14 L92 16 L118 6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <div className="relative z-10">
+            <div className="space-y-3 my-3">
+              {/* 4 TARJETAS KPI OPERATIVAS DIARIAS */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {/* 1. STOCK TOTAL ACTIVO */}
+                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-emerald-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
-                        % Preñez (Tacto)
+                        Stock Total Activo
                       </span>
-                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight">
-                        {kpisReproductivosRodeos.pctPrenez}%
+                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight whitespace-nowrap">
+                        {(totalesRodeos.total || 0).toLocaleString('es-AR')}{' '}
+                        <span className="text-xs font-bold text-slate-500">cab.</span>
                       </div>
                     </div>
                     <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
                       <CheckCircle2 className="w-4 h-4" />
                     </div>
                   </div>
-                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
-                    <div className="h-full bg-gradient-to-r from-emerald-500 to-emerald-700 rounded-full" style={{ width: `${prenezPctNum}%` }} />
+                  <div className="pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 font-semibold tabular-nums truncate">
+                    {totalesRodeos.vacas || 0} Vacas · {totalesRodeos.terneros || 0} Tern. · {totalesRodeos.vaquillonas_reposicion || 0} Vaq. · {totTorosAll} Toros
                   </div>
                 </div>
-                <div className="relative z-10 pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
-                  <span>
-                    <strong className="text-slate-900 tabular-nums">{kpisReproductivosRodeos.vientresPrenados}</strong> / {kpisReproductivosRodeos.vientresEnServicio} preñ.
-                  </span>
-                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap">
-                    Corte: {fechaCorteLabel}
-                  </span>
-                </div>
-              </div>
 
-              {/* 2. Parición de Campaña / Carga Operativa — Furrow KPI */}
-              {kpisReproductivosRodeos.hayParicionActiva ? (
-                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-sky-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2 relative overflow-hidden">
-                  <svg viewBox="0 0 120 36" className="w-24 h-8 absolute right-2 bottom-7 text-sky-600 opacity-20 pointer-events-none" fill="none">
-                    <path d="M2 30 L26 24 L50 18 L76 15 L98 10 L118 5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                  <div className="relative z-10">
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="min-w-0">
-                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-800 block truncate">
-                          Avance Parición ({kpisReproductivosRodeos.campanaReferencia})
-                        </span>
-                        <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight">
-                          {pctSobrePren}%
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openCerrarParicionGeneralModal('cerrar')}
-                        className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[9.5px] font-black transition cursor-pointer shrink-0"
-                        title="Cerrar campaña de parición de todos los rodeos de cría y pasar a Modo Operativo"
-                      >
-                        Cerrar Parición
-                      </button>
-                    </div>
-                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-2">
-                      <div className="h-full bg-gradient-to-r from-sky-500 to-emerald-500 rounded-full" style={{ width: `${Math.min(100, pctSobrePren)}%` }} />
-                    </div>
-                  </div>
-                  <div className="relative z-10 pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
-                    <span title="Progreso sobre vientres preñados vs. entorados">
-                      <strong className="text-slate-900 tabular-nums">{nacidosActuales}</strong> / {vientresPren || kpisReproductivosRodeos.vientresBaseEnCurso} preñ.
-                    </span>
-                    <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200/80 whitespace-nowrap">
-                      Corte: {fechaCorteLabel}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-sky-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2 relative overflow-hidden">
+                {/* 2. OCUPACIÓN & CARGA */}
+                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-sky-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
-                        Carga Operativa (EV/ha)
+                        Ocupación &amp; Carga
                       </span>
-                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight">
-                        {kpisReproductivosRodeos.cargaGlobalEvHa}{' '}
-                        <span className="text-xs font-bold text-slate-500">EV/ha</span>
+                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight whitespace-nowrap">
+                        {cargaCabHa}{' '}
+                        <span className="text-xs font-bold text-slate-500">cab/ha</span>
                       </div>
                     </div>
                     <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center shrink-0">
@@ -6937,81 +6901,132 @@ export default function RodeosCaravanasView({
                   </div>
                   <div className="pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 flex-wrap">
                     <span>
-                      <strong className="text-slate-900 tabular-nums">{kpisReproductivosRodeos.evTotales} EV</strong> ({kpisReproductivosRodeos.haOcupadas} ha)
+                      <strong className="text-slate-900 tabular-nums">{totalesRodeos.potrerosOcupados?.size || 0}</strong> potreros ocupados
                     </span>
-                    {kpisReproductivosRodeos.pctParicionCerrada && (
-                      <button
-                        type="button"
-                        onClick={() => openCerrarParicionGeneralModal('ver')}
-                        className="text-[10px] font-bold text-sky-900 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2 py-0.5 rounded-full transition cursor-pointer"
-                        title="Consultar detalle del cierre histórico o reabrir nueva campaña"
-                      >
-                        Cerrada: {kpisReproductivosRodeos.pctParicionCerrada}%
-                      </button>
+                    {sinPotreroCount > 0 && (
+                      <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                        ⚠️ {sinPotreroCount} sin potrero
+                      </span>
                     )}
                   </div>
                 </div>
-              )}
 
-              {/* 3. Relación Toro / Vientre — Furrow KPI */}
-              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-amber-500 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2 relative overflow-hidden">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
-                      Relación Toro / Vientre
-                    </span>
-                    <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight">
-                      {kpisReproductivosRodeos.pctTorosVientre}%
+                {/* 3. CONDICIÓN CORPORAL PROM. */}
+                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-violet-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
+                        Condición Corporal Prom.
+                      </span>
+                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight flex items-baseline gap-1">
+                        <span>{kpisReproductivosRodeos.ccPromedio}</span>
+                        <span className="text-xs font-bold text-amber-500">★ / 5.0</span>
+                      </div>
+                    </div>
+                    <div className="w-9 h-9 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center shrink-0">
+                      <TrendingUp className="w-4 h-4" />
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-4 h-4" />
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full" style={{ width: `${ccPctNum}%` }} />
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 text-[10.5px] flex items-center justify-between truncate">
+                    {kpisReproductivosRodeos.rodeosBajaCc.length > 0 ? (
+                      <span className="text-rose-700 font-bold truncate">
+                        ⚠️ {kpisReproductivosRodeos.rodeosBajaCc[0].nombre} en CC {kpisReproductivosRodeos.rodeosBajaCc[0].condicion_corporal}
+                      </span>
+                    ) : (
+                      <span className="text-emerald-800 font-semibold truncate">
+                        ✓ Estado nutricional óptimo
+                      </span>
+                    )}
                   </div>
                 </div>
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-amber-400 to-amber-600 rounded-full" style={{ width: `${torosPctNum}%` }} />
-                </div>
-                <div className="pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 flex items-center justify-between">
-                  <span>
-                    <strong className="text-slate-900 tabular-nums">1 toro</strong> / {kpisReproductivosRodeos.vacasPorToro} vacas
-                  </span>
-                  <span className="font-bold text-amber-800 tabular-nums">
-                    {kpisReproductivosRodeos.totalTorosPadres} padres
-                  </span>
+
+                {/* 4. TRAZABILIDAD / CARAVANAS */}
+                <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-amber-500 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
+                        Trazabilidad / Caravanas
+                      </span>
+                      <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight whitespace-nowrap">
+                        {(caravanasKpis.puestas || 0).toLocaleString('es-AR')}{' '}
+                        <span className="text-xs font-bold text-slate-500">un.</span>
+                      </div>
+                    </div>
+                    <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                      <Tag className="w-4 h-4" />
+                    </div>
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 text-[10.5px] text-slate-600 flex items-center justify-between gap-1 tabular-nums">
+                    <span>
+                      <strong className="text-slate-900">{pctCaravanasCampo}%</strong> en campo
+                    </span>
+                    <span className="font-bold text-amber-800 whitespace-nowrap">
+                      {(caravanasKpis.enStock || 0).toLocaleString('es-AR')} en caja
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* 4. Condición Corporal (CC) Promedio — Furrow KPI */}
-              <div className="p-4 rounded-2xl bg-white border border-slate-200/90 border-t-4 border-t-violet-600 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.06)] flex flex-col justify-between gap-2 relative overflow-hidden">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600 block">
-                      Condición Corporal Prom.
-                    </span>
-                    <div className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums tracking-tight flex items-baseline gap-1">
-                      <span>{kpisReproductivosRodeos.ccPromedio}</span>
-                      <span className="text-xs font-bold text-amber-500">★ / 5.0</span>
+              {/* ACORDEÓN COLAPSABLE: RESUMEN REPRODUCTIVO DE CAMPAÑA (CERRADO POR DEFECTO) */}
+              <details className="rounded-xl bg-white border border-slate-200/90 shadow-2xs overflow-hidden">
+                <summary className="px-4 py-2.5 text-xs font-extrabold text-slate-700 hover:bg-slate-50 cursor-pointer flex items-center justify-between gap-2 select-none">
+                  <span>📊 Resumen Reproductivo {kpisReproductivosRodeos.campanaReferencia || '26/27'} (Tacto · Parición · Toros)</span>
+                  <span className="text-[10.5px] font-semibold text-slate-500 tabular-nums">
+                    Preñez {kpisReproductivosRodeos.pctPrenez}% · Toros {kpisReproductivosRodeos.pctTorosVientre}%
+                  </span>
+                </summary>
+                <div className="px-4 pb-3.5 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/80">
+                    <div className="text-[10px] font-extrabold uppercase text-emerald-800">% Preñez (Tacto)</div>
+                    <div className="text-lg font-black text-slate-900 tabular-nums mt-0.5">{kpisReproductivosRodeos.pctPrenez}%</div>
+                    <div className="text-[10.5px] text-slate-600">
+                      {kpisReproductivosRodeos.vientresPrenados} / {kpisReproductivosRodeos.vientresEnServicio} preñ. · Corte {fechaCorteLabel}
                     </div>
                   </div>
-                  <div className="w-9 h-9 rounded-xl bg-violet-50 text-violet-700 flex items-center justify-center shrink-0">
-                    <TrendingUp className="w-4 h-4" />
+                  <div className="p-3 rounded-xl bg-sky-50/60 border border-sky-200/80 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] font-extrabold uppercase text-sky-800">
+                        Parición {kpisReproductivosRodeos.campanaReferencia}
+                      </div>
+                      <div className="text-lg font-black text-slate-900 tabular-nums mt-0.5">
+                        {kpisReproductivosRodeos.hayParicionActiva
+                          ? `${pctSobrePren}%`
+                          : `${kpisReproductivosRodeos.pctParicionCerrada || pctSobrePren}%`}
+                      </div>
+                      <div className="text-[10.5px] text-slate-600">
+                        {kpisReproductivosRodeos.hayParicionActiva ? `${nacidosActuales} nacidos en curso` : 'Cierre histórico confirmado'}
+                      </div>
+                    </div>
+                    {kpisReproductivosRodeos.hayParicionActiva ? (
+                      <button
+                        type="button"
+                        onClick={() => openCerrarParicionGeneralModal('cerrar')}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-black cursor-pointer shrink-0"
+                      >
+                        Cerrar Parición
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openCerrarParicionGeneralModal('ver')}
+                        className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        Ver Cierre
+                      </button>
+                    )}
+                  </div>
+                  <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80">
+                    <div className="text-[10px] font-extrabold uppercase text-amber-800">Relación Toro / Vientre</div>
+                    <div className="text-lg font-black text-slate-900 tabular-nums mt-0.5">{kpisReproductivosRodeos.pctTorosVientre}%</div>
+                    <div className="text-[10.5px] text-slate-600">
+                      1 toro / {kpisReproductivosRodeos.vacasPorToro} vacas ({kpisReproductivosRodeos.totalTorosPadres} padres)
+                    </div>
                   </div>
                 </div>
-                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-violet-500 to-indigo-600 rounded-full" style={{ width: `${ccPctNum}%` }} />
-                </div>
-                <div className="pt-2 border-t border-slate-100 text-[10.5px] flex items-center justify-between truncate">
-                  {kpisReproductivosRodeos.rodeosBajaCc.length > 0 ? (
-                    <span className="text-rose-700 font-bold truncate">
-                      ⚠️ {kpisReproductivosRodeos.rodeosBajaCc[0].nombre} en CC {kpisReproductivosRodeos.rodeosBajaCc[0].condicion_corporal}
-                    </span>
-                  ) : (
-                    <span className="text-emerald-800 font-semibold truncate">
-                      ✓ Estado nutricional óptimo
-                    </span>
-                  )}
-                </div>
-              </div>
+              </details>
             </div>
               );
             })()}
@@ -7477,10 +7492,10 @@ export default function RodeosCaravanasView({
                     </th>
                     <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[130px]">Toros &amp; Lote</th>
                     <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[115px]">Vaq. Repos. · CUT</th>
-                    <th className="py-2.5 px-2.5 text-center whitespace-nowrap min-w-[115px]">Condición (★)</th>
-                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100/95 backdrop-blur-xs border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.06)] min-w-[260px]">
-                      <div className="flex items-center justify-end gap-2.5 font-black text-slate-800">
-                        <span className="min-w-[72px] text-right">Total Cab.</span>
+                    <th className="py-2.5 px-3 text-center whitespace-nowrap min-w-[130px]">Condición (★)</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 z-20 bg-slate-100/95 backdrop-blur-xs border-l border-slate-200/80 shadow-[-6px_0_16px_-4px_rgba(15,23,42,0.06)] min-w-[275px]">
+                      <div className="flex items-center justify-end gap-3 font-black text-slate-800">
+                        <span className="min-w-[82px] text-right">Total Cab.</span>
                         <span className="w-16 text-center">Modo</span>
                         <span className="min-w-[95px] text-center">⚡ Acciones</span>
                       </div>
