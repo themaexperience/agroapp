@@ -3393,11 +3393,53 @@ export default function MapaPotrerosView({
         cat = 'Hacienda';
       }
 
+      // Detección automática de potrero por prioridad:
+      // 1) potrero_numero asociado -> 2) potreros_abastecidos -> 3) point-in-polygon GIS -> 4) General
+      let detectedPotrero = item.potrero_numero ? String(item.potrero_numero) : '';
+      if (!detectedPotrero && item.potreros_abastecidos) {
+        const mPot = String(item.potreros_abastecidos).match(/\d+/);
+        if (mPot) detectedPotrero = mPot[0];
+      }
+      if (!detectedPotrero && item.latitud != null && item.longitud != null) {
+        const ptLat = parseFloat(item.latitud);
+        const ptLng = parseFloat(item.longitud);
+        if (Number.isFinite(ptLat) && Number.isFinite(ptLng)) {
+          const isPointInRing = (lat, lng, ring) => {
+            if (!Array.isArray(ring) || ring.length < 3) return false;
+            let inside = false;
+            for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+              const yi = Number(ring[i]?.[0] ?? ring[i]?.lat);
+              const xi = Number(ring[i]?.[1] ?? ring[i]?.lng);
+              const yj = Number(ring[j]?.[0] ?? ring[j]?.lat);
+              const xj = Number(ring[j]?.[1] ?? ring[j]?.lng);
+              if (!Number.isFinite(xi) || !Number.isFinite(yi) || !Number.isFinite(xj) || !Number.isFinite(yj)) continue;
+              const intersect = ((yi > lat) !== (yj > lat)) && (lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi);
+              if (intersect) inside = !inside;
+            }
+            return inside;
+          };
+          const foundPot = (potreros || []).find((p) => {
+            const rawPoly = p.poligono_coords || p.coordenadas || p.polygon || null;
+            let ring = rawPoly;
+            if (typeof ring === 'string') {
+              try { ring = JSON.parse(ring); } catch { ring = null; }
+            }
+            if (Array.isArray(ring) && Array.isArray(ring[0]) && Array.isArray(ring[0][0])) {
+              ring = ring[0];
+            }
+            return isPointInRing(ptLat, ptLng, ring);
+          });
+          if (foundPot?.numero != null) {
+            detectedPotrero = String(foundPot.numero);
+          }
+        }
+      }
+
       if (onCreateTareaFromItem) {
         onCreateTareaFromItem({
           titulo: `Mantenimiento ${tipo}: ${nom}`,
           categoria: cat,
-          potrero_numero: item.potrero_numero ? String(item.potrero_numero) : '',
+          potrero_numero: detectedPotrero,
           infraestructura_nombre: `${nom} (${tipo})`,
           prioridad: item.estado && item.estado !== 'Operativo' ? 'Alta' : 'Normal',
         });
@@ -9478,7 +9520,7 @@ async function handleSaveSidePanel(e) {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                <div className="grid grid-cols-1 sm:flex sm:items-center gap-1.5 shrink-0 w-full sm:w-auto">
                   {editingInfra.latitud && editingInfra.longitud && (
                     <button
                       type="button"
@@ -9487,10 +9529,10 @@ async function handleSaveSidePanel(e) {
                         setEditingInfra(null);
                         handleStartMovingInfra(target);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer whitespace-nowrap"
                       title="Mover este pin arrastrándolo en la foto satelital con confirmación"
                     >
-                      <Move className="w-3.5 h-3.5 text-slate-950" />
+                      <Move className="w-3.5 h-3.5 text-slate-950 shrink-0" />
                       Mover en mapa
                     </button>
                   )}
@@ -9501,10 +9543,10 @@ async function handleSaveSidePanel(e) {
                       setEditingInfra(null);
                       handleStartFijarPin(target);
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer border border-slate-600"
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition cursor-pointer border border-slate-600 whitespace-nowrap"
                     title="Fijar o reubicar haciendo 1 clic en el satélite"
                   >
-                    <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     {editingInfra.latitud && editingInfra.longitud
                       ? 'Reubicar con 1 clic'
                       : 'Fijar Pin en Mapa'}
@@ -9513,8 +9555,8 @@ async function handleSaveSidePanel(e) {
               </div>
 
               {/* Botones de acción modal */}
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+              <div className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -9522,9 +9564,9 @@ async function handleSaveSidePanel(e) {
                       setEditingInfra(null);
                       handleDeleteInfra(toDelete);
                     }}
-                    className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     Eliminar
                   </button>
 
@@ -9535,26 +9577,26 @@ async function handleSaveSidePanel(e) {
                       setEditingInfra(null);
                       window.__sanJoseCreateTareaFromInfra?.(item.id);
                     }}
-                    className="px-3 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                     title="Crear tarea de mantenimiento para este elemento"
                   >
-                    <Wrench className="w-3.5 h-3.5 text-emerald-300" />
+                    <Wrench className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                     <span>+ Asignar Tarea</span>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setEditingInfra(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition"
+                    className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition whitespace-nowrap"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     disabled={savingEditingInfra}
-                    className="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50"
+                    className="px-5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold shadow-sm transition disabled:opacity-50 whitespace-nowrap"
                   >
                     {savingEditingInfra ? 'Guardando cambios...' : 'Guardar Cambios'}
                   </button>

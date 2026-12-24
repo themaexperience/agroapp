@@ -1248,7 +1248,7 @@ export default function VentasView({
               <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
                 Kilos Totales Carne
               </div>
-              <div className="text-xl sm:text-2xl font-black text-sky-950 mt-1 tabular-nums tracking-tight">
+              <div className="text-lg sm:text-2xl font-black text-sky-950 mt-1 tabular-nums tracking-tight whitespace-nowrap">
                 {Math.round(stats.kilos).toLocaleString('es-AR')} kg
               </div>
               <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
@@ -1279,10 +1279,10 @@ export default function VentasView({
               <div className="text-[10px] font-black uppercase text-slate-600 tracking-wider">
                 Precio Promedio
               </div>
-              <div className="text-xl sm:text-2xl font-black text-amber-950 mt-1 tabular-nums tracking-tight">
+              <div className="text-lg sm:text-2xl font-black text-amber-950 mt-1 tabular-nums tracking-tight whitespace-nowrap">
                 ${stats.promKgArs.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/kg
               </div>
-              <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
+              <div className="text-xs font-bold text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
                 USD {stats.promKgUsd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / kg vivo
               </div>
             </div>
