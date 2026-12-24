@@ -404,8 +404,11 @@ export default function SiembrasView({
   const [selectedSiembraIds, setSelectedSiembraIds] = useState([]);
   const [showImpactoModal, setShowImpactoModal] = useState(false);
   const [impactoCatCarne, setImpactoCatCarne] = useState('ternero'); // 'ternero' | 'vaca' | 'vaquillona'
+  const [impactoTipoFiltro, setImpactoTipoFiltro] = useState('TODOS');
+  const [impactoModo, setImpactoModo] = useState('total'); // 'total' | 'cultivo' | 'lote'
   const [impactoParams, setImpactoParams] = useState({
     rindeKgHa: 4500,
+    pctAprovechamiento: 70,
     consumoKgDia: 12,
     cargaEvHa: 2.2,
     diasUso: 90,
@@ -420,7 +423,13 @@ export default function SiembrasView({
   };
 
   const impactoConsolidado = useMemo(() => {
-    const allList = siembras || [];
+    const allList = (siembras || []).filter((s) => {
+      if (impactoTipoFiltro === 'TODOS') return true;
+      const meta = parseMultiPotreroMeta(s, potreros);
+      const txt = `${meta.tipo_recurso || ''} ${meta.modalidad_agronomica || ''}`.toLowerCase();
+      if (impactoTipoFiltro === 'Promoción') return txt.includes('promoci');
+      return txt.includes(impactoTipoFiltro.toLowerCase());
+    });
     const selList =
       selectedSiembraIds.length > 0
         ? allList.filter((s) => selectedSiembraIds.includes(String(s.id)))
@@ -429,10 +438,12 @@ export default function SiembrasView({
             return est !== 'Finalizada / Histórica';
           });
     let totalHa = 0;
+    let haValorizadas = 0;
     let totalUsd = 0;
     let gastoCampanaUsd = 0;
     let inversionPlurianualUsd = 0;
     const potMap = new Map();
+    const cultivoMap = new Map();
 
     selList.forEach((s) => {
       const multiMeta = parseMultiPotreroMeta(s, potreros);
@@ -443,6 +454,14 @@ export default function SiembrasView({
       const res = calcResumenEconomicoSiembra(s, ha);
       totalHa += ha;
       totalUsd += res.totalInvertido;
+      if (res.totalInvertido > 0) haValorizadas += ha;
+
+      const cKey = s.cultivo_variedad || 'Sin cultivo';
+      const cPrev = cultivoMap.get(cKey) || { cultivo: cKey, ha: 0, usd: 0, lotes: 0 };
+      cPrev.ha += ha;
+      cPrev.usd += res.totalInvertido;
+      cPrev.lotes += 1;
+      cultivoMap.set(cKey, cPrev);
 
       const tipoTxt = `${multiMeta.tipo_recurso || ''} ${multiMeta.modalidad_agronomica || ''} ${s.cultivo_variedad || ''}`.toLowerCase();
       const esPlurianual = tipoTxt.includes('perenne') || tipoTxt.includes('pastura') || tipoTxt.includes('promoci');
@@ -456,14 +475,17 @@ export default function SiembrasView({
           : [];
       lotes.forEach((l) => {
         const key = String(l.potrero_numero);
-        const prev = potMap.get(key) || { numero: l.potrero_numero, nombre: l.potrero_nombre || `Potrero ${l.potrero_numero}`, ha: 0 };
-        prev.ha += Number(l.hectareas_sembradas || 0);
+        const prev = potMap.get(key) || { numero: l.potrero_numero, nombre: l.potrero_nombre || `Potrero ${l.potrero_numero}`, ha: 0, usd: 0 };
+        const lHa = Number(l.hectareas_sembradas || 0);
+        prev.ha += lHa;
+        prev.usd += ha > 0 ? res.totalInvertido * (lHa / ha) : 0;
         potMap.set(key, prev);
       });
     });
 
     const totalArs = Math.round(totalUsd * tcDolar);
-    const usdHa = totalHa > 0 ? totalUsd / totalHa : 0;
+    // Corrección métrica: USD/ha ponderado solo sobre hectáreas valorizadas para no diluir con lotes sin costos
+    const usdHa = haValorizadas > 0 ? totalUsd / haValorizadas : 0;
 
     // Equivalente en carne (referencia MAG vigente)
     const MAG_REF = {
@@ -475,11 +497,13 @@ export default function SiembrasView({
     const kgCarneEquiv = catRef.precioKg > 0 ? Math.round(totalArs / catRef.precioKg) : 0;
     const cabEquiv = catRef.pesoCab > 0 ? Math.round((kgCarneEquiv / catRef.pesoCab) * 10) / 10 : 0;
 
-    // Impacto en Hacienda
+    // Proyecciones ("¿Qué pasa si...?") con % de aprovechamiento real
     const rinde = Math.max(0, Number(impactoParams.rindeKgHa) || 0);
+    const pctAprov = Math.min(100, Math.max(10, Number(impactoParams.pctAprovechamiento) || 70));
     const consumo = Math.max(0.1, Number(impactoParams.consumoKgDia) || 12);
     const cargaEv = Math.max(0, Number(impactoParams.cargaEvHa) || 0);
-    const produccionTotalKg = Math.round(totalHa * rinde);
+    const produccionTotalKg = Math.round(totalHa * rinde * (pctAprov / 100));
+    const costoPorKgMsUsd = produccionTotalKg > 0 ? totalUsd / produccionTotalKg : 0;
     const animalesSostenidos = Math.round(totalHa * cargaEv);
     const diasComidaEst = animalesSostenidos > 0 ? Math.round(produccionTotalKg / (animalesSostenidos * consumo)) : 0;
 
@@ -493,6 +517,7 @@ export default function SiembrasView({
       count: selList.length,
       items: selList,
       totalHa,
+      haValorizadas,
       totalUsd,
       totalArs,
       usdHa,
@@ -503,15 +528,17 @@ export default function SiembrasView({
       kgCarneEquiv,
       cabEquiv,
       produccionTotalKg,
+      costoPorKgMsUsd,
       animalesSostenidos,
       diasComidaEst,
       potrerosInvolucrados: Array.from(potMap.values()),
+      porCultivo: Array.from(cultivoMap.values()),
       metaHa,
       supCampoTotal,
       pctMeta,
       pctCampo,
     };
-  }, [siembras, selectedSiembraIds, potreros, tcDolar, impactoCatCarne, impactoParams, superficieTrabajableHa]);
+  }, [siembras, selectedSiembraIds, impactoTipoFiltro, potreros, tcDolar, impactoCatCarne, impactoParams, superficieTrabajableHa]);
 
   // Si se cambia a Modo Producción mientras está abierta la pestaña Presupuesto, volver a Ficha Técnica
   useEffect(() => {
@@ -2381,7 +2408,7 @@ export default function SiembrasView({
                   : 'text-emerald-900 hover:bg-emerald-50'
               }`}
             >
-              📊 Impacto & Retorno
+              📊 Outputs & Análisis
             </button>
           </div>
           {subVistaSiembras === 'planificacion' && (
@@ -2398,26 +2425,57 @@ export default function SiembrasView({
         {/* SUB-PESTAÑA DEDICADA: IMPACTO & RETORNO */}
         {subVistaSiembras === 'impacto' && (
           <div className="space-y-4">
-            {/* Selector limpio de lotes/siembras a comparar */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2.5">
+            {/* Selector limpio de filtros y modo de comparación */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-black text-slate-900">
-                    Comparador de Impacto en Hacienda y Terreno
+                    Outputs &amp; Análisis de Siembras
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Tocá los lotes para incluirlos o excluirlos del análisis ({impactoConsolidado.count} incluidos · {impactoConsolidado.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha).
+                    {impactoConsolidado.count} lotes analizados · {impactoConsolidado.totalHa.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha ({impactoConsolidado.haValorizadas.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha con costos cargados).
                   </p>
                 </div>
-                {selectedSiembraIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedSiembraIds([])}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <select
+                    value={impactoTipoFiltro}
+                    onChange={(e) => setImpactoTipoFiltro(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
                   >
-                    Ver todas las activas
-                  </button>
-                )}
+                    <option value="TODOS">Tipo: Todos</option>
+                    <option value="Estival">Verdeo Estival</option>
+                    <option value="Invierno">Verdeo de Invierno</option>
+                    <option value="Perenne">Pastura Perenne</option>
+                    <option value="Promoción">Promoción</option>
+                  </select>
+                  <div className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+                    {[
+                      { id: 'total', label: 'Total Campaña' },
+                      { id: 'cultivo', label: 'Por Cultivo' },
+                      { id: 'lote', label: 'Por Lote' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setImpactoModo(m.id)}
+                        className={`px-2 py-1 rounded-md text-[10.5px] font-bold transition cursor-pointer ${
+                          impactoModo === m.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {selectedSiembraIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSiembraIds([])}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer"
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {(siembras || []).map((s) => {
@@ -2510,12 +2568,17 @@ export default function SiembrasView({
               </div>
             )}
 
-            {/* BLOQUE 2: IMPACTO EN HACIENDA */}
+            {/* BLOQUE 2: PROYECCIONES & CALCULADORA "¿QUÉ PASA SI...?" */}
             <div className="p-4 sm:p-5 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
-              <h4 className="text-[11px] font-black uppercase tracking-wider text-sky-900">
-                2. Impacto en Hacienda (Estimación Productiva)
-              </h4>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[11px] font-black uppercase tracking-wider text-sky-900">
+                  2. Proyecciones &amp; Calculadora &ldquo;¿Qué pasa si...?&rdquo;
+                </h4>
+                <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[9.5px] font-extrabold uppercase">
+                  Proyección Estimada · No altera datos reales
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Rinde (kg MS/ha)</label>
                   <input
@@ -2526,7 +2589,18 @@ export default function SiembrasView({
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Consumo (kg/cab/día)</label>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">% Aprovechamiento</label>
+                  <input
+                    type="number"
+                    min="10"
+                    max="100"
+                    value={impactoParams.pctAprovechamiento}
+                    onChange={(e) => setImpactoParams({ ...impactoParams, pctAprovechamiento: e.target.value })}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white font-bold text-slate-900 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">Consumo (kg/EV/día)</label>
                   <input
                     type="number"
                     step="0.5"
@@ -2546,11 +2620,20 @@ export default function SiembrasView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 rounded-xl bg-white border border-sky-200">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Producción Total Est.</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">MS Neta Aprovechable</div>
                   <div className="text-lg font-black text-sky-950 tabular-nums mt-0.5">
                     {impactoConsolidado.produccionTotalKg.toLocaleString('es-AR')} kg MS
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-white border border-sky-200">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Costo / kg MS Aprov.</div>
+                  <div className="text-lg font-black text-emerald-900 tabular-nums mt-0.5">
+                    USD {impactoConsolidado.costoPorKgMsUsd.toFixed(3)}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-semibold tabular-nums">
+                    ${Math.round(impactoConsolidado.costoPorKgMsUsd * tcDolar).toLocaleString('es-AR')} ARS/kg MS
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-white border border-sky-200">
@@ -2560,13 +2643,56 @@ export default function SiembrasView({
                   </div>
                 </div>
                 <div className="p-3.5 rounded-xl bg-white border border-sky-200">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Días de Comida / Pastoreo</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Días de Pastoreo Est.</div>
                   <div className="text-lg font-black text-sky-950 tabular-nums mt-0.5">
                     {impactoConsolidado.diasComidaEst} días
                   </div>
                 </div>
               </div>
             </div>
+
+            {/* TABLA COMPARATIVA POR CULTIVO O POR LOTE */}
+            {impactoModo !== 'total' && (
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 text-xs font-black text-slate-800 uppercase">
+                  {impactoModo === 'cultivo' ? 'Comparativa por Cultivo' : 'Comparativa por Potrero / Lote'}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50/70 text-[10px] font-extrabold uppercase text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-4">{impactoModo === 'cultivo' ? 'Cultivo' : 'Potrero'}</th>
+                        <th className="py-2.5 px-4 text-right">Superficie (ha)</th>
+                        {showMoney && <th className="py-2.5 px-4 text-right">Inversión (USD)</th>}
+                        {showMoney && <th className="py-2.5 px-4 text-right">USD / ha</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(impactoModo === 'cultivo' ? impactoConsolidado.porCultivo : impactoConsolidado.potrerosInvolucrados).map((row, idx) => (
+                        <tr key={idx} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 font-bold text-slate-900">
+                            {impactoModo === 'cultivo' ? row.cultivo : `Potrero ${row.numero} · ${row.nombre}`}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-semibold tabular-nums">
+                            {row.ha.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha
+                          </td>
+                          {showMoney && (
+                            <td className="py-2.5 px-4 text-right font-bold text-emerald-900 tabular-nums">
+                              USD {Math.round(row.usd).toLocaleString('es-AR')}
+                            </td>
+                          )}
+                          {showMoney && (
+                            <td className="py-2.5 px-4 text-right font-semibold text-slate-700 tabular-nums">
+                              {row.ha > 0 && row.usd > 0 ? `USD ${Math.round(row.usd / row.ha).toLocaleString('es-AR')}` : '—'}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {/* BLOQUE 3: IMPACTO EN TERRENO */}
             <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 space-y-3">
