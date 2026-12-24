@@ -25,6 +25,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
+import { confirmAction } from './ConfirmDialog.jsx';
 
 // ============================================================================
 // HELPERS DE DETECCIÓN Y NORMALIZACIÓN DE CARAVANAS
@@ -424,6 +425,50 @@ export default function CaravanasManagerModal({
           return;
         }
 
+        // CANDADO DE UNICIDAD: cruzar cada caravana contra el padrón existente
+        const yaBaja = [];
+        const yaColocadas = [];
+        const nuevas = [];
+
+        detectedList.forEach((code) => {
+          const prev = animalesByCode[code];
+          if (!prev) {
+            nuevas.push(code);
+            return;
+          }
+          const st = String(prev.estado_caravana || prev.estado || '').toUpperCase();
+          if (st === 'BAJA' || st.includes('BAJA') || st.includes('VENTA') || st.includes('MUERT')) {
+            yaBaja.push(code);
+          } else if (st === 'PUESTA_CAMPO' || st.includes('CAMPO') || st.includes('COLOCADA')) {
+            yaColocadas.push(code);
+          } else {
+            nuevas.push(code);
+          }
+        });
+
+        if (yaBaja.length > 0) {
+          notify?.(
+            `Bloqueado: ${yaBaja.length} caravana(s) ya figuran como Baja/Salida (${yaBaja.slice(0, 5).join(', ')}${yaBaja.length > 5 ? '...' : ''}) y no pueden volver a colocarse.`,
+            'error'
+          );
+          setSaving(false);
+          return;
+        }
+
+        if (yaColocadas.length > 0) {
+          const confirmarReasignacion = await confirmAction({
+            title: `⚠️ ${yaColocadas.length} caravana(s) ya están colocadas en campo`,
+            description: `Ya existen colocadas: ${yaColocadas.slice(0, 6).join(', ')}${yaColocadas.length > 6 ? '...' : ''}. Si confirmás, se reasignarán al rodeo "${rodeoObj.nombre}" SIN sumar duplicados al total ni a la caja (${nuevas.length} nuevas + ${yaColocadas.length} reasignadas).`,
+            confirmText: 'Confirmar / Reasignar rodeo',
+            cancelText: 'Cancelar',
+            variant: 'warning',
+          });
+          if (!confirmarReasignacion) {
+            setSaving(false);
+            return;
+          }
+        }
+
         const potNum =
           rodeoForm.potrero_numero !== '' && rodeoForm.potrero_numero != null
             ? parseInt(rodeoForm.potrero_numero, 10)
@@ -451,18 +496,22 @@ export default function CaravanasManagerModal({
           if (errUpsert) throw errUpsert;
         }
 
-        // Descontar de caja origen si se indicó
-        if (rodeoForm.caja_origen_id) {
+        // Descontar de caja origen SOLO las caravanas nuevas (nunca re-sumar ya colocadas)
+        if (rodeoForm.caja_origen_id && nuevas.length > 0) {
           const cajaObj = (cajasCaravanas || []).find(
             (c) => String(c.id) === String(rodeoForm.caja_origen_id)
           );
           if (cajaObj) {
+            const totalCaja = Number(cajaObj.cantidad || 0);
             const stockActual =
               cajaObj.en_stock !== undefined && cajaObj.en_stock !== null
                 ? Number(cajaObj.en_stock)
-                : Number(cajaObj.cantidad || 0);
-            const nuevoStock = Math.max(0, stockActual - records.length);
-            const nuevasUsadas = (Number(cajaObj.usadas) || 0) + records.length;
+                : totalCaja;
+            const nuevoStock = Math.max(0, stockActual - nuevas.length);
+            const nuevasUsadas = Math.min(
+              totalCaja > 0 ? totalCaja : (Number(cajaObj.usadas) || 0) + nuevas.length,
+              (Number(cajaObj.usadas) || 0) + nuevas.length
+            );
             await supabase
               .from('cajas_caravanas')
               .update({ en_stock: nuevoStock, usadas: nuevasUsadas })

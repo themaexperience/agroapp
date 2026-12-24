@@ -9100,13 +9100,69 @@ export default function RodeosCaravanasView({
           {(timelineFilter === 'senasa' || timelineFilter === 'todos') &&
             eventosSenasaTimeline.length > 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200/70 flex items-center justify-between">
+                <div className="px-5 py-3 bg-amber-50/70 border-b border-amber-200/70 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-black text-amber-950 uppercase tracking-wide">
                     🏷 Eventos Caravanas SENASA ({eventosSenasaTimeline.length})
                   </span>
-                  <span className="text-[11px] font-semibold text-amber-800">
-                    Agrupados por fecha · motivo · DT-e
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const seen = new Map();
+                        const dupIds = [];
+                        (animales || []).forEach((a) => {
+                          const code = String(a.caravana || '').trim().toUpperCase();
+                          if (!code) return;
+                          if (seen.has(code)) dupIds.push(a.id);
+                          else seen.set(code, a);
+                        });
+                        const ok = await confirmAction({
+                          title: 'Auditar y Limpiar Duplicados de Caravanas',
+                          description: `Se detectaron ${dupIds.length} registro(s) duplicado(s) en el padrón y se conciliarán los contadores de las ${(cajasCaravanas || []).length} cajas para que Disponibles + Colocadas + Bajas cuadre con el total real de cada caja.`,
+                          confirmText: dupIds.length > 0 ? `Limpiar ${dupIds.length} duplicados y conciliar` : 'Conciliar cajas ahora',
+                          variant: 'warning',
+                        });
+                        if (!ok) return;
+                        try {
+                          for (let i = 0; i < dupIds.length; i += 100) {
+                            await supabase.from('animales').delete().in('id', dupIds.slice(i, i + 100));
+                          }
+                          const uniqueList = Array.from(seen.values());
+                          for (const c of (cajasCaravanas || [])) {
+                            const totalC = Number(c.cantidad || 0);
+                            if (totalC <= 0) continue;
+                            const dNum = Number(String(c.desde || c.rango_desde || '').replace(/\D/g, '')) || 0;
+                            const hNum = Number(String(c.hasta || c.rango_hasta || '').replace(/\D/g, '')) || 0;
+                            let usadasUnicas = 0;
+                            if (dNum > 0 && hNum >= dNum) {
+                              uniqueList.forEach((a) => {
+                                const n = Number(String(a.caravana || '').replace(/\D/g, '')) || 0;
+                                if (n >= dNum && n <= hNum) usadasUnicas += 1;
+                              });
+                            } else {
+                              usadasUnicas = Math.min(totalC, Number(c.usadas || 0));
+                            }
+                            const usadasCap = Math.min(totalC, usadasUnicas);
+                            const enStockCap = Math.max(0, totalC - usadasCap);
+                            await supabase
+                              .from('cajas_caravanas')
+                              .update({ usadas: usadasCap, en_stock: enStockCap })
+                              .eq('id', c.id);
+                          }
+                          notify(`Auditoría completada: ${dupIds.length} duplicados eliminados y cajas conciliadas.`, 'success');
+                          await onRefresh?.();
+                        } catch (err) {
+                          notify(`Error en auditoría de caravanas: ${err.message}`, 'error');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10.5px] font-extrabold cursor-pointer transition"
+                    >
+                      🧹 Auditar y Limpiar Duplicados
+                    </button>
+                    <span className="text-[11px] font-semibold text-amber-800">
+                      Agrupados por fecha · motivo · DT-e
+                    </span>
+                  </div>
                 </div>
                 <div className="divide-y divide-slate-100">
                   {eventosSenasaTimeline.slice(0, timelineVisibleCount).map((ev) => {
