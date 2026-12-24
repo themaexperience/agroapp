@@ -9108,18 +9108,35 @@ export default function RodeosCaravanasView({
                     <button
                       type="button"
                       onClick={async () => {
-                        const seen = new Map();
+                        const normSenasa = (raw) => {
+                          let c = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+                          if (/^320\d{11}$/.test(c)) c = c.padStart(15, '0');
+                          return c;
+                        };
+                        const byNorm = new Map();
                         const dupIds = [];
-                        (animales || []).forEach((a) => {
-                          const code = String(a.caravana || '').trim().toUpperCase();
-                          if (!code) return;
-                          if (seen.has(code)) dupIds.push(a.id);
-                          else seen.set(code, a);
+                        const toPad15 = [];
+                        // Preferir conservar el registro que ya tiene 15 dígitos oficiales
+                        const sortedAnim = [...(animales || [])].sort((a, b) => {
+                          const a15 = String(a.caravana || '').trim().length === 15 ? 0 : 1;
+                          const b15 = String(b.caravana || '').trim().length === 15 ? 0 : 1;
+                          return a15 - b15;
+                        });
+                        sortedAnim.forEach((a) => {
+                          const raw = String(a.caravana || '').trim().toUpperCase();
+                          const norm = normSenasa(raw);
+                          if (!norm) return;
+                          if (byNorm.has(norm)) {
+                            dupIds.push(a.id);
+                          } else {
+                            byNorm.set(norm, { ...a, caravana: norm });
+                            if (raw !== norm) toPad15.push({ id: a.id, caravana: norm });
+                          }
                         });
                         const ok = await confirmAction({
-                          title: 'Auditar y Limpiar Duplicados de Caravanas',
-                          description: `Se detectaron ${dupIds.length} registro(s) duplicado(s) en el padrón y se conciliarán los contadores de las ${(cajasCaravanas || []).length} cajas para que Disponibles + Colocadas + Bajas cuadre con el total real de cada caja.`,
-                          confirmText: dupIds.length > 0 ? `Limpiar ${dupIds.length} duplicados y conciliar` : 'Conciliar cajas ahora',
+                          title: 'Normalizar (15 dígitos) y Deduplicar Padrón SENASA',
+                          description: `Se detectaron ${dupIds.length} duplicado(s) y ${toPad15.length} código(s) de 14 dígitos (320...) para normalizar a 15 dígitos (0320...). Además se conciliarán las ${(cajasCaravanas || []).length} cajas para que Disponibles + Colocadas + Bajas cuadre con el total real.`,
+                          confirmText: dupIds.length > 0 ? `Limpiar ${dupIds.length} duplicados y normalizar` : 'Normalizar y conciliar cajas',
                           variant: 'warning',
                         });
                         if (!ok) return;
@@ -9127,16 +9144,19 @@ export default function RodeosCaravanasView({
                           for (let i = 0; i < dupIds.length; i += 100) {
                             await supabase.from('animales').delete().in('id', dupIds.slice(i, i + 100));
                           }
-                          const uniqueList = Array.from(seen.values());
+                          for (const upd of toPad15) {
+                            await supabase.from('animales').update({ caravana: upd.caravana }).eq('id', upd.id);
+                          }
+                          const uniqueList = Array.from(byNorm.values());
                           for (const c of (cajasCaravanas || [])) {
                             const totalC = Number(c.cantidad || 0);
                             if (totalC <= 0) continue;
-                            const dNum = Number(String(c.desde || c.rango_desde || '').replace(/\D/g, '')) || 0;
-                            const hNum = Number(String(c.hasta || c.rango_hasta || '').replace(/\D/g, '')) || 0;
+                            const dNum = Number(normSenasa(c.desde || c.rango_desde || '').replace(/\D/g, '')) || 0;
+                            const hNum = Number(normSenasa(c.hasta || c.rango_hasta || '').replace(/\D/g, '')) || 0;
                             let usadasUnicas = 0;
                             if (dNum > 0 && hNum >= dNum) {
                               uniqueList.forEach((a) => {
-                                const n = Number(String(a.caravana || '').replace(/\D/g, '')) || 0;
+                                const n = Number(normSenasa(a.caravana).replace(/\D/g, '')) || 0;
                                 if (n >= dNum && n <= hNum) usadasUnicas += 1;
                               });
                             } else {
@@ -9149,15 +9169,15 @@ export default function RodeosCaravanasView({
                               .update({ usadas: usadasCap, en_stock: enStockCap })
                               .eq('id', c.id);
                           }
-                          notify(`Auditoría completada: ${dupIds.length} duplicados eliminados y cajas conciliadas.`, 'success');
+                          notify(`Padrón normalizado: ${dupIds.length} duplicados eliminados, ${toPad15.length} códigos pasados a 15 dígitos y cajas conciliadas.`, 'success');
                           await onRefresh?.();
                         } catch (err) {
-                          notify(`Error en auditoría de caravanas: ${err.message}`, 'error');
+                          notify(`Error en normalización de caravanas: ${err.message}`, 'error');
                         }
                       }}
                       className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10.5px] font-extrabold cursor-pointer transition"
                     >
-                      🧹 Auditar y Limpiar Duplicados
+                      🧹 Normalizar y Deduplicar Padrón
                     </button>
                     <span className="text-[11px] font-semibold text-amber-800">
                       Agrupados por fecha · motivo · DT-e
@@ -9601,6 +9621,35 @@ export default function RodeosCaravanasView({
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
+                                  {(tipo.includes('caravan') || tipo.includes('colocaci')) && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const ok = await confirmAction({
+                                          title: '¿Deshacer esta colocación de caravanas?',
+                                          description: `Se eliminará el evento "${m.tipo_movimiento}" (${m.cantidad_cabezas || 0} cab. en ${m.rodeo_nombre || 'rodeo'}) del historial y se actualizarán los indicadores.`,
+                                          confirmText: 'Sí, deshacer',
+                                          variant: 'danger',
+                                        });
+                                        if (!ok) return;
+                                        try {
+                                          const { error } = await supabase
+                                            .from('movimientos_hacienda')
+                                            .delete()
+                                            .eq('id', m.id);
+                                          if (error) throw error;
+                                          notify('Colocación revertida del historial.', 'success');
+                                          await onRefresh?.();
+                                        } catch (err) {
+                                          notify(`Error al deshacer colocación: ${err.message}`, 'error');
+                                        }
+                                      }}
+                                      className="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold transition cursor-pointer"
+                                      title="Deshacer este movimiento de caravanas"
+                                    >
+                                      Deshacer
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteMovModal(m)}

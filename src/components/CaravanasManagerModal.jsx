@@ -32,10 +32,16 @@ import { confirmAction } from './ConfirmDialog.jsx';
 // ============================================================================
 
 function normalizeCode(raw) {
-  return String(raw || '')
+  let clean = String(raw || '')
     .trim()
     .toUpperCase()
-    .replace(/^['"`(]+|[)'"`,.;:]+$/g, '');
+    .replace(/^['"`(]+|[)'"`,.;:]+$/g, '')
+    .replace(/[\s-]+/g, '');
+  // Normalización obligatoria SENASA: si tiene 14 dígitos empezando con 320, agregar 0 inicial (15 dígitos)
+  if (/^320\d{11}$/.test(clean)) {
+    clean = clean.padStart(15, '0');
+  }
+  return clean;
 }
 
 function isValidCaravanaToken(token) {
