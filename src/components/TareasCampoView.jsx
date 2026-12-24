@@ -1159,6 +1159,132 @@ export default function TareasCampoView({
   // ==========================================
   const [cuadernoVet, setCuadernoVet] = useState([]);
   const [loadingVet, setLoadingVet] = useState(false);
+  const [vetSearch, setVetSearch] = useState('');
+  const [vetFilterEstado, setVetFilterEstado] = useState('TODAS');
+  const [vetFilterCategoria, setVetFilterCategoria] = useState('TODAS');
+  const [vetFilterDesde, setVetFilterDesde] = useState('');
+  const [vetFilterHasta, setVetFilterHasta] = useState('');
+  const [vetIaTasksModal, setVetIaTasksModal] = useState(null); // { vetItem, tasks: [{ checked, titulo, categoria, prioridad, fecha_limite, potrero_numero }] }
+  const [detectingVetTasksId, setDetectingVetTasksId] = useState(null);
+  const [savingVetIaTasks, setSavingVetIaTasks] = useState(false);
+
+  const getTareasVinculadasVet = (vetId) => {
+    const tag = `[VET_ID:${vetId}]`;
+    return (tareas || []).filter(
+      (t) =>
+        String(t.vet_record_id || '') === String(vetId) ||
+        String(t.observaciones || '').includes(tag) ||
+        String(t.descripcion || '').includes(tag)
+    );
+  };
+
+  const handleDetectarTareasVetIA = async (vetItem) => {
+    if (!vetItem) return;
+    setDetectingVetTasksId(vetItem.id);
+    try {
+      const texto = [
+        `Fecha: ${vetItem.fecha || ''}`,
+        `Tipo: ${vetItem.tipo_labor || ''}`,
+        `Rodeo: ${vetItem.rodeo_nombre || 'General'}`,
+        `Diagnóstico: ${vetItem.diagnostico || ''}`,
+        `Tratamiento: ${vetItem.tratamiento_indicado || ''}`,
+        `Medicamentos: ${vetItem.medicamentos_usados || ''}`,
+        `Recomendaciones: ${vetItem.recomendaciones || ''}`,
+      ].join('\n');
+
+      const rodeoObj = (rodeos || []).find(
+        (r) => String(r.id) === String(vetItem.rodeo_id) || r.nombre === vetItem.rodeo_nombre
+      );
+      const potDefault = rodeoObj?.potrero_numero != null ? String(rodeoObj.potrero_numero) : '';
+
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gemini-2.5-flash',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Extraé tareas concretas y accionables de esta indicación veterinaria de campo. Devolvé ÚNICAMENTE un JSON válido con el formato {"tareas":[{"titulo":"...","categoria":"Sanidad | Hacienda | Aguadas | Alambrados | General","prioridad":"Alta | Normal","fecha_limite":"YYYY-MM-DD o null"}]}.\n\n${texto}`,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      let parsedTasks = [];
+      if (jsonMatch) {
+        const obj = JSON.parse(jsonMatch[0]);
+        if (Array.isArray(obj.tareas)) parsedTasks = obj.tareas;
+      }
+      if (parsedTasks.length === 0) {
+        parsedTasks = [
+          {
+            titulo: `Seguimiento vet: ${vetItem.tipo_labor || 'Control'} (${vetItem.rodeo_nombre || 'Rodeo'})`,
+            categoria: 'Sanidad',
+            prioridad: 'Normal',
+            fecha_limite: '',
+          },
+        ];
+      }
+      setVetIaTasksModal({
+        vetItem,
+        tasks: parsedTasks.map((t, i) => ({
+          _id: `vt-${i}-${Date.now()}`,
+          checked: true,
+          titulo: t.titulo || 'Tarea veterinaria',
+          categoria: t.categoria || 'Sanidad',
+          prioridad: t.prioridad === 'Alta' ? 'Alta' : 'Normal',
+          fecha_limite: t.fecha_limite && /^\d{4}-\d{2}-\d{2}$/.test(t.fecha_limite) ? t.fecha_limite : '',
+          potrero_numero: potDefault,
+        })),
+      });
+    } catch (err) {
+      notify?.(`Error detectando tareas con IA: ${err.message}`, 'error');
+    } finally {
+      setDetectingVetTasksId(null);
+    }
+  };
+
+  const handleConfirmCrearTareasVetIA = async () => {
+    if (!vetIaTasksModal) return;
+    const aprobadas = (vetIaTasksModal.tasks || []).filter((t) => t.checked && t.titulo.trim());
+    if (aprobadas.length === 0) {
+      setVetIaTasksModal(null);
+      return;
+    }
+    setSavingVetIaTasks(true);
+    try {
+      const vetItem = vetIaTasksModal.vetItem;
+      const tag = `[VET_ID:${vetItem.id}]`;
+      for (const tk of aprobadas) {
+        const payload = {
+          titulo: tk.titulo.trim(),
+          categoria: tk.categoria || 'Sanidad',
+          prioridad: tk.prioridad || 'Normal',
+          estado: 'pendiente',
+          completada: false,
+          fecha_limite: tk.fecha_limite || null,
+          potrero_numero: tk.potrero_numero ? parseInt(tk.potrero_numero, 10) : null,
+          observaciones: `${tag} Derivada de indicación veterinaria (${vetItem.rodeo_nombre || 'General'} · ${formatFechaAR(vetItem.fecha)})`,
+        };
+        const { error } = await supabase.from('tareas_campo').insert(payload);
+        if (error) throw error;
+      }
+      notify?.(`Se crearon ${aprobadas.length} tarea(s) vinculadas en Cuaderno de Campo.`, 'success');
+      setVetIaTasksModal(null);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error creando tareas vinculadas: ${err.message}`, 'error');
+    } finally {
+      setSavingVetIaTasks(false);
+    }
+  };
   const [showVetModal, setShowVetModal] = useState(false);
   const [scanningVetIA, setScanningVetIA] = useState(false);
   const [editingVetItem, setEditingVetItem] = useState(null);
@@ -1990,11 +2116,33 @@ export default function TareasCampoView({
   }, [movimientosPactados, movFilter]);
 
   const cuadernoVetFiltrado = useMemo(() => {
+    const q = vetSearch.trim().toLowerCase();
     return cuadernoVet.filter((item) => {
-      if (vetFilterRodeo === 'TODOS') return true;
-      return String(item.rodeo_id) === String(vetFilterRodeo);
+      if (vetFilterRodeo !== 'TODOS' && String(item.rodeo_id) !== String(vetFilterRodeo)) return false;
+      if (vetFilterCategoria !== 'TODAS') {
+        const txtCat = `${item.tipo_labor || ''} ${item.diagnostico || ''} ${item.tratamiento_indicado || ''}`.toLowerCase();
+        if (vetFilterCategoria === 'Sanidad / Vacunas' && !/sanid|vacun|antiparas|ivermec|tratam/.test(txtCat)) return false;
+        if (vetFilterCategoria === 'Reproducción / Tacto' && !/tacto|ecograf|pren|entore|servici|parici/.test(txtCat)) return false;
+        if (vetFilterCategoria === 'Nutrición' && !/nutric|suplem|magnesi|sal|condici|cc/.test(txtCat)) return false;
+        if (vetFilterCategoria === 'Toros' && !/toro/.test(txtCat)) return false;
+        if (vetFilterCategoria === 'Infraestructura' && !/manga|corral|aguada|alambr/.test(txtCat)) return false;
+      }
+      if (vetFilterDesde && item.fecha && String(item.fecha).slice(0, 10) < vetFilterDesde) return false;
+      if (vetFilterHasta && item.fecha && String(item.fecha).slice(0, 10) > vetFilterHasta) return false;
+      if (vetFilterEstado !== 'TODAS') {
+        const vinc = getTareasVinculadasVet(item.id);
+        const comp = vinc.filter((t) => getTareaEstado(t) === 'completada').length;
+        const estItem =
+          vinc.length === 0 ? 'PENDIENTES' : comp === vinc.length ? 'COMPLETADAS' : comp > 0 ? 'EN_CURSO' : 'PENDIENTES';
+        if (estItem !== vetFilterEstado) return false;
+      }
+      if (q) {
+        const hay = `${item.rodeo_nombre || ''} ${item.veterinario || ''} ${item.tipo_labor || ''} ${item.diagnostico || ''} ${item.tratamiento_indicado || ''} ${item.recomendaciones || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-  }, [cuadernoVet, vetFilterRodeo]);
+  }, [cuadernoVet, vetFilterRodeo, vetFilterCategoria, vetFilterEstado, vetFilterDesde, vetFilterHasta, vetSearch, tareas]);
 
   return (
     <div className="space-y-6">
@@ -3890,15 +4038,33 @@ export default function TareasCampoView({
             </div>
           )}
 
-          {/* Filtro por Rodeo */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Filter className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-xs font-bold text-slate-500">Filtrar por Rodeo:</span>
+          {/* Barra de Filtros Combinables (Búsqueda, Estado, Rodeo, Categoría, Fechas) */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  value={vetSearch}
+                  onChange={(e) => setVetSearch(e.target.value)}
+                  placeholder="Buscar diagnóstico, vet, droga..."
+                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800"
+                />
+              </div>
+              <select
+                value={vetFilterEstado}
+                onChange={(e) => setVetFilterEstado(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
+              >
+                <option value="TODAS">Estado: Todas</option>
+                <option value="PENDIENTES">Pendientes</option>
+                <option value="EN_CURSO">En curso</option>
+                <option value="COMPLETADAS">Completadas</option>
+              </select>
               <select
                 value={vetFilterRodeo}
                 onChange={(e) => setFilterVetRodeo(e.target.value)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white font-bold text-slate-800"
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
               >
                 <option value="TODOS">Todos los Rodeos ({cuadernoVet.length})</option>
                 {rodeos.map((r) => (
@@ -3907,10 +4073,55 @@ export default function TareasCampoView({
                   </option>
                 ))}
               </select>
+              <select
+                value={vetFilterCategoria}
+                onChange={(e) => setVetFilterCategoria(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-800"
+              >
+                <option value="TODAS">Categoría: Todas</option>
+                <option value="Sanidad / Vacunas">Sanidad / Vacunas</option>
+                <option value="Reproducción / Tacto">Reproducción / Tacto</option>
+                <option value="Nutrición">Nutrición</option>
+                <option value="Toros">Toros</option>
+                <option value="Infraestructura">Infraestructura</option>
+              </select>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={vetFilterDesde}
+                  onChange={(e) => setVetFilterDesde(e.target.value)}
+                  title="Desde"
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                />
+                <input
+                  type="date"
+                  value={vetFilterHasta}
+                  onChange={(e) => setVetFilterHasta(e.target.value)}
+                  title="Hasta"
+                  className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px]"
+                />
+              </div>
             </div>
-
-            <div className="text-xs text-slate-500 font-semibold">
-              Mostrando <strong className="text-slate-900">{cuadernoVetFiltrado.length}</strong> intervenciones
+            <div className="text-[11px] text-slate-500 font-semibold flex items-center justify-between">
+              <span>
+                Mostrando <strong className="text-slate-900">{cuadernoVetFiltrado.length}</strong> de {cuadernoVet.length} intervenciones
+              </span>
+              {(vetSearch || vetFilterEstado !== 'TODAS' || vetFilterRodeo !== 'TODOS' || vetFilterCategoria !== 'TODAS' || vetFilterDesde || vetFilterHasta) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVetSearch('');
+                    setVetFilterEstado('TODAS');
+                    setFilterVetRodeo('TODOS');
+                    setVetFilterCategoria('TODAS');
+                    setVetFilterDesde('');
+                    setVetFilterHasta('');
+                  }}
+                  className="text-emerald-800 hover:underline font-bold cursor-pointer"
+                >
+                  Limpiar filtros
+                </button>
+              )}
             </div>
           </div>
 
@@ -3954,6 +4165,16 @@ export default function TareasCampoView({
                     </div>
 
                     <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={detectingVetTasksId === item.id}
+                        onClick={() => handleDetectarTareasVetIA(item)}
+                        className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200 text-[11px] font-extrabold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                        title="Detectar tareas colaterales con IA (con revisión previa)"
+                      >
+                        <Sparkles className="w-3 h-3 text-purple-700" />
+                        <span>{detectingVetTasksId === item.id ? 'Analizando...' : 'Detectar tareas IA'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleOpenEditVet(item)}
@@ -4013,6 +4234,59 @@ export default function TareasCampoView({
                       </div>
                     )}
                   </div>
+
+                  {/* Sección inferior: Tareas vinculadas con barra de progreso bidireccional */}
+                  {(() => {
+                    const vinc = getTareasVinculadasVet(item.id);
+                    if (vinc.length === 0) return null;
+                    const comp = vinc.filter((t) => getTareaEstado(t) === 'completada').length;
+                    const pct = Math.round((comp / vinc.length) * 100);
+                    return (
+                      <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-extrabold uppercase tracking-wider text-slate-600">
+                            Tareas vinculadas ({comp}/{vinc.length} completas)
+                          </span>
+                          <span className="font-black text-emerald-800 tabular-nums">{pct}%</span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div className="h-full bg-emerald-600 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                        </div>
+                        <div className="space-y-1">
+                          {vinc.map((tk) => {
+                            const done = getTareaEstado(tk) === 'completada';
+                            return (
+                              <label
+                                key={tk.id}
+                                className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer hover:bg-slate-50 px-2 py-1 rounded-lg"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={done}
+                                  onChange={async () => {
+                                    await supabase
+                                      .from('tareas_campo')
+                                      .update({ completada: !done, estado: !done ? 'completada' : 'pendiente' })
+                                      .eq('id', tk.id);
+                                    await onRefresh?.({ silent: true });
+                                  }}
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-700"
+                                />
+                                <span className={done ? 'line-through text-slate-400' : 'font-semibold text-slate-800'}>
+                                  {tk.titulo}
+                                </span>
+                                {tk.fecha_limite && (
+                                  <span className="ml-auto text-[10px] text-slate-500 tabular-nums">
+                                    {formatFechaAR(tk.fecha_limite)}
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Transcripción IA Desplegable si existe */}
                   {item.transcripcion_ia && (
@@ -5429,6 +5703,139 @@ export default function TareasCampoView({
           </div>,
           document.body
         )}
+
+      {/* MODAL REVISIÓN HUMANA: TAREAS COLATERALES DETECTADAS POR IA */}
+      {vetIaTasksModal && (
+        <div
+          className="fixed inset-0 z-[1100] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => !savingVetIaTasks && setVetIaTasksModal(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[90dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-purple-300">
+                  Revisión previa · Confirmación humana
+                </div>
+                <h3 className="text-base font-black mt-0.5">
+                  Tareas colaterales detectadas por IA
+                </h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  Editá, desmarcá o aprobá qué tareas crear en Cuaderno de Campo vinculadas a esta indicación veterinaria.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVetIaTasksModal(null)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-3 text-xs">
+              {(vetIaTasksModal.tasks || []).map((tk, idx) => (
+                <div
+                  key={tk._id}
+                  className={`p-3 rounded-xl border space-y-2 transition ${
+                    tk.checked ? 'bg-purple-50/40 border-purple-200' : 'bg-slate-50 border-slate-200 opacity-60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={tk.checked}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, checked: e.target.checked } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-purple-700 cursor-pointer shrink-0"
+                    />
+                    <input
+                      type="text"
+                      value={tk.titulo}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, titulo: e.target.value } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pl-6">
+                    <select
+                      value={tk.categoria}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, categoria: e.target.value } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                    >
+                      <option value="Sanidad">Sanidad</option>
+                      <option value="Hacienda">Hacienda</option>
+                      <option value="Aguadas">Aguadas</option>
+                      <option value="Alambrados">Alambrados</option>
+                      <option value="General">General</option>
+                    </select>
+                    <select
+                      value={tk.prioridad}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, prioridad: e.target.value } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                    >
+                      <option value="Normal">Normal</option>
+                      <option value="Alta">Alta</option>
+                    </select>
+                    <input
+                      type="date"
+                      value={tk.fecha_limite || ''}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, fecha_limite: e.target.value } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={savingVetIaTasks}
+                onClick={() => setVetIaTasksModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={savingVetIaTasks}
+                onClick={handleConfirmCrearTareasVetIA}
+                className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                {savingVetIaTasks
+                  ? 'Creando tareas...'
+                  : `Crear ${(vetIaTasksModal.tasks || []).filter((t) => t.checked).length} tarea(s) aprobada(s)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
