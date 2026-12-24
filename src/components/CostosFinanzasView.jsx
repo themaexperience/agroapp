@@ -1747,19 +1747,7 @@ export default function CostosFinanzasView({
             )}
           </div>
         </div>
-        )}
       </div>
-
-      {/* SUB-VISTA 6: PRECIOS DE REFERENCIA Y CALCULADORA EXPORTABLE (ANCHO COMPLETO) */}
-      {subTab === 'directorio' && (
-        <div className="w-full">
-          <DirectorioPreciosView
-            dolarRef={dolarRef}
-            fechaOperacion={fechaOperacion}
-            notify={notify}
-          />
-        </div>
-      )}
 
       {/* GRÁFICO DE DISTRIBUCIÓN POR RUBRO (INCLUYENDO SIEMBRAS AUTOMÁTICAS) */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6">
