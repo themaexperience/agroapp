@@ -842,7 +842,14 @@ export default function CuadrillaPlannerModal({
                       type="button"
                       onClick={() => {
                         if (planResult?.tipo === 'RECORRIDA_GANADERA') {
-                          exportarHojaRecorridaGanaderaPDF(planResult, { fechaOperacion, notify });
+                          exportarHojaRecorridaGanaderaPDF(planResult, {
+                            fechaOperacion,
+                            notify,
+                            potreros,
+                            rodeos,
+                            molinos,
+                            infraestructura,
+                          });
                         } else {
                           exportarHojaCuadrillaPDF(planResult, { fechaOperacion, notify });
                         }

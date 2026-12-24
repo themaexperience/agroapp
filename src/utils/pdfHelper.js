@@ -565,7 +565,10 @@ export async function exportarHojaCuadrillaPDF(plan, { fechaOperacion, notify } 
  * Diseñada para el recorredor o puestero de a caballo o en cuatriciclo, con casilleros
  * de Condición Corporal (1-5), altura de pasto (cm), control de aguadas y servicio/toros.
  */
-export async function exportarHojaRecorridaGanaderaPDF(plan, { fechaOperacion, notify } = {}) {
+export async function exportarHojaRecorridaGanaderaPDF(
+  plan,
+  { fechaOperacion, notify, potreros = [], rodeos = [], molinos = [], infraestructura = [] } = {}
+) {
   try {
     if (!plan || !plan.paradas || plan.paradas.length === 0) {
       if (notify) notify('No hay datos de recorrida ganadera para exportar en PDF.', 'warning');
@@ -581,8 +584,12 @@ export async function exportarHojaRecorridaGanaderaPDF(plan, { fechaOperacion, n
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     const margin = 12;
+    const contentW = pageWidth - margin * 2;
 
     const logoDataUrl = await getSanJoseLogoDataUrl();
+
+    const formatIsoDatesInText = (txt) =>
+      String(txt || '').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, '$3/$2/$1');
 
     const cleanInicio = (plan.inicio_recomendado || '07:00 hs').replace(/\s*\([^)]*\)/g, '').trim();
     const potrerosStr = `${plan.paradas.length} Potrero${plan.paradas.length === 1 ? '' : 's'}`;
@@ -596,179 +603,401 @@ export async function exportarHojaRecorridaGanaderaPDF(plan, { fechaOperacion, n
       logoDataUrl,
     });
 
-    // 1. Resumen Estratégico
-    doc.setFillColor(240, 253, 244); // Verde menta muy suave
+    // 1. Resumen Estratégico (altura 100% dinámica, fechas DD/MM/YYYY, sin truncar)
+    const estrategiaTexto = formatIsoDatesInText(
+      plan.resumen_operativo ||
+        `Circuito de relevamiento ganadero en ${plan.paradas.length} potreros con partida desde el Casco Central.`
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    const resumenLines = doc.splitTextToSize(estrategiaTexto, contentW - 7);
+    const stratBoxH = Math.max(12, resumenLines.length * 3.5 + 6.5);
+
+    doc.setFillColor(240, 253, 244);
     doc.setDrawColor(187, 247, 208);
-    doc.roundedRect(margin, y, pageWidth - margin * 2, 13, 2, 2, 'FD');
+    doc.roundedRect(margin, y, contentW, stratBoxH, 2, 2, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     doc.setTextColor(6, 78, 59);
-    doc.text('ESTRATEGIA Y ENFOQUE GANADERO DEL DÍA:', margin + 3.5, y + 4.5);
+    doc.text('ESTRATEGIA Y ENFOQUE GANADERO DEL DÍA:', margin + 3.5, y + 4.3);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.2);
     doc.setTextColor(22, 101, 52);
-    const resumenLines = doc.splitTextToSize(
-      plan.resumen_operativo ||
-        `Circuito de relevamiento ganadero en ${plan.paradas.length} potreros con partida desde el Casco Central.`,
-      pageWidth - margin * 2 - 7
-    );
-    doc.text(resumenLines.slice(0, 2), margin + 3.5, y + 8.5);
+    doc.text(resumenLines, margin + 3.5, y + 8.1);
 
-    y += 16;
+    y += stratBoxH + 3;
 
-    // 2. Checklist del Recorredor
+    // 2. Checklist del Recorredor (altura dinámica por columna, sin recortes)
     const checklist = plan.checklist_camioneta || {};
-    const herramientas = checklist.herramientas || [];
-    const materiales = checklist.materiales_repuestos || [];
-    const seguridad = checklist.seguridad_epp || [];
+    const herramientas = (checklist.herramientas || []).map((x) => formatIsoDatesInText(x));
+    const materiales = (checklist.materiales_repuestos || []).map((x) => formatIsoDatesInText(x));
+    const seguridad = (checklist.seguridad_epp || []).map((x) => formatIsoDatesInText(x));
+    const sanSeg = [...materiales, ...seguridad];
 
-    doc.setFillColor(4, 120, 87); // Verde esmeralda institucional
-    doc.rect(margin, y, pageWidth - margin * 2, 6, 'F');
+    doc.setFillColor(4, 120, 87);
+    doc.rect(margin, y, contentW, 5.8, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.8);
+    doc.setFontSize(7.5);
     doc.setTextColor(255, 255, 255);
-    doc.text('CHECKLIST DEL RECORREDOR (VERIFICAR ANTES DE SALIR AL CAMPO)', margin + 3, y + 4.2);
+    doc.text('CHECKLIST DEL RECORREDOR (VERIFICAR ANTES DE SALIR AL CAMPO)', margin + 3, y + 4);
+    y += 5.8;
 
-    y += 6;
-
-    const colW = (pageWidth - margin * 2) / 2;
-    const maxItemsCol = Math.max(herramientas.length, materiales.length, 3);
-    const checkRowH = 4.2;
-    const checkH = Math.min(38, maxItemsCol * checkRowH + 6);
+    const colW = contentW / 2;
+    const checkRowH = 4.0;
+    const maxItemsCol = Math.max(herramientas.length, sanSeg.length, 2);
+    const checkH = maxItemsCol * checkRowH + 7;
 
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
-    doc.rect(margin, y, pageWidth - margin * 2, checkH, 'FD');
+    doc.rect(margin, y, contentW, checkH, 'FD');
 
-    // Columna 1: Equipo de campo
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7);
     doc.setTextColor(15, 23, 42);
     doc.text('EQUIPOS, ÓPTICA Y MEDICIÓN:', margin + 3, y + 4);
+    doc.text('SANIDAD RÁPIDA, COMUNICACIÓN Y AGUA:', margin + colW + 3, y + 4);
 
     let checkY1 = y + 7.5;
-    herramientas.slice(0, 6).forEach((h) => {
+    herramientas.forEach((h) => {
       doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.3);
-      doc.rect(margin + 3, checkY1 - 2.8, 3, 3);
+      doc.setLineWidth(0.28);
+      doc.rect(margin + 3, checkY1 - 2.6, 2.7, 2.7);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.7);
       doc.setTextColor(30, 41, 59);
-      doc.text(doc.splitTextToSize(h, colW - 10)[0], margin + 7.5, checkY1 - 0.4);
+      doc.text(doc.splitTextToSize(h, colW - 10)[0], margin + 7.2, checkY1 - 0.3);
       checkY1 += checkRowH;
     });
 
-    // Columna 2: Sanidad y Seguridad
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(15, 23, 42);
-    doc.text('SANIDAD RÁPIDA, COMUNICACIÓN Y AGUA:', margin + colW + 3, y + 4);
-
     let checkY2 = y + 7.5;
-    const sanSeg = [...materiales, ...seguridad].slice(0, 6);
     sanSeg.forEach((m) => {
       doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.3);
-      doc.rect(margin + colW + 3, checkY2 - 2.8, 3, 3);
+      doc.setLineWidth(0.28);
+      doc.rect(margin + colW + 3, checkY2 - 2.6, 2.7, 2.7);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.7);
       doc.setTextColor(30, 41, 59);
-      doc.text(doc.splitTextToSize(m, colW - 10)[0], margin + colW + 7.5, checkY2 - 0.4);
+      doc.text(doc.splitTextToSize(m, colW - 10)[0], margin + colW + 7.2, checkY2 - 0.3);
       checkY2 += checkRowH;
     });
 
     y += checkH + 3.5;
 
-    // 3. Tabla de Paradas de Recorrida Ganadera
-    doc.setFillColor(15, 23, 42); // Azul noche pizarra
-    doc.rect(margin, y, pageWidth - margin * 2, 6.5, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
-    doc.setTextColor(255, 255, 255);
-    doc.text('N°', margin + 2, y + 4.5);
-    doc.text('POTRERO / SUP.', margin + 11, y + 4.5);
-    doc.text('RODEOS & HACIENDA', margin + 44, y + 4.5);
-    doc.text('PASTURA & AGUADA', margin + 96, y + 4.5);
-    doc.text('RELEVAMIENTO IN-SITU (CC / CM / SANIDAD)', margin + 140, y + 4.5);
-    doc.text('[ X ]', margin + 179, y + 4.5);
+    // 3. Croquis Vectorial B&W del Trayecto (100% vectorial, sin tiles ni html2canvas)
+    const parseRing = (p) => {
+      let raw = p?.poligono_coords || p?.coordenadas || p?.polygon || null;
+      if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw); } catch { raw = null; }
+      }
+      if (Array.isArray(raw) && Array.isArray(raw[0]) && Array.isArray(raw[0][0])) raw = raw[0];
+      if (!Array.isArray(raw) || raw.length < 3) return [];
+      return raw
+        .map((pt) => [Number(pt?.[0] ?? pt?.lat), Number(pt?.[1] ?? pt?.lng)])
+        .filter(([la, ln]) => Number.isFinite(la) && Number.isFinite(ln));
+    };
 
-    y += 6.5;
+    const parsedPolys = (potreros || [])
+      .map((p) => {
+        const ring = parseRing(p);
+        if (ring.length < 3) return null;
+        const cLat = ring.reduce((s, x) => s + x[0], 0) / ring.length;
+        const cLng = ring.reduce((s, x) => s + x[1], 0) / ring.length;
+        return { numero: Number(p.numero), nombre: p.nombre, ring, cLat, cLng };
+      })
+      .filter(Boolean);
+
+    if (parsedPolys.length > 0) {
+      const mapBoxH = 54;
+      y = ensurePdfSpace(doc, y, mapBoxH + 10, 16, 16);
+
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(100, 116, 139);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(margin, y, contentW, mapBoxH, 2, 2, 'FD');
+
+      let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+      parsedPolys.forEach((pp) => {
+        pp.ring.forEach(([la, ln]) => {
+          if (la < minLat) minLat = la;
+          if (la > maxLat) maxLat = la;
+          if (ln < minLng) minLng = ln;
+          if (ln > maxLng) maxLng = ln;
+        });
+      });
+
+      const avgLat = (minLat + maxLat) / 2;
+      const cosLat = Math.cos((avgLat * Math.PI) / 180);
+      const spanX = Math.max(1e-6, (maxLng - minLng) * cosLat);
+      const spanY = Math.max(1e-6, maxLat - minLat);
+
+      const padX = 8;
+      const padTop = 5;
+      const padBottom = 8;
+      const drawW = contentW - padX * 2;
+      const drawH = mapBoxH - padTop - padBottom;
+      const scale = Math.min(drawW / spanX, drawH / spanY);
+      const offsetX = margin + padX + (drawW - spanX * scale) / 2;
+      const offsetY = y + padTop + (drawH - spanY * scale) / 2;
+
+      const project = (lat, lng) => [
+        offsetX + (lng - minLng) * cosLat * scale,
+        offsetY + (maxLat - lat) * scale,
+      ];
+
+      const stopNumsSet = new Set(plan.paradas.map((st) => Number(st.potrero_numero)).filter((n) => !Number.isNaN(n)));
+
+      // Dibujar todos los potreros (gris fino para no visitados, gris suave + borde negro para visitados)
+      parsedPolys.forEach((pp) => {
+        const isVisited = stopNumsSet.has(pp.numero);
+        const pts = pp.ring.map(([la, ln]) => project(la, ln));
+        if (pts.length < 3) return;
+        const lines = [];
+        for (let i = 1; i < pts.length; i += 1) {
+          lines.push([pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]]);
+        }
+        if (isVisited) {
+          doc.setFillColor(234, 234, 234);
+          doc.setDrawColor(15, 23, 42);
+          doc.setLineWidth(0.45);
+          doc.lines(lines, pts[0][0], pts[0][1], [1, 1], 'FD', true);
+        } else {
+          doc.setDrawColor(176, 176, 176);
+          doc.setLineWidth(0.2);
+          doc.lines(lines, pts[0][0], pts[0][1], [1, 1], 'S', true);
+        }
+        const [cx, cy] = project(pp.cLat, pp.cLng);
+        doc.setFont('helvetica', isVisited ? 'bold' : 'normal');
+        doc.setFontSize(isVisited ? 5.8 : 5);
+        doc.setTextColor(isVisited ? 15 : 130, isVisited ? 23 : 130, isVisited ? 42 : 130);
+        doc.text(`P${pp.numero}`, cx, cy + 1, { align: 'center' });
+      });
+
+      // Casco Central + Trayecto numerado 1..N
+      const cascoLat = -36.0282;
+      const cascoLng = -59.0675;
+      const routePts = [];
+      if (cascoLat >= minLat - 0.05 && cascoLat <= maxLat + 0.05) {
+        routePts.push(project(cascoLat, cascoLng));
+      }
+      const stopCoords = [];
+      plan.paradas.forEach((st, i) => {
+        const pp = parsedPolys.find((x) => x.numero === Number(st.potrero_numero));
+        if (pp) {
+          const pt = project(pp.cLat, pp.cLng);
+          routePts.push(pt);
+          stopCoords.push({ num: st.numero_parada || i + 1, x: pt[0], y: pt[1] });
+        }
+      });
+
+      if (routePts.length >= 2) {
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.6);
+        doc.setLineDashPattern([1.5, 1.2], 0);
+        for (let i = 1; i < routePts.length; i += 1) {
+          doc.line(routePts[i - 1][0], routePts[i - 1][1], routePts[i][0], routePts[i][1]);
+        }
+        doc.setLineDashPattern([], 0);
+      }
+
+      // Marcador Casco
+      if (cascoLat >= minLat - 0.05 && cascoLat <= maxLat + 0.05) {
+        const [cx, cy] = project(cascoLat, cascoLng);
+        doc.setFillColor(15, 23, 42);
+        doc.rect(cx - 1.8, cy - 1.8, 3.6, 3.6, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.5);
+        doc.setTextColor(15, 23, 42);
+        doc.text('CASCO', cx, cy - 2.6, { align: 'center' });
+      }
+
+      // Círculos numerados 1..N
+      stopCoords.forEach((sc) => {
+        doc.setFillColor(15, 23, 42);
+        doc.circle(sc.x, sc.y, 2.3, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.8);
+        doc.setTextColor(255, 255, 255);
+        doc.text(String(sc.num), sc.x, sc.y + 1.5, { align: 'center' });
+      });
+
+      // Norte y leyenda compacta
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text('N ↑', margin + contentW - 5, y + 5.5, { align: 'right' });
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Croquis B&W · Distancia est.: ${distStr} · ■ Casco · Sombreado: lote en recorrido · Círculos: orden de parada`,
+        margin + 3,
+        y + mapBoxH - 2.2
+      );
+
+      y += mapBoxH + 3.5;
+    }
+
+    // 4. Tabla de Paradas de Recorrida Ganadera (sin superposiciones + checkboxes vectoriales)
+    const drawTableHeader = () => {
+      doc.setFillColor(15, 23, 42);
+      doc.rect(margin, y, contentW, 6.8, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      doc.setTextColor(255, 255, 255);
+      doc.text('N°', margin + 2.2, y + 4.5);
+      doc.text('POTRERO / SUP.', margin + 10, y + 4.5);
+      doc.text('RODEOS & HACIENDA', margin + 41, y + 4.5);
+      doc.text('PASTURA & AGUADA', margin + 89, y + 4.5);
+      doc.text('RELEVAMIENTO IN-SITU', margin + 132, y + 4.5);
+      doc.text('OK', margin + contentW - 4, y + 4.5, { align: 'right' });
+      y += 6.8;
+    };
+
+    y = ensurePdfSpace(doc, y, 22, 16, 16);
+    drawTableHeader();
 
     plan.paradas.forEach((p, idx) => {
-      const potLines = doc.splitTextToSize(p.potrero_nombre ? `P#${p.potrero_numero} ${p.potrero_nombre}` : p.ubicacion || `Parada ${idx + 1}`, 31);
-      
-      const rodeosTxt = (p.rodeos_en_potrero || [])
-        .map((r) => `${r.nombre || 'Rodeo'} (${r.cabezas || r.cantidad_cabezas || 0} cab.${r.toros ? ` · ${r.toros}T` : ''})`)
-        .join('\n') || 'Sin hacienda fija';
-      const rodLines = doc.splitTextToSize(rodeosTxt, 50);
+      const potNum = Number(p.potrero_numero);
+      const potObj = (potreros || []).find((x) => Number(x.numero) === potNum);
+      const rawNom = String(p.potrero_nombre || potObj?.nombre || '').trim();
+      const potTitle =
+        rawNom && !/^potrero\s*\d+$/i.test(rawNom)
+          ? `P${potNum} · ${rawNom}`
+          : potNum
+            ? `Potrero ${potNum}`
+            : p.ubicacion || `Parada ${idx + 1}`;
+      const haVal = Number(p.hectareas || potObj?.hectareas || 0);
+      const potFullTxt = haVal > 0 ? `${potTitle}\n${haVal.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ha` : potTitle;
+      const potLines = doc.splitTextToSize(potFullTxt, 29);
 
-      const pastMolTxt = `${p.recurso_forrajero || 'C. Natural'}${p.molinos_en_potrero?.length ? `\n${p.molinos_en_potrero.join(', ')}` : ''}`;
-      const pastLines = doc.splitTextToSize(pastMolTxt, 42);
+      // Cruce real con rodeos activos del potrero
+      let rodeosList = Array.isArray(p.rodeos_en_potrero) && p.rodeos_en_potrero.length > 0 ? p.rodeos_en_potrero : [];
+      if (rodeosList.length === 0 && potNum) {
+        rodeosList = (rodeos || [])
+          .filter((r) => Number(r.potrero_numero) === potNum)
+          .map((r) => ({
+            nombre: r.nombre,
+            cabezas:
+              (Number(r.vacas) || 0) +
+              (Number(r.vacas_cut) || 0) +
+              (Number(r.vaquillonas_reposicion) || 0) +
+              (Number(r.terneros) || 0) +
+              (Number(r.toros_padres) || 0) +
+              (Number(r.toritos) || 0),
+            toros: (Number(r.toros_padres) || 0) + (Number(r.toritos) || 0),
+          }))
+          .filter((r) => r.cabezas > 0);
+      }
+      const rodeosTxt =
+        rodeosList.length > 0
+          ? rodeosList
+              .map((r) => `${r.nombre || 'Rodeo'} (${r.cabezas || r.cantidad_cabezas || 0} cab.${r.toros ? ` · ${r.toros}T` : ''})`)
+              .join('\n')
+          : 'Sin hacienda asignada';
+      const rodLines = doc.splitTextToSize(rodeosTxt, 46);
 
-      const relevTxt = `CC: [ ]1 [ ]2 [ ]3 [ ]4 [ ]5\nPasto: ___ cm | Agua: [ ]OK\nObs: ________________`;
-      const relevLines = doc.splitTextToSize(relevTxt, 38);
+      // Pastura + infraestructura de agua del potrero
+      const aguasExtra = [];
+      if (Array.isArray(p.molinos_en_potrero) && p.molinos_en_potrero.length > 0) {
+        aguasExtra.push(...p.molinos_en_potrero);
+      } else if (potNum) {
+        (molinos || [])
+          .filter((m) => Number(m.potrero_numero) === potNum)
+          .forEach((m) => aguasExtra.push(m.nombre || `Molino ${m.numero}`));
+        (infraestructura || [])
+          .filter(
+            (inf) =>
+              Number(inf.potrero_numero) === potNum &&
+              ['Molino', 'Bebida', 'Tanque', 'Tanque Australiano', 'Aguada', 'Bomba'].includes(inf.tipo)
+          )
+          .forEach((inf) => aguasExtra.push(inf.nombre || inf.tipo));
+      }
+      const pastMolTxt = `${p.recurso_forrajero || potObj?.recurso_forrajero || 'Campo Natural'}${
+        aguasExtra.length > 0 ? `\nAgua: ${Array.from(new Set(aguasExtra)).slice(0, 2).join(', ')}` : ''
+      }`;
+      const pastLines = doc.splitTextToSize(pastMolTxt, 41);
 
-      const maxLines = Math.max(potLines.length, rodLines.length, pastLines.length, relevLines.length, 3);
-      const rowH = Math.max(12, maxLines * 3.8 + 3.5);
+      const maxLines = Math.max(potLines.length, rodLines.length, pastLines.length, 3);
+      const rowH = Math.max(13.5, maxLines * 3.7 + 3.5);
 
-      if (y + rowH > pageHeight - 34) {
+      if (y + rowH > pageHeight - 28) {
         doc.addPage();
         y = 16;
+        drawTableHeader();
       }
 
       if (idx % 2 === 0) {
         doc.setFillColor(248, 250, 252);
-        doc.rect(margin, y, pageWidth - margin * 2, rowH, 'F');
+        doc.rect(margin, y, contentW, rowH, 'F');
       }
       doc.setDrawColor(226, 232, 240);
-      doc.rect(margin, y, pageWidth - margin * 2, rowH, 'S');
+      doc.setLineWidth(0.25);
+      doc.rect(margin, y, contentW, rowH, 'S');
 
-      // N° Parada Verde Esmeralda
+      // N° Parada
       doc.setFillColor(4, 120, 87);
-      doc.circle(margin + 5, y + 4.5, 3, 'F');
+      doc.circle(margin + 4.8, y + 4.8, 2.8, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(255, 255, 255);
-      doc.text(String(p.numero_parada || idx + 1), margin + 5, y + 5.7, { align: 'center' });
+      doc.text(String(p.numero_parada || idx + 1), margin + 4.8, y + 5.9, { align: 'center' });
 
       // Potrero
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7);
+      doc.setFontSize(6.9);
       doc.setTextColor(15, 23, 42);
-      doc.text(potLines, margin + 11, y + 4.5);
+      doc.text(potLines, margin + 10, y + 4.5);
 
       // Rodeos
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
-      doc.setTextColor(51, 65, 85);
-      doc.text(rodLines, margin + 44, y + 4.5);
+      doc.setFont('helvetica', rodeosList.length > 0 ? 'normal' : 'italic');
+      doc.setFontSize(6.7);
+      doc.setTextColor(rodeosList.length > 0 ? 51 : 148, rodeosList.length > 0 ? 65 : 163, rodeosList.length > 0 ? 85 : 184);
+      doc.text(rodLines, margin + 41, y + 4.5);
 
-      // Pastura y Aguadas
+      // Pastura y Aguada
+      doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(pastLines, margin + 96, y + 4.5);
+      doc.text(pastLines, margin + 89, y + 4.5);
 
-      // Casilleros in-situ
+      // Casilleros vectoriales in-situ (CC 1..5, Pasto cm, Agua OK)
+      const rx = margin + 132;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(6.2);
       doc.setTextColor(15, 23, 42);
-      doc.text(relevLines, margin + 140, y + 4.2);
+      doc.text('CC:', rx, y + 4.2);
+      for (let cNum = 1; cNum <= 5; cNum += 1) {
+        const bx = rx + 6 + (cNum - 1) * 6.5;
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.25);
+        doc.rect(bx, y + 2, 2.4, 2.4);
+        doc.text(String(cNum), bx + 3, y + 4.2);
+      }
+      doc.setFont('helvetica', 'normal');
+      doc.text('Pasto: ____ cm   Agua:', rx, y + 8.4);
+      doc.rect(rx + 27.5, y + 6.2, 2.4, 2.4);
+      doc.text('OK', rx + 30.8, y + 8.4);
+      doc.text('Obs: _____________________', rx, y + 12.1);
 
-      // Checkbox
+      // Casillero OK final
       doc.setDrawColor(15, 23, 42);
       doc.setLineWidth(0.35);
-      doc.rect(margin + 180, y + 3.5, 4.2, 4.2);
+      doc.rect(margin + contentW - 6.8, y + 4.2, 4.2, 4.2);
 
       y += rowH;
     });
 
-    drawSanJoseSignatureFooter(doc, {
+    y = ensurePdfSpace(doc, y, 22, 16, 16);
+    drawSanJoseSignatureFooter(doc, Math.min(pageHeight - 22, y + 14), {
       leftLabel: 'Firma Puestero / Recorredor',
       middleLabel: 'Aclaración y Horario Real de Retorno',
       rightLabel: 'V°B° Capataz / Administración',
     });
+
+    stampPdfPageFooters(doc);
 
     const suffix = (fechaOperacion || new Date().toISOString().slice(0, 10)).replace(/-/g, '');
     doc.save(`Hoja_Recorrida_Ganadera_San_Jose_${suffix}.pdf`);
