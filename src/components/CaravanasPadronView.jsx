@@ -1584,12 +1584,36 @@ export default function CaravanasPadronView({
                           }`}
                         >
                           <td className="py-2.5 px-3">
-                            <div className="font-extrabold text-slate-900">
-                              Caja #{c.caja_numero}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate max-w-[200px]">
-                              {c.observaciones || c.marca || 'SENASA'}
-                            </div>
+                            {(() => {
+                              const subList = buildSubCajasFisicas(c);
+                              const isCaja5 = Number(c.caja_numero) === 5 || String(c.desde || '').includes('11048200');
+                              const isCaja6 = Number(c.caja_numero) === 6 || String(c.desde || '').includes('07589125');
+                              const loteFisico = isCaja5
+                                ? 'Lote físico 90797'
+                                : isCaja6
+                                  ? 'Lote físico 91348 · Blanco'
+                                  : c.marca || 'SENASA';
+                              const fechaLote = c.fecha_compra ? `Lote ${formatFechaAR(c.fecha_compra)} · ` : '';
+                              const chipSub =
+                                subList.length > 0
+                                  ? `${subList.length} cajas de ${subList[0].capacidad}`
+                                  : null;
+                              return (
+                                <>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-extrabold text-slate-900">Caja #{c.caja_numero}</span>
+                                    {chipSub && (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9.5px] font-extrabold whitespace-nowrap">
+                                        {chipSub}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10.5px] text-slate-500 mt-0.5 tabular-nums">
+                                    {fechaLote}{loteFisico} · {c._total} u. ({c._disponibles} disp. · {c._colocadas} col. · {c._bajas} bajas)
+                                  </div>
+                                </>
+                              );
+                            })()}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-slate-800 whitespace-nowrap">
                             {c.desde} <span className="text-slate-400">→</span> {c.hasta}
@@ -1710,8 +1734,11 @@ export default function CaravanasPadronView({
                                                 : 'Terminada (0)'}
                                           </span>
                                         </div>
-                                        <div className="font-mono text-[10px] text-slate-500 mt-0.5 truncate">
-                                          {sub.desde.slice(-5)} → {sub.hasta.slice(-5)} · Col: {sub.colocadas} · Baj: {sub.bajas}
+                                        <div className="font-mono text-[10px] text-slate-600 mt-0.5 truncate">
+                                          {sub.desde} → {sub.hasta}
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                                          Disp: <strong className="text-emerald-700">{sub.disponibles}</strong> · Col: <strong className="text-blue-700">{sub.colocadas}</strong> · Baj: <strong className="text-amber-700">{sub.bajas}</strong>
                                         </div>
                                       </div>
                                       {sub.disponibles > 0 && (
