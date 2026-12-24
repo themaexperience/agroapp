@@ -149,6 +149,24 @@ export default function CaravanasPadronView({
           : disponibles === 0
             ? 'Terminada'
             : 'Abierta';
+      const tramosLibres = [];
+      if (estado === 'Abierta' && libresCodes.length > 0) {
+        let tStart = libresCodes[0];
+        let tPrev = BigInt(libresCodes[0]);
+        for (let j = 1; j < libresCodes.length; j += 1) {
+          const cur = BigInt(libresCodes[j]);
+          if (cur === tPrev + 1n) {
+            tPrev = cur;
+          } else {
+            const tEnd = String(tPrev).padStart(15, '0');
+            tramosLibres.push(tStart === tEnd ? tStart.slice(-5) : `${tStart.slice(-5)}–${tEnd.slice(-5)}`);
+            tStart = libresCodes[j];
+            tPrev = cur;
+          }
+        }
+        const tEnd = String(tPrev).padStart(15, '0');
+        tramosLibres.push(tStart === tEnd ? tStart.slice(-5) : `${tStart.slice(-5)}–${tEnd.slice(-5)}`);
+      }
       const label = isCaja6
         ? `Caja ${i + 1}/${numSub}`
         : `Caja ${String(i + 1).padStart(2, '0')}/${String(numSub).padStart(2, '0')}`;
@@ -165,6 +183,7 @@ export default function CaravanasPadronView({
         bajas,
         estado,
         libresCodes,
+        tramosLibres,
       });
     }
     return result;
@@ -1389,6 +1408,26 @@ export default function CaravanasPadronView({
             </button>
           )}
 
+          {(() => {
+            const seenNorm = new Set();
+            let hasAnomalies = (animales || []).length > 1600;
+            if (!hasAnomalies) {
+              for (const a of animales || []) {
+                const raw = String(a.caravana || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+                if (/^320\d{11}$/.test(raw)) {
+                  hasAnomalies = true;
+                  break;
+                }
+                const norm = /^320\d{11}$/.test(raw) ? raw.padStart(15, '0') : raw;
+                if (norm && seenNorm.has(norm)) {
+                  hasAnomalies = true;
+                  break;
+                }
+                if (norm) seenNorm.add(norm);
+              }
+            }
+            if (!hasAnomalies) return null;
+            return (
           <button
             type="button"
             onClick={async () => {
@@ -1493,6 +1532,8 @@ export default function CaravanasPadronView({
           >
             <span>🧹 Limpiar Duplicados</span>
           </button>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1709,25 +1750,31 @@ export default function CaravanasPadronView({
                           const subCajas = buildSubCajasFisicas(c);
                           if (subCajas.length === 0) return null;
                           return (
-                            <tr key={`sub-${c.id}`} className="bg-slate-50">
+                            <tr key={`sub-${c.id}`} className="bg-slate-50/90">
                               <td colSpan={7} className="p-3">
-                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
                                   {subCajas.map((sub) => (
                                     <div
                                       key={sub.idx}
-                                      className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2 text-[11px] ${
+                                        sub.estado === 'Cerrada'
+                                          ? 'bg-white border-emerald-200/80'
+                                          : sub.estado === 'Abierta'
+                                            ? 'bg-amber-50/30 border-amber-200'
+                                            : 'bg-slate-50/80 border-slate-200 opacity-80'
+                                      }`}
                                     >
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                      <div className="space-y-1">
+                                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
                                           <span className="font-black text-slate-900">
                                             {sub.label}{sub.controlNum ? ` · Ctrl ${sub.controlNum}` : ''}
                                           </span>
                                           <span
-                                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold ${
+                                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap ${
                                               sub.estado === 'Cerrada'
                                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                                 : sub.estado === 'Abierta'
-                                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
                                                   : 'bg-slate-100 text-slate-500 border border-slate-200'
                                             }`}
                                           >
@@ -1738,12 +1785,24 @@ export default function CaravanasPadronView({
                                                 : 'Terminada'}
                                           </span>
                                         </div>
-                                        <div className="font-mono text-[10px] text-slate-600 mt-0.5 truncate" title={`${sub.desde} → ${sub.hasta}`}>
-                                          {sub.desde} → {sub.hasta.slice(-4)}
+                                        <div className="font-mono text-[11px] text-slate-600 break-all leading-tight">
+                                          {sub.desde} → {sub.hasta}
                                         </div>
-                                        <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                                          <strong className="text-emerald-700">{sub.disponibles} disp.</strong> · <strong className="text-blue-700">{sub.colocadas} col.</strong> · <strong className="text-amber-700">{sub.bajas} bajas</strong>
+                                        <div className="text-[10.5px] text-slate-600 tabular-nums">
+                                          <strong className="text-emerald-700">{sub.disponibles} disp.</strong> ·{' '}
+                                          <strong className="text-blue-700">{sub.colocadas} col.</strong> ·{' '}
+                                          <strong className="text-amber-700">
+                                            {sub.bajas === 1 ? '1 baja' : `${sub.bajas} bajas`}
+                                          </strong>
                                         </div>
+                                        {sub.estado === 'Abierta' && (sub.tramosLibres || []).length > 0 && (
+                                          <div
+                                            className="text-[9.5px] font-mono text-amber-900 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5"
+                                            title={`Tramos libres: ${sub.tramosLibres.join(', ')}`}
+                                          >
+                                            Libres: {sub.tramosLibres.join(', ')}
+                                          </div>
+                                        )}
                                       </div>
                                       {sub.disponibles > 0 && (
                                         <button
@@ -1754,9 +1813,9 @@ export default function CaravanasPadronView({
                                               preselectedList: sub.libresCodes,
                                             })
                                           }
-                                          className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[10.5px] shrink-0 cursor-pointer"
+                                          className="w-full py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[11px] transition cursor-pointer"
                                         >
-                                          Colocar
+                                          Colocar ({sub.disponibles})
                                         </button>
                                       )}
                                     </div>
@@ -1776,232 +1835,6 @@ export default function CaravanasPadronView({
           </div>
         )}
       </div>
-
-      {/* ================================================================= */}
-      {/* 3B. DESGLOSE DE CAJAS FÍSICAS EN STOCK (SIEMPRE VISIBLE)          */}
-      {/* ================================================================= */}
-      {(() => {
-        const animByCode = new Map();
-        let detectedProp = 'caravana';
-        (animales || []).forEach((a) => {
-          const rawVal =
-            a.caravana != null
-              ? ((detectedProp = 'caravana'), a.caravana)
-              : a.numero_caravana != null
-                ? ((detectedProp = 'numero_caravana'), a.numero_caravana)
-                : a.codigo != null
-                  ? ((detectedProp = 'codigo'), a.codigo)
-                  : ((detectedProp = 'numero'), a.numero);
-          let c = String(rawVal || '').trim().toUpperCase().replace(/[\s-]+/g, '');
-          if (/^\d{1,14}$/.test(c)) c = c.padStart(15, '0');
-          if (c) animByCode.set(c, a);
-        });
-
-        const buildFixedBlock = ({ startBig, count, size, controlBase, isZeroPad }) => {
-          const items = [];
-          let sumDisp = 0;
-          let sumCol = 0;
-          let sumBajas = 0;
-          for (let i = 0; i < count; i += 1) {
-            const subStart = startBig + BigInt(i * size);
-            let colocadas = 0;
-            let bajas = 0;
-            const libresCodes = [];
-            for (let k = 0; k < size; k += 1) {
-              const code = String(subStart + BigInt(k)).padStart(15, '0');
-              const a = animByCode.get(code);
-              if (!a) {
-                libresCodes.push(code);
-                continue;
-              }
-              const st = String(a.estado_caravana || a.estado || '').toUpperCase();
-              if (st.includes('BAJA') || st.includes('VENTA') || st.includes('MUERT')) bajas += 1;
-              else if (st.includes('PUESTA') || st.includes('CAMPO') || st.includes('COLOCADA')) colocadas += 1;
-              else libresCodes.push(code);
-            }
-            const disponibles = libresCodes.length;
-            sumDisp += disponibles;
-            sumCol += colocadas;
-            sumBajas += bajas;
-            const estado =
-              disponibles === size ? 'Cerrada' : disponibles === 0 ? 'Terminada' : 'Abierta';
-            // Compactar tramos libres si está abierta
-            const tramosLibres = [];
-            if (estado === 'Abierta' && libresCodes.length > 0) {
-              let tStart = libresCodes[0];
-              let tPrev = BigInt(libresCodes[0]);
-              for (let j = 1; j < libresCodes.length; j += 1) {
-                const cur = BigInt(libresCodes[j]);
-                if (cur === tPrev + 1n) {
-                  tPrev = cur;
-                } else {
-                  const tEnd = String(tPrev).padStart(15, '0');
-                  tramosLibres.push(tStart === tEnd ? tStart.slice(-5) : `${tStart.slice(-5)}–${tEnd.slice(-5)}`);
-                  tStart = libresCodes[j];
-                  tPrev = cur;
-                }
-              }
-              const tEnd = String(tPrev).padStart(15, '0');
-              tramosLibres.push(tStart === tEnd ? tStart.slice(-5) : `${tStart.slice(-5)}–${tEnd.slice(-5)}`);
-            }
-            const desde = String(subStart).padStart(15, '0');
-            const hasta = String(subStart + BigInt(size - 1)).padStart(15, '0');
-            const label = isZeroPad
-              ? `Caja ${String(i + 1).padStart(2, '0')}/${String(count).padStart(2, '0')}`
-              : `Caja ${i + 1}/${count}`;
-            items.push({
-              idx: i + 1,
-              label,
-              controlNum: controlBase != null ? String(controlBase + i) : null,
-              desde,
-              hasta,
-              size,
-              disponibles,
-              colocadas,
-              bajas,
-              estado,
-              libresCodes,
-              tramosLibres,
-            });
-          }
-          return { items, sumDisp, sumCol, sumBajas };
-        };
-
-        const bloque91348 = buildFixedBlock({
-          startBig: 32010007589125n,
-          count: 12,
-          size: 25,
-          controlBase: 4020,
-          isZeroPad: false,
-        });
-        const bloque90797 = buildFixedBlock({
-          startBig: 32010011048200n,
-          count: 8,
-          size: 50,
-          controlBase: null,
-          isZeroPad: true,
-        });
-
-        const caja6Ref = (cajasEnriquecidas || []).find(
-          (c) => Number(c.caja_numero) === 6 || String(c.desde || '').includes('07589125')
-        );
-        const caja5Ref = (cajasEnriquecidas || []).find(
-          (c) => Number(c.caja_numero) === 5 || String(c.desde || '').includes('11048200')
-        );
-
-        const renderSubGrid = (bloque, cajaRef) => (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-            {bloque.items.map((sub) => (
-              <div
-                key={sub.idx}
-                className={`p-3 rounded-xl border flex flex-col justify-between gap-2 text-[11px] ${
-                  sub.estado === 'Cerrada'
-                    ? 'bg-white border-emerald-200/80'
-                    : sub.estado === 'Abierta'
-                      ? 'bg-amber-50/30 border-amber-200'
-                      : 'bg-slate-50/80 border-slate-200 opacity-80'
-                }`}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                    <span className="font-black text-slate-900">
-                      {sub.label}{sub.controlNum ? ` · Ctrl ${sub.controlNum}` : ''}
-                    </span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap ${
-                        sub.estado === 'Cerrada'
-                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          : sub.estado === 'Abierta'
-                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                            : 'bg-slate-100 text-slate-500 border border-slate-200'
-                      }`}
-                    >
-                      {sub.estado === 'Cerrada'
-                        ? 'Cerrada'
-                        : sub.estado === 'Abierta'
-                          ? `Abierta (${sub.disponibles}/${sub.size})`
-                          : 'Terminada'}
-                    </span>
-                  </div>
-                  <div className="font-mono text-[10px] text-slate-600 break-all">
-                    {sub.desde} → {sub.hasta}
-                  </div>
-                  <div className="text-[10.5px] text-slate-600 tabular-nums">
-                    <strong className="text-emerald-700">{sub.disponibles} disp.</strong> ·{' '}
-                    <strong className="text-blue-700">{sub.colocadas} col.</strong> ·{' '}
-                    <strong className="text-amber-700">{sub.bajas} bajas</strong>
-                  </div>
-                  {sub.estado === 'Abierta' && sub.tramosLibres.length > 0 && (
-                    <div className="text-[9.5px] font-mono text-amber-900 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5">
-                      Libres: {sub.tramosLibres.join(', ')}
-                    </div>
-                  )}
-                </div>
-                {sub.disponibles > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openColocarModal({
-                        caja: cajaRef || { desde: sub.desde, hasta: sub.hasta },
-                        preselectedList: sub.libresCodes,
-                      })
-                    }
-                    className="w-full py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[11px] transition cursor-pointer"
-                  >
-                    Colocar ({sub.disponibles})
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        );
-
-        return (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-5" data-prop={detectedProp}>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                  <Package className="w-4 h-4 text-indigo-700" />
-                  Desglose de Cajas Físicas en Stock
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Control físico por sub-caja en tiempo real desde el padrón SENASA normalizado (15 dígitos).
-                </p>
-              </div>
-            </div>
-
-            {/* Bloque A — Lote físico 91348 · Blanco (12 × 25) */}
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold text-slate-900">
-                  Lote físico 91348 · Blanco <span className="text-slate-500 font-semibold">(12 cajas × 25 u. · 032010007589125 → 032010007589424)</span>
-                </div>
-                <div className="text-[11px] font-bold tabular-nums text-slate-600">
-                  <span className="text-emerald-700">{bloque91348.sumDisp} disp.</span> ·{' '}
-                  <span className="text-blue-700">{bloque91348.sumCol} col.</span> ·{' '}
-                  <span className="text-amber-700">{bloque91348.sumBajas} bajas</span>
-                </div>
-              </div>
-              {renderSubGrid(bloque91348, caja6Ref)}
-            </div>
-
-            {/* Bloque B — Lote físico 90797 (8 × 50) */}
-            <div className="space-y-2.5 pt-2 border-t border-slate-100">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold text-slate-900">
-                  Lote físico 90797 <span className="text-slate-500 font-semibold">(8 cajas × 50 u. · 032010011048200 → 032010011048599)</span>
-                </div>
-                <div className="text-[11px] font-bold tabular-nums text-slate-600">
-                  <span className="text-emerald-700">{bloque90797.sumDisp} disp.</span> ·{' '}
-                  <span className="text-blue-700">{bloque90797.sumCol} col.</span> ·{' '}
-                  <span className="text-amber-700">{bloque90797.sumBajas} bajas</span>
-                </div>
-              </div>
-              {renderSubGrid(bloque90797, caja5Ref)}
-            </div>
-          </div>
-        );
-      })()}
 
       {/* ================================================================= */}
       {/* 4. PADRÓN GENERAL DE CARAVANAS (Tabla unificada con filtros)      */}
