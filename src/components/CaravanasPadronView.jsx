@@ -82,42 +82,39 @@ export default function CaravanasPadronView({
   const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'DISPONIBLE' | 'COLOCADA' | 'BAJA'
   const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
   const [filterCajaId, setFilterCajaId] = useState(null);
-  const [expandedSubCajasId, setExpandedSubCajasId] = useState(null);
+  // Por defecto Caja #5 y Caja #6 arrancan EXPANDIDAS; solo guardamos las que el usuario contraiga
+  const [collapsedSubCajas, setCollapsedSubCajas] = useState({});
 
   const buildSubCajasFisicas = (caja) => {
     const desdeStr = String(caja.desde || caja.rango_desde || '').trim();
     const hastaStr = String(caja.hasta || caja.rango_hasta || '').trim();
     const obs = String(caja.observaciones || '');
-    const total = Number(caja.cantidad || 0);
-    if (!desdeStr || !hastaStr || total <= 0) return [];
+    if (!desdeStr || !hastaStr) return [];
 
-    // Detectar tamaño de sub-caja física: explícito en observaciones, o Caja #5 (50 u.) / Caja #6 (25 u.)
+    // Solo desglosar Caja #5 (8×50, Lote 90797), Caja #6 (12×25, Lote 91348) o etiqueta explícita [SUBCAJA:N]
+    // NO tocar Caja #1 a Caja #4
+    const isCaja5 =
+      Number(caja.caja_numero) === 5 ||
+      desdeStr.includes('11048200') ||
+      obs.includes('90797');
+    const isCaja6 =
+      Number(caja.caja_numero) === 6 ||
+      desdeStr.includes('07589125') ||
+      obs.includes('91348');
+
     let subSize = 0;
     let controlBase = null;
     const mTag = obs.match(/\[SUBCAJA:(\d+)\]/i);
     if (mTag) subSize = Number(mTag[1]) || 0;
-    else if (
-      Number(caja.caja_numero) === 5 ||
-      desdeStr.includes('11048200') ||
-      obs.includes('90797')
-    ) {
-      subSize = 50;
-    } else if (
-      Number(caja.caja_numero) === 6 ||
-      desdeStr.includes('07589125') ||
-      obs.includes('91348')
-    ) {
+    else if (isCaja5) subSize = 50;
+    else if (isCaja6) {
       subSize = 25;
       controlBase = 4020;
-    } else if (total >= 100 && total % 50 === 0) {
-      subSize = 50;
-    } else if (total >= 50 && total % 25 === 0) {
-      subSize = 25;
     }
-    if (!subSize || total <= subSize) return [];
+    if (!subSize) return [];
 
     const allCodes = expandCaravanaRange(desdeStr, hastaStr);
-    if (allCodes.length === 0) return [];
+    if (allCodes.length <= subSize) return [];
 
     const animByCode = new Map();
     (animales || []).forEach((a) => {
@@ -151,10 +148,13 @@ export default function CaravanasPadronView({
           : disponibles === 0
             ? 'Terminada'
             : 'Abierta';
+      const label = isCaja6
+        ? `Caja ${i + 1}/${numSub}`
+        : `Caja ${String(i + 1).padStart(2, '0')}/${String(numSub).padStart(2, '0')}`;
       result.push({
         idx: i + 1,
         totalSub: numSub,
-        label: `Caja ${String(i + 1).padStart(2, '0')}/${String(numSub).padStart(2, '0')}`,
+        label,
         controlNum: controlBase != null ? String(controlBase + i) : null,
         desde: slice[0],
         hasta: slice[slice.length - 1],
@@ -1654,24 +1654,30 @@ export default function CaravanasPadronView({
                                   Colocar
                                 </button>
                               )}
-                              {buildSubCajasFisicas(c).length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedSubCajasId((prev) =>
-                                      String(prev) === String(c.id) ? null : c.id
-                                    )
-                                  }
-                                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
-                                    String(expandedSubCajasId) === String(c.id)
-                                      ? 'bg-indigo-700 text-white'
-                                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
-                                  }`}
-                                  title="Ver desglose por sub-cajas físicas (25 / 50 u.)"
-                                >
-                                  Sub-cajas ({buildSubCajasFisicas(c).length})
-                                </button>
-                              )}
+                              {(() => {
+                                const subBtnList = buildSubCajasFisicas(c);
+                                if (subBtnList.length === 0) return null;
+                                const isOpen = !collapsedSubCajas[String(c.id)];
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedSubCajas((prev) => ({
+                                        ...prev,
+                                        [String(c.id)]: !prev[String(c.id)],
+                                      }))
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                                      isOpen
+                                        ? 'bg-indigo-700 text-white'
+                                        : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                    }`}
+                                    title="Mostrar u ocultar desglose por sub-cajas físicas (25 / 50 u.)"
+                                  >
+                                    Sub-cajas ({subBtnList.length}) {isOpen ? '▾' : '▸'}
+                                  </button>
+                                );
+                              })()}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1698,13 +1704,13 @@ export default function CaravanasPadronView({
                             </div>
                           </td>
                         </tr>
-                        {String(expandedSubCajasId) === String(c.id) && (() => {
+                        {!collapsedSubCajas[String(c.id)] && (() => {
                           const subCajas = buildSubCajasFisicas(c);
                           if (subCajas.length === 0) return null;
                           return (
-                            <tr key={`sub-${c.id}`} className="bg-slate-50/90">
-                              <td colSpan={8} className="p-3">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                            <tr key={`sub-${c.id}`} className="bg-slate-50">
+                              <td colSpan={7} className="p-3">
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                                   {subCajas.map((sub) => (
                                     <div
                                       key={sub.idx}
@@ -1712,12 +1718,9 @@ export default function CaravanasPadronView({
                                     >
                                       <div className="min-w-0">
                                         <div className="flex items-center gap-1.5 flex-wrap">
-                                          <span className="font-black text-slate-900">{sub.label}</span>
-                                          {sub.controlNum && (
-                                            <span className="text-[10px] font-bold text-slate-500">
-                                              #{sub.controlNum}
-                                            </span>
-                                          )}
+                                          <span className="font-black text-slate-900">
+                                            {sub.label}{sub.controlNum ? ` · Ctrl ${sub.controlNum}` : ''}
+                                          </span>
                                           <span
                                             className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold ${
                                               sub.estado === 'Cerrada'
@@ -1728,17 +1731,17 @@ export default function CaravanasPadronView({
                                             }`}
                                           >
                                             {sub.estado === 'Cerrada'
-                                              ? `Cerrada (${sub.disponibles}/${sub.capacidad})`
+                                              ? 'Cerrada'
                                               : sub.estado === 'Abierta'
                                                 ? `Abierta (${sub.disponibles}/${sub.capacidad})`
-                                                : 'Terminada (0)'}
+                                                : 'Terminada'}
                                           </span>
                                         </div>
-                                        <div className="font-mono text-[10px] text-slate-600 mt-0.5 truncate">
-                                          {sub.desde} → {sub.hasta}
+                                        <div className="font-mono text-[10px] text-slate-600 mt-0.5 truncate" title={`${sub.desde} → ${sub.hasta}`}>
+                                          {sub.desde} → {sub.hasta.slice(-4)}
                                         </div>
                                         <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                                          Disp: <strong className="text-emerald-700">{sub.disponibles}</strong> · Col: <strong className="text-blue-700">{sub.colocadas}</strong> · Baj: <strong className="text-amber-700">{sub.bajas}</strong>
+                                          <strong className="text-emerald-700">{sub.disponibles} disp.</strong> · <strong className="text-blue-700">{sub.colocadas} col.</strong> · <strong className="text-amber-700">{sub.bajas} bajas</strong>
                                         </div>
                                       </div>
                                       {sub.disponibles > 0 && (
