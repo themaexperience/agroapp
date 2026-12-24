@@ -56,6 +56,7 @@ import {
 } from '../utils/dateHelper';
 import { drawSanJosePdfHeader } from '../utils/pdfHelper';
 import { transcribirHojaCuadernoVeterinarioIA } from '../lib/geminiService';
+import { getGeminiAuthHeaders } from '../services/geminiService.js';
 import { aplicarMovimientoRodeos } from '../utils/rodeoMovimientos';
 import { calcRodeoCabezas } from '../utils/rodeoHelpers';
 import { confirmAction } from './ConfirmDialog';
@@ -1182,24 +1183,34 @@ export default function TareasCampoView({
     if (!vetItem) return;
     setDetectingVetTasksId(vetItem.id);
     try {
+      const vincExistentes = getTareasVinculadasVet(vetItem.id);
+      const existentesTitulos = vincExistentes.map((t) => String(t.titulo || '').trim()).filter(Boolean);
+      const rodeosActivosTxt = (rodeos || [])
+        .map((r) => `${r.nombre} (${calcRodeoCabezas(r)} cab., P#${r.potrero_numero ?? 's/p'})`)
+        .join('; ');
+
       const texto = [
-        `Fecha: ${vetItem.fecha || ''}`,
-        `Tipo: ${vetItem.tipo_labor || ''}`,
-        `Rodeo: ${vetItem.rodeo_nombre || 'General'}`,
+        `Fecha visita: ${vetItem.fecha || ''}`,
+        `Tipo labor: ${vetItem.tipo_labor || ''}`,
+        `Rodeo vinculado: ${vetItem.rodeo_nombre || 'General'}`,
         `Diagnóstico: ${vetItem.diagnostico || ''}`,
         `Tratamiento: ${vetItem.tratamiento_indicado || ''}`,
         `Medicamentos: ${vetItem.medicamentos_usados || ''}`,
         `Recomendaciones: ${vetItem.recomendaciones || ''}`,
-      ].join('\n');
+        vetItem.transcripcion_ia ? `Transcripción literal: ${vetItem.transcripcion_ia}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const rodeoObj = (rodeos || []).find(
         (r) => String(r.id) === String(vetItem.rodeo_id) || r.nombre === vetItem.rodeo_nombre
       );
       const potDefault = rodeoObj?.potrero_numero != null ? String(rodeoObj.potrero_numero) : '';
 
+      const headers = await getGeminiAuthHeaders();
       const res = await fetch('/api/gemini', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           model: 'gemini-2.5-flash',
           contents: [
@@ -1207,45 +1218,63 @@ export default function TareasCampoView({
               role: 'user',
               parts: [
                 {
-                  text: `Extraé tareas concretas y accionables de esta indicación veterinaria de campo. Devolvé ÚNICAMENTE un JSON válido con el formato {"tareas":[{"titulo":"...","categoria":"Sanidad | Hacienda | Aguadas | Alambrados | General","prioridad":"Alta | Normal","fecha_limite":"YYYY-MM-DD o null"}]}.\n\n${texto}`,
+                  text: `Sos asesor veterinario y de gestión ganadera de Estancia San José.
+Analizá la siguiente intervención veterinaria y extraé tareas concretas, atómicas y separadas (ej: si menciona vacunar terneros con Mancha/Neumonía y vacas con Carbunclo, separá cada vacunación en su propia tarea y agregá tarea de compra/verificación de dosis si corresponde).
+PROHIBIDO devolver títulos genéricos como "Seguimiento vet: ...". Usá siempre verbos de acción concretos ("Aplicar 2da dosis...", "Comprar dosis de...", "Retirar toros de...").
+Si dice "en enero" sugerí "2027-01-05" (o el mes siguiente correspondiente a la fecha de visita); si dice "en 15 días", calculá la fecha exacta desde ${vetItem.fecha || new Date().toISOString().slice(0, 10)}.
+
+Rodeos activos del campo: ${rodeosActivosTxt || 'No especificados'}
+Tareas ya creadas para esta ficha (no duplicar): ${existentesTitulos.join(' | ') || 'Ninguna'}
+
+Devolvé ÚNICAMENTE un JSON válido:
+{"tareas":[{"title":"...","kind":"campo | compra | recordatorio","category":"Sanidad | Hacienda | Compras | Aguadas | Alambrados | General","rodeo_or_lot":"...","priority":"Alta | Normal","due_date":"YYYY-MM-DD o null","reason":"..."}]}
+
+INTERVENCIÓN:
+${texto}`,
                 },
               ],
             },
           ],
         }),
       });
+
+      if (!res.ok) {
+        throw new Error(`El servidor de IA devolvió HTTP ${res.status}`);
+      }
       const data = await res.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      let parsedTasks = [];
-      if (jsonMatch) {
-        const obj = JSON.parse(jsonMatch[0]);
-        if (Array.isArray(obj.tareas)) parsedTasks = obj.tareas;
+      if (!jsonMatch) {
+        throw new Error('La IA no devolvió un JSON estructurado válido.');
       }
-      if (parsedTasks.length === 0) {
-        parsedTasks = [
-          {
-            titulo: `Seguimiento vet: ${vetItem.tipo_labor || 'Control'} (${vetItem.rodeo_nombre || 'Rodeo'})`,
-            categoria: 'Sanidad',
-            prioridad: 'Normal',
-            fecha_limite: '',
-          },
-        ];
-      }
+      const obj = JSON.parse(jsonMatch[0]);
+      const parsedTasks = Array.isArray(obj?.tareas) ? obj.tareas : [];
+
+      const normTitle = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      const existingNorms = existentesTitulos.map(normTitle);
+
       setVetIaTasksModal({
         vetItem,
-        tasks: parsedTasks.map((t, i) => ({
-          _id: `vt-${i}-${Date.now()}`,
-          checked: true,
-          titulo: t.titulo || 'Tarea veterinaria',
-          categoria: t.categoria || 'Sanidad',
-          prioridad: t.prioridad === 'Alta' ? 'Alta' : 'Normal',
-          fecha_limite: t.fecha_limite && /^\d{4}-\d{2}-\d{2}$/.test(t.fecha_limite) ? t.fecha_limite : '',
-          potrero_numero: potDefault,
-        })),
+        tasks: parsedTasks.map((t, i) => {
+          const tit = String(t.title || t.titulo || '').trim();
+          const yaCreada = existingNorms.some((ex) => ex && tit && (ex.includes(normTitle(tit).slice(0, 18)) || normTitle(tit).includes(ex.slice(0, 18))));
+          return {
+            _id: `vt-${i}-${Date.now()}`,
+            checked: !yaCreada,
+            yaCreada,
+            titulo: tit || 'Tarea operativa',
+            destino: t.kind === 'compra' ? 'Lista de Compras' : t.kind === 'recordatorio' ? 'Sanidad' : 'Tarea de Campo',
+            rodeo_or_lot: t.rodeo_or_lot || vetItem.rodeo_nombre || '',
+            categoria: t.category || t.categoria || (t.kind === 'compra' ? 'Compras' : 'Sanidad'),
+            prioridad: t.priority === 'Alta' || t.prioridad === 'Alta' ? 'Alta' : 'Normal',
+            fecha_limite: (t.due_date || t.fecha_limite) && /^\d{4}-\d{2}-\d{2}$/.test(t.due_date || t.fecha_limite) ? (t.due_date || t.fecha_limite) : '',
+            reason: t.reason || '',
+            potrero_numero: potDefault,
+          };
+        }),
       });
     } catch (err) {
-      notify?.(`Error detectando tareas con IA: ${err.message}`, 'error');
+      notify?.(`No se pudo analizar con IA (${err.message}). Reintentá o cargá la tarea manualmente.`, 'error');
     } finally {
       setDetectingVetTasksId(null);
     }
@@ -4194,46 +4223,58 @@ export default function TareasCampoView({
                     </div>
                   </div>
 
-                  {/* Cuerpo con Diagnóstico y Tratamiento */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                    {item.diagnostico && (
-                      <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-900">
-                          Diagnóstico / Hallazgos
-                        </span>
-                        <p className="font-semibold text-slate-800 whitespace-pre-line">
-                          {item.diagnostico}
-                        </p>
-                      </div>
-                    )}
+                  {/* Cuerpo con Diagnóstico y Tratamiento (sin bloques repetidos textualmente) */}
+                  {(() => {
+                    const normTxt = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                    const diagNorm = normTxt(item.diagnostico);
+                    const tratNorm = normTxt(item.tratamiento_indicado);
+                    const recNorm = normTxt(item.recomendaciones);
+                    const showTrat = Boolean(tratNorm && tratNorm !== diagNorm) || Boolean(item.medicamentos_usados);
+                    const showRec = Boolean(recNorm && recNorm !== diagNorm && recNorm !== tratNorm);
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        {item.diagnostico && (
+                          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-amber-900">
+                              Diagnóstico / Hallazgos
+                            </span>
+                            <p className="font-semibold text-slate-800 whitespace-pre-line">
+                              {item.diagnostico}
+                            </p>
+                          </div>
+                        )}
 
-                    {item.tratamiento_indicado && (
-                      <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80 space-y-1">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-blue-900">
-                          Tratamiento & Posología
-                        </span>
-                        <p className="font-semibold text-slate-800 whitespace-pre-line">
-                          {item.tratamiento_indicado}
-                        </p>
-                        {item.medicamentos_usados && (
-                          <p className="text-[11px] text-blue-950 font-bold pt-1">
-                            💊 Medicamentos: {item.medicamentos_usados}
-                          </p>
+                        {showTrat && (
+                          <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80 space-y-1">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-blue-900">
+                              Tratamiento &amp; Posología
+                            </span>
+                            {tratNorm && tratNorm !== diagNorm && (
+                              <p className="font-semibold text-slate-800 whitespace-pre-line">
+                                {item.tratamiento_indicado}
+                              </p>
+                            )}
+                            {item.medicamentos_usados && (
+                              <p className="text-[11px] text-blue-950 font-bold pt-1">
+                                💊 Medicamentos: {item.medicamentos_usados}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {showRec && (
+                          <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                              Recomendaciones para el Personal
+                            </span>
+                            <p className="font-semibold text-slate-800 whitespace-pre-line">
+                              {item.recomendaciones}
+                            </p>
+                          </div>
                         )}
                       </div>
-                    )}
-
-                    {item.recomendaciones && (
-                      <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 space-y-1">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
-                          Recomendaciones para el Personal
-                        </span>
-                        <p className="font-semibold text-slate-800 whitespace-pre-line">
-                          {item.recomendaciones}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                   {/* Sección inferior: Tareas vinculadas con barra de progreso bidireccional */}
                   {(() => {
@@ -5736,11 +5777,16 @@ export default function TareasCampoView({
             </div>
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-3 text-xs">
+              {(vetIaTasksModal.tasks || []).length === 0 && (
+                <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-slate-500">
+                  No se detectaron tareas nuevas. Podés agregar una manualmente abajo.
+                </div>
+              )}
               {(vetIaTasksModal.tasks || []).map((tk, idx) => (
                 <div
                   key={tk._id}
                   className={`p-3 rounded-xl border space-y-2 transition ${
-                    tk.checked ? 'bg-purple-50/40 border-purple-200' : 'bg-slate-50 border-slate-200 opacity-60'
+                    tk.checked ? 'bg-purple-50/40 border-purple-200' : 'bg-slate-50 border-slate-200 opacity-65'
                   }`}
                 >
                   <div className="flex items-center gap-2">
@@ -5766,24 +5812,39 @@ export default function TareasCampoView({
                       }}
                       className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
                     />
+                    {tk.yaCreada && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold shrink-0">
+                        Ya creada
+                      </span>
+                    )}
                   </div>
-                  <div className="grid grid-cols-3 gap-2 pl-6">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pl-6">
                     <select
-                      value={tk.categoria}
+                      value={tk.destino || 'Tarea de Campo'}
                       onChange={(e) => {
                         const next = vetIaTasksModal.tasks.map((x, i) =>
-                          i === idx ? { ...x, categoria: e.target.value } : x
+                          i === idx ? { ...x, destino: e.target.value } : x
                         );
                         setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
                       }}
                       className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
                     >
+                      <option value="Tarea de Campo">Tarea de Campo</option>
+                      <option value="Lista de Compras">Lista de Compras</option>
                       <option value="Sanidad">Sanidad</option>
-                      <option value="Hacienda">Hacienda</option>
-                      <option value="Aguadas">Aguadas</option>
-                      <option value="Alambrados">Alambrados</option>
-                      <option value="General">General</option>
                     </select>
+                    <input
+                      type="text"
+                      value={tk.rodeo_or_lot || ''}
+                      onChange={(e) => {
+                        const next = vetIaTasksModal.tasks.map((x, i) =>
+                          i === idx ? { ...x, rodeo_or_lot: e.target.value } : x
+                        );
+                        setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                      }}
+                      placeholder="Rodeo / Categoría"
+                      className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                    />
                     <select
                       value={tk.prioridad}
                       onChange={(e) => {
@@ -5809,8 +5870,38 @@ export default function TareasCampoView({
                       className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
                     />
                   </div>
+                  {tk.reason && (
+                    <div className="pl-6 text-[10.5px] text-slate-500 italic">{tk.reason}</div>
+                  )}
                 </div>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  setVetIaTasksModal({
+                    ...vetIaTasksModal,
+                    tasks: [
+                      ...(vetIaTasksModal.tasks || []),
+                      {
+                        _id: `vt-man-${Date.now()}`,
+                        checked: true,
+                        yaCreada: false,
+                        titulo: '',
+                        destino: 'Tarea de Campo',
+                        rodeo_or_lot: vetIaTasksModal.vetItem?.rodeo_nombre || '',
+                        categoria: 'Sanidad',
+                        prioridad: 'Normal',
+                        fecha_limite: '',
+                        reason: '',
+                        potrero_numero: '',
+                      },
+                    ],
+                  })
+                }
+                className="w-full py-2 rounded-xl border border-dashed border-slate-300 hover:border-emerald-500 hover:bg-emerald-50/40 text-slate-700 text-xs font-bold cursor-pointer transition"
+              >
+                + Agregar tarea manual
+              </button>
             </div>
 
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
@@ -5822,16 +5913,23 @@ export default function TareasCampoView({
               >
                 Cancelar
               </button>
-              <button
-                type="button"
-                disabled={savingVetIaTasks}
-                onClick={handleConfirmCrearTareasVetIA}
-                className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer disabled:opacity-50"
-              >
-                {savingVetIaTasks
-                  ? 'Creando tareas...'
-                  : `Crear ${(vetIaTasksModal.tasks || []).filter((t) => t.checked).length} tarea(s) aprobada(s)`}
-              </button>
+              {(() => {
+                const nSel = (vetIaTasksModal.tasks || []).filter((t) => t.checked && t.titulo.trim()).length;
+                return (
+                  <button
+                    type="button"
+                    disabled={savingVetIaTasks || nSel === 0}
+                    onClick={handleConfirmCrearTareasVetIA}
+                    className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {savingVetIaTasks
+                      ? 'Creando...'
+                      : nSel === 1
+                        ? 'Crear 1 tarea'
+                        : `Crear ${nSel} tareas`}
+                  </button>
+                );
+              })()}
             </div>
           </div>
         </div>
