@@ -8963,8 +8963,95 @@ export default function RodeosCaravanasView({
       {/* ==================================================================== */}
       {/* SUB-VISTA 2: GESTIÓN INTEGRAL DE CARAVANAS (CAJAS + PADRÓN SENASA)   */}
       {/* ==================================================================== */}
-      {(subTab === 'caravanas' || subTab === 'animales' || subTab === 'cajas') && (
-        <CaravanasPadronView
+      {(subTab === 'caravanas' || subTab === 'animales' || subTab === 'cajas') && (() => {
+        const normSenasaCode = (raw) => {
+          let c = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+          if (/^320\d{11}$/.test(c)) c = c.padStart(15, '0');
+          return c;
+        };
+        const seenNorm = new Map();
+        const dupIds = [];
+        const pad15List = [];
+        [...(animales || [])]
+          .sort((a, b) => (String(a.caravana || '').trim().length === 15 ? 0 : 1) - (String(b.caravana || '').trim().length === 15 ? 0 : 1))
+          .forEach((a) => {
+            const raw = String(a.caravana || '').trim().toUpperCase();
+            const norm = normSenasaCode(raw);
+            if (!norm) return;
+            if (seenNorm.has(norm)) dupIds.push(a.id);
+            else {
+              seenNorm.set(norm, { ...a, caravana: norm });
+              if (raw !== norm) pad15List.push({ id: a.id, caravana: norm });
+            }
+          });
+        const cajasConDesfasaje = (cajasCaravanas || []).filter((c) => {
+          const tot = Number(c.cantidad || 0);
+          return tot > 0 && Number(c.usadas || 0) > tot;
+        }).length;
+
+        const handleLimpiarDuplicadosDirecto = async () => {
+          const ok = await confirmAction({
+            title: `🧹 Limpiar ${dupIds.length} Caravanas Duplicadas y Conciliar Cajas`,
+            description: `Se eliminarán ${dupIds.length} fila(s) duplicada(s) (incluyendo códigos de 14 dígitos sin 0 inicial), se normalizarán ${pad15List.length} código(s) a 15 dígitos y se conciliarán las ${(cajasCaravanas || []).length} cajas para restaurar el padrón exacto.`,
+            confirmText: `Sí, limpiar (${dupIds.length}) y conciliar`,
+            variant: 'danger',
+          });
+          if (!ok) return;
+          try {
+            for (let i = 0; i < dupIds.length; i += 100) {
+              await supabase.from('animales').delete().in('id', dupIds.slice(i, i + 100));
+            }
+            for (const upd of pad15List) {
+              await supabase.from('animales').update({ caravana: upd.caravana }).eq('id', upd.id);
+            }
+            const uniqueList = Array.from(seenNorm.values());
+            for (const c of (cajasCaravanas || [])) {
+              const totalC = Number(c.cantidad || 0);
+              if (totalC <= 0) continue;
+              const dNum = Number(normSenasaCode(c.desde || c.rango_desde || '').replace(/\D/g, '')) || 0;
+              const hNum = Number(normSenasaCode(c.hasta || c.rango_hasta || '').replace(/\D/g, '')) || 0;
+              let usadasUnicas = 0;
+              if (dNum > 0 && hNum >= dNum) {
+                uniqueList.forEach((a) => {
+                  const n = Number(normSenasaCode(a.caravana).replace(/\D/g, '')) || 0;
+                  if (n >= dNum && n <= hNum) usadasUnicas += 1;
+                });
+              } else {
+                usadasUnicas = Math.min(totalC, Number(c.usadas || 0));
+              }
+              const usadasCap = Math.min(totalC, usadasUnicas);
+              const enStockCap = Math.max(0, totalC - usadasCap);
+              await supabase
+                .from('cajas_caravanas')
+                .update({ usadas: usadasCap, en_stock: enStockCap })
+                .eq('id', c.id);
+            }
+            notify(`Limpieza completada: ${dupIds.length} duplicadas eliminadas y cajas conciliadas.`, 'success');
+            await onRefresh?.();
+          } catch (err) {
+            notify(`Error limpiando duplicados: ${err.message}`, 'error');
+          }
+        };
+
+        return (
+          <div className="space-y-4">
+            {(dupIds.length > 0 || pad15List.length > 0 || cajasConDesfasaje > 0) && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                <div className="text-xs text-rose-950 font-semibold">
+                  <strong className="font-black">⚠️ Inconsistencia detectada en Padrón SENASA:</strong>{' '}
+                  {dupIds.length > 0 ? `${dupIds.length} caravanas duplicadas (14 vs 15 dígitos)` : ''}
+                  {cajasConDesfasaje > 0 ? `${dupIds.length > 0 ? ' · ' : ''}${cajasConDesfasaje} caja(s) con exceso de usadas` : ''}.
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLimpiarDuplicadosDirecto}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black shadow-sm transition cursor-pointer whitespace-nowrap"
+                >
+                  🧹 Limpiar Duplicados ({dupIds.length || cajasConDesfasaje})
+                </button>
+              </div>
+            )}
+            <CaravanasPadronView
           animales={animales}
           cajasCaravanas={cajasCaravanas}
           rodeos={rodeos}
@@ -8988,7 +9075,9 @@ export default function RodeosCaravanasView({
             setSubTab('linea_tiempo');
           }}
         />
-      )}
+          </div>
+        );
+      })()}
 
       {/* ==================================================================== */}
       {/* SUB-VISTA 4: 🕒 LÍNEA DE TIEMPO & HISTORIAL DE CORTES DE PLANILLA    */}
