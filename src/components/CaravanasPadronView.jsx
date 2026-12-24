@@ -31,6 +31,8 @@ import {
   Filter,
   ShieldCheck,
   FileSpreadsheet,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import {
   generarReportePdfAuditoriaCaravanas,
@@ -82,6 +84,150 @@ export default function CaravanasPadronView({
   const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'DISPONIBLE' | 'COLOCADA' | 'BAJA'
   const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
   const [filterCajaId, setFilterCajaId] = useState(null);
+  const [expandedSubCajasId, setExpandedSubCajasId] = useState(null);
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [undoBusy, setUndoBusy] = useState(false);
+
+  const pushUndoStep = (step) => {
+    setUndoStack((prev) => [step, ...prev].slice(0, 3));
+    setRedoStack([]);
+  };
+
+  const handleUndo = async () => {
+    if (undoStack.length === 0 || undoBusy) return;
+    const [step, ...rest] = undoStack;
+    setUndoBusy(true);
+    try {
+      if (Array.isArray(step.insertedIds) && step.insertedIds.length > 0) {
+        for (let i = 0; i < step.insertedIds.length; i += 100) {
+          await supabase.from('animales').delete().in('id', step.insertedIds.slice(i, i + 100));
+        }
+      }
+      if (Array.isArray(step.beforeRows) && step.beforeRows.length > 0) {
+        for (let i = 0; i < step.beforeRows.length; i += 100) {
+          await supabase.from('animales').upsert(step.beforeRows.slice(i, i + 100), { onConflict: 'caravana' });
+        }
+      }
+      if (step.movimientoId) {
+        await supabase.from('movimientos_hacienda').delete().eq('id', step.movimientoId);
+      }
+      setUndoStack(rest);
+      setRedoStack((prev) => [step, ...prev].slice(0, 3));
+      notify?.(`Deshecho: ${step.label}`, 'success');
+      await onRefresh?.();
+    } catch (err) {
+      notify?.(`Error al deshacer: ${err.message}`, 'error');
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleRedo = async () => {
+    if (redoStack.length === 0 || undoBusy) return;
+    const [step, ...rest] = redoStack;
+    setUndoBusy(true);
+    try {
+      if (Array.isArray(step.afterRows) && step.afterRows.length > 0) {
+        for (let i = 0; i < step.afterRows.length; i += 100) {
+          await supabase.from('animales').upsert(step.afterRows.slice(i, i + 100), { onConflict: 'caravana' });
+        }
+      }
+      setRedoStack(rest);
+      setUndoStack((prev) => [step, ...prev].slice(0, 3));
+      notify?.(`Rehecho: ${step.label}`, 'success');
+      await onRefresh?.();
+    } catch (err) {
+      notify?.(`Error al rehacer: ${err.message}`, 'error');
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const buildSubCajasFisicas = (caja) => {
+    const desdeStr = String(caja.desde || caja.rango_desde || '').trim();
+    const hastaStr = String(caja.hasta || caja.rango_hasta || '').trim();
+    const obs = String(caja.observaciones || '');
+    const total = Number(caja.cantidad || 0);
+    if (!desdeStr || !hastaStr || total <= 0) return [];
+
+    // Detectar tamaño de sub-caja física: explícito en observaciones, o Caja #5 (50 u.) / Caja #6 (25 u.)
+    let subSize = 0;
+    let controlBase = null;
+    const mTag = obs.match(/\[SUBCAJA:(\d+)\]/i);
+    if (mTag) subSize = Number(mTag[1]) || 0;
+    else if (
+      Number(caja.caja_numero) === 5 ||
+      desdeStr.includes('11048200') ||
+      obs.includes('90797')
+    ) {
+      subSize = 50;
+    } else if (
+      Number(caja.caja_numero) === 6 ||
+      desdeStr.includes('07589125') ||
+      obs.includes('91348')
+    ) {
+      subSize = 25;
+      controlBase = 4020;
+    } else if (total >= 100 && total % 50 === 0) {
+      subSize = 50;
+    } else if (total >= 50 && total % 25 === 0) {
+      subSize = 25;
+    }
+    if (!subSize || total <= subSize) return [];
+
+    const allCodes = expandCaravanaRange(desdeStr, hastaStr);
+    if (allCodes.length === 0) return [];
+
+    const animByCode = new Map();
+    (animales || []).forEach((a) => {
+      let c = String(a.caravana || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+      if (/^320\d{11}$/.test(c)) c = c.padStart(15, '0');
+      if (c) animByCode.set(c, a);
+    });
+
+    const numSub = Math.ceil(allCodes.length / subSize);
+    const result = [];
+    for (let i = 0; i < numSub; i += 1) {
+      const slice = allCodes.slice(i * subSize, (i + 1) * subSize);
+      let colocadas = 0;
+      let bajas = 0;
+      const libresCodes = [];
+      slice.forEach((code) => {
+        const a = animByCode.get(code);
+        if (!a) {
+          libresCodes.push(code);
+          return;
+        }
+        const st = String(a.estado_caravana || a.estado || '').toUpperCase();
+        if (st.includes('BAJA') || st.includes('VENTA') || st.includes('MUERT')) bajas += 1;
+        else if (st.includes('PUESTA') || st.includes('CAMPO') || st.includes('COLOCADA')) colocadas += 1;
+        else libresCodes.push(code);
+      });
+      const disponibles = libresCodes.length;
+      const estado =
+        disponibles === slice.length
+          ? 'Cerrada'
+          : disponibles === 0
+            ? 'Terminada'
+            : 'Abierta';
+      result.push({
+        idx: i + 1,
+        totalSub: numSub,
+        label: `Caja ${String(i + 1).padStart(2, '0')}/${String(numSub).padStart(2, '0')}`,
+        controlNum: controlBase != null ? String(controlBase + i) : null,
+        desde: slice[0],
+        hasta: slice[slice.length - 1],
+        capacidad: slice.length,
+        disponibles,
+        colocadas,
+        bajas,
+        estado,
+        libresCodes,
+      });
+    }
+    return result;
+  };
   const [showCajasPanel, setShowCajasPanel] = useState(true);
   const [page, setPage] = useState(1);
 
@@ -1304,6 +1450,28 @@ export default function CaravanasPadronView({
 
           <button
             type="button"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0 || undoBusy}
+            title={undoStack.length > 0 ? `Deshacer: ${undoStack[0].label}` : 'Sin acciones para deshacer'}
+            className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Deshacer</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={redoStack.length === 0 || undoBusy}
+            title={redoStack.length > 0 ? `Rehacer: ${redoStack[0].label}` : 'Sin acciones para rehacer'}
+            className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Rehacer</span>
+          </button>
+
+          <button
+            type="button"
             onClick={async () => {
               const norm15 = (raw) => {
                 let c = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '');
@@ -1491,8 +1659,8 @@ export default function CaravanasPadronView({
                     {cajasEnriquecidas.map((c) => {
                       const isFiltered = String(filterCajaId) === String(c.id);
                       return (
+                        <React.Fragment key={c.id}>
                         <tr
-                          key={c.id}
                           className={`transition ${
                             isFiltered ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
                           }`}
@@ -1544,6 +1712,24 @@ export default function CaravanasPadronView({
                                   Colocar
                                 </button>
                               )}
+                              {buildSubCajasFisicas(c).length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedSubCajasId((prev) =>
+                                      String(prev) === String(c.id) ? null : c.id
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                                    String(expandedSubCajasId) === String(c.id)
+                                      ? 'bg-indigo-700 text-white'
+                                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                  }`}
+                                  title="Ver desglose por sub-cajas físicas (25 / 50 u.)"
+                                >
+                                  Sub-cajas ({buildSubCajasFisicas(c).length})
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1570,8 +1756,70 @@ export default function CaravanasPadronView({
                             </div>
                           </td>
                         </tr>
-                      );
-                    })}
+                        {String(expandedSubCajasId) === String(c.id) && (() => {
+                          const subCajas = buildSubCajasFisicas(c);
+                          if (subCajas.length === 0) return null;
+                          return (
+                            <tr key={`sub-${c.id}`} className="bg-slate-50/90">
+                              <td colSpan={8} className="p-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                  {subCajas.map((sub) => (
+                                    <div
+                                      key={sub.idx}
+                                      className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="font-black text-slate-900">{sub.label}</span>
+                                          {sub.controlNum && (
+                                            <span className="text-[10px] font-bold text-slate-500">
+                                              #{sub.controlNum}
+                                            </span>
+                                          )}
+                                          <span
+                                            className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold ${
+                                              sub.estado === 'Cerrada'
+                                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                                : sub.estado === 'Abierta'
+                                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                                  : 'bg-slate-100 text-slate-500 border border-slate-200'
+                                            }`}
+                                          >
+                                            {sub.estado === 'Cerrada'
+                                              ? `Cerrada (${sub.disponibles}/${sub.capacidad})`
+                                              : sub.estado === 'Abierta'
+                                                ? `Abierta (${sub.disponibles}/${sub.capacidad})`
+                                                : 'Terminada (0)'}
+                                          </span>
+                                        </div>
+                                        <div className="font-mono text-[10px] text-slate-500 mt-0.5 truncate">
+                                          {sub.desde.slice(-5)} → {sub.hasta.slice(-5)} · Col: {sub.colocadas} · Baj: {sub.bajas}
+                                        </div>
+                                      </div>
+                                      {sub.disponibles > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openColocarModal({
+                                              caja: c,
+                                              preselectedList: sub.libresCodes,
+                                            })
+                                          }
+                                          className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[10.5px] shrink-0 cursor-pointer"
+                                        >
+                                          Colocar
+                                        </button>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })()}
+                      </React.Fragment>
+                    );
+                  })}
                   </tbody>
                 </table>
               </div>
