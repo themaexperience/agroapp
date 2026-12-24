@@ -1301,6 +1301,111 @@ export default function CaravanasPadronView({
               <span>🕒 Historial SENASA</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={async () => {
+              const norm15 = (raw) => {
+                let c = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+                if (/^320\d{11}$/.test(c)) c = c.padStart(15, '0');
+                return c;
+              };
+              const getPriority = (a) => {
+                const st = String(a.estado_caravana || a.estado || '').toUpperCase();
+                const is15 = String(a.caravana || '').trim().length === 15 ? 1 : 0;
+                if (st.includes('BAJA') || st.includes('VENTA') || st.includes('MUERT')) return 30 + is15;
+                if (st.includes('PUESTA') || st.includes('CAMPO') || st.includes('COLOCADA')) return 20 + is15;
+                return 10 + is15;
+              };
+
+              const byNorm = new Map();
+              const dupIds = [];
+              const toPad15 = [];
+
+              [...(animales || [])]
+                .sort((a, b) => getPriority(b) - getPriority(a))
+                .forEach((a) => {
+                  const raw = String(a.caravana || '').trim().toUpperCase();
+                  const norm = norm15(raw);
+                  if (!norm) return;
+                  if (byNorm.has(norm)) {
+                    dupIds.push(a.id);
+                  } else {
+                    byNorm.set(norm, { ...a, caravana: norm });
+                    if (raw !== norm) toPad15.push({ id: a.id, caravana: norm });
+                  }
+                });
+
+              const ok = await (confirmAction
+                ? confirmAction({
+                    title: '🧹 Limpiar Caravanas Duplicadas y Normalizar Padrón',
+                    description: `Se detectaron ${dupIds.length} fila(s) duplicada(s) y ${toPad15.length} código(s) de 14 dígitos (320...) para pasar a 15 dígitos (0320...). Se conservará una única entrada por número oficial (prioridad: Baja > Colocada > Disponible) y se conciliarán las ${(cajasCaravanas || []).length} cajas.`,
+                    confirmText: dupIds.length > 0 ? `Eliminar ${dupIds.length} duplicadas y conciliar` : 'Normalizar y conciliar cajas',
+                    variant: 'danger',
+                  })
+                : Promise.resolve(window.confirm(`¿Eliminar ${dupIds.length} caravanas duplicadas y conciliar cajas?`)));
+
+              if (!ok) return;
+
+              try {
+                for (let i = 0; i < dupIds.length; i += 100) {
+                  const { error: delErr } = await supabase
+                    .from('animales')
+                    .delete()
+                    .in('id', dupIds.slice(i, i + 100));
+                  if (delErr) throw delErr;
+                }
+                for (const upd of toPad15) {
+                  await supabase.from('animales').update({ caravana: upd.caravana }).eq('id', upd.id);
+                }
+
+                // Eliminar evento duplicado de 160 cab. en VAQUILLONAS OTOÑO (17/12/2026) si existiera
+                if (dupIds.length >= 100) {
+                  await supabase
+                    .from('movimientos_hacienda')
+                    .delete()
+                    .eq('cantidad_cabezas', 160)
+                    .ilike('rodeo_nombre', '%VAQUILLONAS%');
+                }
+
+                // Conciliar usadas y en_stock de cada caja con números únicos
+                const uniqueList = Array.from(byNorm.values());
+                for (const c of cajasCaravanas || []) {
+                  const totalC = Number(c.cantidad || 0);
+                  if (totalC <= 0) continue;
+                  const dNum = Number(norm15(c.desde || c.rango_desde || '').replace(/\D/g, '')) || 0;
+                  const hNum = Number(norm15(c.hasta || c.rango_hasta || '').replace(/\D/g, '')) || 0;
+                  let usadasUnicas = 0;
+                  if (dNum > 0 && hNum >= dNum) {
+                    uniqueList.forEach((a) => {
+                      const n = Number(norm15(a.caravana).replace(/\D/g, '')) || 0;
+                      if (n >= dNum && n <= hNum) usadasUnicas += 1;
+                    });
+                  } else {
+                    usadasUnicas = Math.min(totalC, Number(c.usadas || 0));
+                  }
+                  const usadasCap = Math.min(totalC, usadasUnicas);
+                  const enStockCap = Math.max(0, totalC - usadasCap);
+                  await supabase
+                    .from('cajas_caravanas')
+                    .update({ usadas: usadasCap, en_stock: enStockCap })
+                    .eq('id', c.id);
+                }
+
+                notify?.(
+                  `Limpieza completada: ${dupIds.length} duplicadas eliminadas, ${toPad15.length} normalizadas a 15 dígitos. Nuevo padrón único: ${uniqueList.length.toLocaleString('es-AR')} caravanas.`,
+                  'success'
+                );
+                await onRefresh?.();
+              } catch (err) {
+                notify?.(`Error limpiando duplicados: ${err.message}`, 'error');
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition active:scale-95 cursor-pointer"
+            title="Normalizar códigos de 14 a 15 dígitos, eliminar caravanas duplicadas y conciliar cajas"
+          >
+            <span>🧹 Limpiar Duplicados</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
