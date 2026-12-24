@@ -3021,10 +3021,22 @@ export default function RodeosCaravanasView({
       return;
     }
 
+    // Detectar terneros/as vendidos en la campaña desde movimientos_hacienda
+    const ternerosVendidosDetectados = (movimientosHacienda || []).reduce((acc, m) => {
+      const tipo = String(m.tipo_movimiento || '').toLowerCase();
+      if (!tipo.includes('venta')) return acc;
+      const cat = `${m.categoria_afectada || ''} ${m.motivo_observaciones || ''} ${m.observaciones || ''}`.toLowerCase();
+      if (cat.includes('terner')) {
+        return acc + (Number(m.cantidad_cabezas) || 0);
+      }
+      return acc;
+    }, 0);
+
     setCerrarParicionModal({
       mode, // 'cerrar' | 'ver'
       campana: kpisReproductivosRodeos.campanaReferencia || '26/27',
       fecha_cierre: fechaOperacion || new Date().toISOString().slice(0, 10),
+      terneros_vendidos_campana: ternerosVendidosDetectados,
       rows: criaRows,
     });
   }
@@ -3033,9 +3045,10 @@ export default function RodeosCaravanasView({
   async function handleConfirmCerrarParicionGeneral(e) {
     e.preventDefault();
     if (!cerrarParicionModal || !Array.isArray(cerrarParicionModal.rows)) return;
-    const { campana, fecha_cierre, rows } = cerrarParicionModal;
+    const { campana, fecha_cierre, rows, terneros_vendidos_campana = 0 } = cerrarParicionModal;
     const campanaClean = String(campana || '26/27').trim() || '26/27';
     const fechaClean = fecha_cierre || new Date().toISOString().slice(0, 10);
+    const ternerosVendidosNum = toNonNegInt(terneros_vendidos_campana, 0);
 
     setSaving(true);
     try {
@@ -5534,7 +5547,9 @@ export default function RodeosCaravanasView({
         const isViewOnly = cerrarParicionModal.mode === 'ver';
         const rows = cerrarParicionModal.rows || [];
         const totalVientres = rows.reduce((acc, r) => acc + toNonNegInt(r.vientres_base, 0), 0);
-        const totalNacidos = rows.reduce((acc, r) => acc + toNonNegInt(r.nacidos_campana, 0), 0);
+        const totalTernerosEnPie = rows.reduce((acc, r) => acc + toNonNegInt(r.nacidos_campana, 0), 0);
+        const ternerosVendidos = toNonNegInt(cerrarParicionModal.terneros_vendidos_campana, 0);
+        const totalNacidos = totalTernerosEnPie + ternerosVendidos;
         const pctGeneral =
           totalVientres > 0 ? ((totalNacidos / totalVientres) * 100).toFixed(1) : '0.0';
 
@@ -5589,8 +5604,11 @@ export default function RodeosCaravanasView({
                       Total General del Campo (Campaña {cerrarParicionModal.campana})
                     </div>
                     <div className="text-xs text-emerald-900 font-semibold mt-0.5 tabular-nums">
-                      <strong>{totalNacidos.toLocaleString('es-AR')}</strong> nacidos sobre{' '}
-                      <strong>{totalVientres.toLocaleString('es-AR')}</strong> vientres base ({rows.length} rodeos de cría)
+                      <strong>{totalNacidos.toLocaleString('es-AR')}</strong> terneros logrados ({totalTernerosEnPie.toLocaleString('es-AR')} en pie + {ternerosVendidos.toLocaleString('es-AR')} vendidos) sobre{' '}
+                      <strong>{totalVientres.toLocaleString('es-AR')}</strong> vientres base
+                    </div>
+                    <div className="text-[10.5px] text-emerald-700 font-medium mt-1">
+                      🔒 Cierre no destructivo: guarda el hito histórico sin alterar el stock actual de ningún rodeo.
                     </div>
                   </div>
                   <div className="text-right">
@@ -5603,9 +5621,9 @@ export default function RodeosCaravanasView({
                   </div>
                 </div>
 
-                {/* Campaña y Fecha de cierre */}
+                {/* Campaña, Fecha de cierre y Terneros vendidos previos */}
                 {!isViewOnly && (
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         Campaña *
@@ -5639,6 +5657,23 @@ export default function RodeosCaravanasView({
                           })
                         }
                         className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Terneros vendidos previos
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={cerrarParicionModal.terneros_vendidos_campana ?? 0}
+                        onChange={(e) =>
+                          setCerrarParicionModal({
+                            ...cerrarParicionModal,
+                            terneros_vendidos_campana: e.target.value,
+                          })
+                        }
+                        className="w-full px-3 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50/40 font-black text-emerald-950 tabular-nums"
                       />
                     </div>
                   </div>
