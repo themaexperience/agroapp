@@ -69,6 +69,7 @@ import AppStateProvider, {
   UNIFIED_STATE_CACHE_KEY,
   DATA_CHANGED_EVENT,
 } from './context/AppStateContext';
+import ActionHistoryProvider, { GlobalUndoRedoControls } from './context/ActionHistoryContext';
 import { getOfflineQueueCount, processOfflineQueue } from './utils/offlineQueue';
 import { INFRAESTRUCTURA_OFICIAL } from './data/infraestructuraOficial';
 import {
@@ -1403,6 +1404,7 @@ export default function App() {
 
   return (
     <AppStateProvider value={unifiedAppState}>
+    <ActionHistoryProvider onRefreshData={fetchAllData} notify={notify}>
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-50 text-slate-900 max-w-full overflow-x-clip">
       {/* Notificación flotante */}
       {toast && (
@@ -1531,9 +1533,11 @@ export default function App() {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowCopilotoSanJose((v) => !v)}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <GlobalUndoRedoControls variant="dark" />
+          <button
+            type="button"
+            onClick={() => setShowCopilotoSanJose((v) => !v)}
           aria-label="Abrir Copiloto IA"
           className={`min-h-[36px] px-2.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
             showCopilotoSanJose
@@ -1542,9 +1546,10 @@ export default function App() {
           }`}
           title="Abrir o cerrar Copiloto IA"
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>IA</span>
-        </button>
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>IA</span>
+          </button>
+        </div>
       </header>
 
       {/* DRAWER DESLIZANTE MÓVIL (z-[60] con backdrop semitransparente oscuro) */}
@@ -2368,6 +2373,9 @@ export default function App() {
               </button>
             </div>
 
+            {/* 4b. CONTROLES GLOBALES DESHACER / REHACER (5 PASOS) */}
+            <GlobalUndoRedoControls variant="light" />
+
             {/* 5. BOTÓN COPILOTO IA */}
             {ENABLE_GLOBAL_COPILOT && (
               <button
@@ -2973,6 +2981,7 @@ export default function App() {
       {/* DIÁLOGO GLOBAL DE CONFIRMACIÓN PROPIO DE LA APP */}
       <ConfirmDialog />
     </div>
+    </ActionHistoryProvider>
     </AppStateProvider>
   );
 }

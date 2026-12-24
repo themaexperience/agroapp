@@ -9725,35 +9725,6 @@ export default function RodeosCaravanasView({
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
-                                  {(tipo.includes('caravan') || tipo.includes('colocaci')) && (
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        const ok = await confirmAction({
-                                          title: '¿Deshacer esta colocación de caravanas?',
-                                          description: `Se eliminará el evento "${m.tipo_movimiento}" (${m.cantidad_cabezas || 0} cab. en ${m.rodeo_nombre || 'rodeo'}) del historial y se actualizarán los indicadores.`,
-                                          confirmText: 'Sí, deshacer',
-                                          variant: 'danger',
-                                        });
-                                        if (!ok) return;
-                                        try {
-                                          const { error } = await supabase
-                                            .from('movimientos_hacienda')
-                                            .delete()
-                                            .eq('id', m.id);
-                                          if (error) throw error;
-                                          notify('Colocación revertida del historial.', 'success');
-                                          await onRefresh?.();
-                                        } catch (err) {
-                                          notify(`Error al deshacer colocación: ${err.message}`, 'error');
-                                        }
-                                      }}
-                                      className="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold transition cursor-pointer"
-                                      title="Deshacer este movimiento de caravanas"
-                                    >
-                                      Deshacer
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteMovModal(m)}

@@ -31,8 +31,6 @@ import {
   Filter,
   ShieldCheck,
   FileSpreadsheet,
-  Undo2,
-  Redo2,
 } from 'lucide-react';
 import {
   generarReportePdfAuditoriaCaravanas,
@@ -85,64 +83,6 @@ export default function CaravanasPadronView({
   const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
   const [filterCajaId, setFilterCajaId] = useState(null);
   const [expandedSubCajasId, setExpandedSubCajasId] = useState(null);
-  const [undoStack, setUndoStack] = useState([]);
-  const [redoStack, setRedoStack] = useState([]);
-  const [undoBusy, setUndoBusy] = useState(false);
-
-  const pushUndoStep = (step) => {
-    setUndoStack((prev) => [step, ...prev].slice(0, 3));
-    setRedoStack([]);
-  };
-
-  const handleUndo = async () => {
-    if (undoStack.length === 0 || undoBusy) return;
-    const [step, ...rest] = undoStack;
-    setUndoBusy(true);
-    try {
-      if (Array.isArray(step.insertedIds) && step.insertedIds.length > 0) {
-        for (let i = 0; i < step.insertedIds.length; i += 100) {
-          await supabase.from('animales').delete().in('id', step.insertedIds.slice(i, i + 100));
-        }
-      }
-      if (Array.isArray(step.beforeRows) && step.beforeRows.length > 0) {
-        for (let i = 0; i < step.beforeRows.length; i += 100) {
-          await supabase.from('animales').upsert(step.beforeRows.slice(i, i + 100), { onConflict: 'caravana' });
-        }
-      }
-      if (step.movimientoId) {
-        await supabase.from('movimientos_hacienda').delete().eq('id', step.movimientoId);
-      }
-      setUndoStack(rest);
-      setRedoStack((prev) => [step, ...prev].slice(0, 3));
-      notify?.(`Deshecho: ${step.label}`, 'success');
-      await onRefresh?.();
-    } catch (err) {
-      notify?.(`Error al deshacer: ${err.message}`, 'error');
-    } finally {
-      setUndoBusy(false);
-    }
-  };
-
-  const handleRedo = async () => {
-    if (redoStack.length === 0 || undoBusy) return;
-    const [step, ...rest] = redoStack;
-    setUndoBusy(true);
-    try {
-      if (Array.isArray(step.afterRows) && step.afterRows.length > 0) {
-        for (let i = 0; i < step.afterRows.length; i += 100) {
-          await supabase.from('animales').upsert(step.afterRows.slice(i, i + 100), { onConflict: 'caravana' });
-        }
-      }
-      setRedoStack(rest);
-      setUndoStack((prev) => [step, ...prev].slice(0, 3));
-      notify?.(`Rehecho: ${step.label}`, 'success');
-      await onRefresh?.();
-    } catch (err) {
-      notify?.(`Error al rehacer: ${err.message}`, 'error');
-    } finally {
-      setUndoBusy(false);
-    }
-  };
 
   const buildSubCajasFisicas = (caja) => {
     const desdeStr = String(caja.desde || caja.rango_desde || '').trim();
@@ -1447,28 +1387,6 @@ export default function CaravanasPadronView({
               <span>🕒 Historial SENASA</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={undoStack.length === 0 || undoBusy}
-            title={undoStack.length > 0 ? `Deshacer: ${undoStack[0].label}` : 'Sin acciones para deshacer'}
-            className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Deshacer</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRedo}
-            disabled={redoStack.length === 0 || undoBusy}
-            title={redoStack.length > 0 ? `Rehacer: ${redoStack[0].label}` : 'Sin acciones para rehacer'}
-            className="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Rehacer</span>
-          </button>
 
           <button
             type="button"

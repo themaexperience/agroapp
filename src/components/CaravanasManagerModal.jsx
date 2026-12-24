@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase.js';
 import { confirmAction } from './ConfirmDialog.jsx';
+import { useActionHistory } from '../context/ActionHistoryContext.jsx';
 
 // ============================================================================
 // HELPERS DE DETECCIÓN Y NORMALIZACIÓN DE CARAVANAS
@@ -172,6 +173,7 @@ export default function CaravanasManagerModal({
   // Paso 2 — Acción / Destino seleccionado: 'alta_stock' | 'asignar_rodeo' | 'salida_baja'
   const [destino, setDestino] = useState(() => resolveInitialDestino(initialTab));
   const [saving, setSaving] = useState(false);
+  const { recordAction } = useActionHistory();
 
   // Datos para Destino A: Alta a Stock de Caravanas
   const [stockForm, setStockForm] = useState({
@@ -525,22 +527,44 @@ export default function CaravanasManagerModal({
           }
         }
 
-        // Registrar historial en movimientos_hacienda
+        // Registrar historial en movimientos_hacienda + ActionHistory global (CARAVANA_COLOCACION)
+        let movCreated = null;
         try {
-          await supabase.from('movimientos_hacienda').insert({
-            fecha: rodeoForm.fecha_colocacion || todayIso,
-            tipo_movimiento: 'Caravaneo / Asignación',
-            rodeo_id: rodeoObj.id,
-            rodeo_nombre: rodeoObj.nombre,
-            potrero_origen: null,
-            potrero_destino: Number.isNaN(potNum) ? null : potNum,
-            categoria_afectada: rodeoForm.categoria || 'Terneros',
-            cantidad_cabezas: records.length,
-            motivo_observaciones: `Asignación de ${records.length} caravanas SENASA (${detectedList.slice(0, 6).join(', ')}${detectedList.length > 6 ? '...' : ''}). ${rodeoForm.observaciones || ''}`.trim(),
-          });
+          const { data: movData } = await supabase
+            .from('movimientos_hacienda')
+            .insert({
+              fecha: rodeoForm.fecha_colocacion || todayIso,
+              tipo_movimiento: 'Caravaneo / Asignación',
+              rodeo_id: rodeoObj.id,
+              rodeo_nombre: rodeoObj.nombre,
+              potrero_origen: null,
+              potrero_destino: Number.isNaN(potNum) ? null : potNum,
+              categoria_afectada: rodeoForm.categoria || 'Terneros',
+              cantidad_cabezas: records.length,
+              motivo_observaciones: `Asignación de ${records.length} caravanas SENASA (${detectedList.slice(0, 6).join(', ')}${detectedList.length > 6 ? '...' : ''}). ${rodeoForm.observaciones || ''}`.trim(),
+            })
+            .select('*')
+            .single();
+          movCreated = movData || null;
         } catch (histErr) {
           console.warn('Historial caravaneo:', histErr);
         }
+
+        const beforeRowsSnap = detectedList
+          .map((code) => animalesByCode[code])
+          .filter(Boolean);
+        recordAction?.({
+          action_type: 'CARAVANA_COLOCACION',
+          label: `Colocación de ${records.length} caravanas en ${rodeoObj.nombre}`,
+          module: 'caravanas',
+          before_data: { rows: beforeRowsSnap },
+          after_data: {
+            rows: records,
+            inserted_codes: nuevas,
+            timeline_event: movCreated,
+          },
+          timeline_event_id: movCreated?.id || null,
+        });
 
         notify?.(
           `✓ ${records.length} caravanas asignadas al rodeo "${rodeoObj.nombre}" y registradas en historial.`,
