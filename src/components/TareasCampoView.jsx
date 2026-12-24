@@ -245,7 +245,8 @@ export default function TareasCampoView({
 
   const [form, setForm] = useState({
     titulo: '',
-    tipo_registro: 'Campo & Mantenimiento',
+    tipo_registro: 'Infraestructura & Mantenimiento',
+    es_obra: false,
     ambito_ejecucion: 'Empleados',
     duracion_estimada: '',
     categoria: 'Aguadas',
@@ -286,74 +287,16 @@ export default function TareasCampoView({
     return 'pendiente';
   };
 
-  // KPIs de Tareas
-  const stats = useMemo(() => {
-    const pendientes = tareas.filter((t) => getTareaEstado(t) === 'pendiente');
-    const enCurso = tareas.filter((t) => getTareaEstado(t) === 'en_curso');
-    const completadas = tareas.filter((t) => getTareaEstado(t) === 'completada');
-    const urgentes = tareas.filter(
-      (t) => getTareaEstado(t) !== 'completada' && (t.prioridad === 'Urgente' || t.prioridad === 'Alta')
-    );
-    const hoy = new Date().toISOString().slice(0, 10);
-    const vencidas = tareas.filter(
-      (t) => getTareaEstado(t) !== 'completada' && t.fecha_limite && t.fecha_limite <= hoy
-    );
+  // Helper: determina si una "Notas / General" es pasiva (sin fecha ni prioridad Alta/Urgente)
+  const isNotaPasiva = (t) => {
+    const meta = parseTareaMeta(t);
+    if (meta.tipo_registro !== 'Notas / General') return false;
+    const tienePrioridadAlta = t.prioridad === 'Urgente' || t.prioridad === 'Alta';
+    return !t.fecha_limite && !tienePrioridadAlta;
+  };
 
-    return {
-      pendientesCount: pendientes.length,
-      enCursoCount: enCurso.length,
-      completadasCount: completadas.length,
-      urgentesCount: urgentes.length,
-      vencidasCount: vencidas.length,
-      totalCount: tareas.length,
-    };
-  }, [tareas]);
-
-  // Conteos por Tipo de Registro (filtrados primero por el Estado activo para coincidir 100% con las tarjetas visibles)
-  const tipoCounts = useMemo(() => {
-    const porEstado = tareas.filter((t) => {
-      const est = getTareaEstado(t);
-      if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
-      if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
-      if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
-      return true;
-    });
-    const counts = { TODAS: porEstado.length };
-    TIPOS_REGISTRO_CUADERNO.forEach((tr) => {
-      counts[tr] = 0;
-    });
-    porEstado.forEach((t) => {
-      const { tipo_registro } = parseTareaMeta(t);
-      counts[tipo_registro] = (counts[tipo_registro] || 0) + 1;
-    });
-    return counts;
-  }, [tareas, filterEstado]);
-
-  // Conteos por Estado (calculados sobre la pestaña de Tipo activa)
-  const estadoCounts = useMemo(() => {
-    const porTipo = tareas.filter((t) => {
-      if (filterTipoRegistro === 'TODAS') return true;
-      return parseTareaMeta(t).tipo_registro === filterTipoRegistro;
-    });
-    let pendientes = 0;
-    let enCurso = 0;
-    let completadas = 0;
-    porTipo.forEach((t) => {
-      const est = getTareaEstado(t);
-      if (est === 'pendiente') pendientes++;
-      else if (est === 'en_curso') enCurso++;
-      else if (est === 'completada') completadas++;
-    });
-    return {
-      pendientes,
-      enCurso,
-      completadas,
-      total: porTipo.length,
-    };
-  }, [tareas, filterTipoRegistro]);
-
-  // Filtrado de Tareas
   // Unificar tareas_campo + eventos operativos legacy en eventos_sanitarios (sin duplicar)
+  // Única fuente de verdad para KPIs, pills de categoría, Matriz Eisenhower y listado
   const tareasUnificadas = useMemo(() => {
     const existingKeys = new Set(
       (tareas || []).map(
@@ -384,13 +327,13 @@ export default function TareasCampoView({
           _source: 'sanidad_legacy',
           _legacyId: ev.id,
           titulo,
-          categoria: isGestion ? 'Gestión & Decisiones' : 'Campo & Mantenimiento',
+          categoria: isGestion ? 'Gestión & Decisiones' : 'Infraestructura & Mantenimiento',
           fecha_limite: fechaLim,
           responsable: ev.rodeo_aplicado || 'Admin',
           prioridad: 'Media',
           completada: Boolean(ev.realizado),
           estado: ev.realizado ? 'completada' : 'pendiente',
-          observaciones: `[Tipo: ${isGestion ? 'Gestión & Decisiones' : 'Campo & Mantenimiento'}]${ev.observaciones ? ` ${ev.observaciones}` : ''}`,
+          observaciones: `[TIPO:${isGestion ? 'Gestión & Decisiones' : 'Infraestructura & Mantenimiento'}]${ev.observaciones ? ` ${ev.observaciones}` : ''}`,
         };
       })
       .filter(Boolean);
@@ -398,12 +341,84 @@ export default function TareasCampoView({
     return [...(tareas || []), ...legacyOps];
   }, [tareas, eventosSanitarios]);
 
+  // KPIs de Tareas (misma fuente de verdad que el listado)
+  const stats = useMemo(() => {
+    const pendientes = tareasUnificadas.filter((t) => getTareaEstado(t) === 'pendiente');
+    const enCurso = tareasUnificadas.filter(
+      (t) => getTareaEstado(t) === 'en_curso' || (getTareaEstado(t) !== 'completada' && parseTareaMeta(t).es_obra)
+    );
+    const completadas = tareasUnificadas.filter((t) => getTareaEstado(t) === 'completada');
+    const hoy = new Date().toISOString().slice(0, 10);
+    const urgentes = tareasUnificadas.filter(
+      (t) =>
+        getTareaEstado(t) !== 'completada' &&
+        !isNotaPasiva(t) &&
+        (t.prioridad === 'Urgente' || t.prioridad === 'Alta' || (t.fecha_limite && t.fecha_limite <= hoy))
+    );
+    const vencidas = tareasUnificadas.filter(
+      (t) => getTareaEstado(t) !== 'completada' && !isNotaPasiva(t) && t.fecha_limite && t.fecha_limite <= hoy
+    );
+
+    return {
+      pendientesCount: pendientes.length,
+      enCursoCount: enCurso.length,
+      completadasCount: completadas.length,
+      urgentesCount: urgentes.length,
+      vencidasCount: vencidas.length,
+      totalCount: tareasUnificadas.length,
+    };
+  }, [tareasUnificadas]);
+
+  // Conteos por Tipo de Registro (filtrados por el mismo Estado activo que tareasFiltradas)
+  const tipoCounts = useMemo(() => {
+    const porEstado = tareasUnificadas.filter((t) => {
+      const est = getTareaEstado(t);
+      if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
+      if (filterEstado === 'ACTIVAS' && est === 'completada') return false;
+      if (filterEstado === 'EN_CURSO' && !(est === 'en_curso' || (est !== 'completada' && parseTareaMeta(t).es_obra))) return false;
+      if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
+      return true;
+    });
+    const counts = { TODAS: porEstado.length };
+    TIPOS_REGISTRO_CUADERNO.forEach((tr) => {
+      counts[tr] = 0;
+    });
+    porEstado.forEach((t) => {
+      const { tipo_registro } = parseTareaMeta(t);
+      counts[tipo_registro] = (counts[tipo_registro] || 0) + 1;
+    });
+    return counts;
+  }, [tareasUnificadas, filterEstado]);
+
+  // Conteos por Estado (calculados sobre la pestaña de Tipo activa)
+  const estadoCounts = useMemo(() => {
+    const porTipo = tareasUnificadas.filter((t) => {
+      if (filterTipoRegistro === 'TODAS') return true;
+      return parseTareaMeta(t).tipo_registro === filterTipoRegistro;
+    });
+    let pendientes = 0;
+    let enCurso = 0;
+    let completadas = 0;
+    porTipo.forEach((t) => {
+      const est = getTareaEstado(t);
+      if (est === 'pendiente') pendientes++;
+      if (est === 'en_curso' || (est !== 'completada' && parseTareaMeta(t).es_obra)) enCurso++;
+      if (est === 'completada') completadas++;
+    });
+    return {
+      pendientes,
+      enCurso,
+      completadas,
+      total: porTipo.length,
+    };
+  }, [tareasUnificadas, filterTipoRegistro]);
+
   const tareasFiltradas = useMemo(() => {
     return tareasUnificadas.filter((t) => {
       const est = getTareaEstado(t);
       if (filterEstado === 'PENDIENTES' && est !== 'pendiente') return false;
       if (filterEstado === 'ACTIVAS' && est === 'completada') return false;
-      if (filterEstado === 'EN_CURSO' && est !== 'en_curso') return false;
+      if (filterEstado === 'EN_CURSO' && !(est === 'en_curso' || (est !== 'completada' && parseTareaMeta(t).es_obra))) return false;
       if (filterEstado === 'COMPLETADAS' && est !== 'completada') return false;
       if (filterTipoRegistro !== 'TODAS') {
         const { tipo_registro } = parseTareaMeta(t);
@@ -411,6 +426,7 @@ export default function TareasCampoView({
       }
       if (filterCategoria !== 'TODAS' && t.categoria !== filterCategoria) return false;
       if (filterPrioridad === 'URGENTE_O_ALTA') {
+        if (isNotaPasiva(t)) return false;
         const hoyCheck = new Date().toISOString().slice(0, 10);
         const esUrgenteOAlta = t.prioridad === 'Urgente' || t.prioridad === 'Alta';
         const esVencida = Boolean(t.fecha_limite && t.fecha_limite <= hoyCheck);
@@ -473,7 +489,7 @@ export default function TareasCampoView({
       hacer_ya: {
         prioridad: 'Urgente',
         ambito_ejecucion: 'Administración',
-        tipo_registro: 'Campo & Mantenimiento',
+        tipo_registro: 'Infraestructura & Mantenimiento',
       },
       planificar: {
         prioridad: 'Alta',
@@ -483,12 +499,12 @@ export default function TareasCampoView({
       cuadrilla: {
         prioridad: 'Media',
         ambito_ejecucion: 'Empleados',
-        tipo_registro: 'Campo & Mantenimiento',
+        tipo_registro: 'Infraestructura & Mantenimiento',
       },
       radar: {
         prioridad: 'Baja',
         ambito_ejecucion: 'Administración',
-        tipo_registro: 'Consultas & Notas',
+        tipo_registro: 'Notas / General',
       },
     };
     const preset = presetMap[cuadranteId] || presetMap.cuadrilla;
@@ -511,10 +527,11 @@ export default function TareasCampoView({
     }, 100);
   }
 
-  // Matriz Eisenhower 2x2 sobre pendientes activos (filtrados por tipo si aplica)
+  // Matriz Eisenhower 2x2 sobre pendientes activos (filtrados por tipo si aplica; excluye Notas / General pasivas)
   const eisenhowerQuadrants = useMemo(() => {
-    const activos = tareas.filter((t) => {
+    const activos = tareasUnificadas.filter((t) => {
       if (getTareaEstado(t) === 'completada') return false;
+      if (isNotaPasiva(t)) return false;
       if (filterTipoRegistro !== 'TODAS') {
         if (parseTareaMeta(t).tipo_registro !== filterTipoRegistro) return false;
       }
@@ -557,7 +574,8 @@ export default function TareasCampoView({
         planificar.push(t);
       } else if (
         esPersonalCampo ||
-        meta.tipo_registro === 'Campo & Mantenimiento'
+        meta.tipo_registro === 'Infraestructura & Mantenimiento' ||
+        meta.tipo_registro === 'Hacienda & Sanidad'
       ) {
         cuadrilla.push(t);
       } else {
@@ -572,7 +590,7 @@ export default function TareasCampoView({
       q4: radar,
       total: activos.length,
     };
-  }, [tareas, filterTipoRegistro, cuadranteOverrides]);
+  }, [tareasUnificadas, filterTipoRegistro, cuadranteOverrides]);
 
   function getEisenhowerCountdown(fechaLimite, refDateIso = null) {
     if (!fechaLimite) return null;
@@ -776,9 +794,9 @@ export default function TareasCampoView({
 
   // Exportar Lista de Compras en PDF imprimible con casillas [ ]
   async function handleExportarListaComprasPDF() {
-    const compras = tareas.filter((t) => {
+    const compras = tareasUnificadas.filter((t) => {
       const { tipo_registro } = parseTareaMeta(t);
-      return tipo_registro === 'Lista de Compras' && getTareaEstado(t) !== 'completada';
+      return tipo_registro === 'Compras' && getTareaEstado(t) !== 'completada';
     });
     if (compras.length === 0) {
       notify?.('No hay ítems pendientes en Lista de Compras para imprimir.', 'info');
@@ -868,18 +886,22 @@ export default function TareasCampoView({
     }
     setSaving(true);
     try {
+      const tipoFinal = form.tipo_registro || 'Infraestructura & Mantenimiento';
       const obsCodificadas = encodeTareaObservaciones(form.observaciones, {
-        tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
+        tipo_registro: tipoFinal,
+        es_obra: tipoFinal === 'Infraestructura & Mantenimiento' && Boolean(form.es_obra),
         agendar_calendario: Boolean(form.agendar_calendario),
-        plazo_compra: form.tipo_registro === 'Lista de Compras' ? form.plazo_compra : '',
+        plazo_compra: tipoFinal === 'Compras' ? form.plazo_compra : '',
         ambito_ejecucion: form.ambito_ejecucion || 'Empleados',
         duracion_estimada: form.duracion_estimada || '',
       });
       const payload = {
         titulo: form.titulo.trim(),
         categoria:
-          form.tipo_registro === 'Lista de Compras'
-            ? 'General'
+          tipoFinal === 'Compras'
+            ? 'Compras'
+            : tipoFinal === 'Hacienda & Sanidad'
+            ? 'Sanidad'
             : form.categoria,
         potrero_numero:
           potrerosMulti.length > 0
@@ -889,7 +911,7 @@ export default function TareasCampoView({
             : null,
         infraestructura_nombre:
           form.infraestructura_nombre.trim() || trazaVinculada || null,
-        prioridad: form.prioridad,
+        prioridad: tipoFinal === 'Notas / General' ? (form.prioridad || null) : (form.prioridad || 'Media'),
         fecha_limite: form.fecha_limite || null,
         responsable: form.responsable.trim() || null,
         observaciones:
@@ -930,19 +952,20 @@ export default function TareasCampoView({
       setTrazaVinculada('');
       setForm({
         titulo: '',
-        tipo_registro: form.tipo_registro || 'Campo & Mantenimiento',
+        tipo_registro: form.tipo_registro || 'Infraestructura & Mantenimiento',
+        es_obra: false,
         ambito_ejecucion: form.ambito_ejecucion || 'Empleados',
         duracion_estimada: '',
         categoria: 'Aguadas',
         potrero_numero: '',
         infraestructura_nombre: '',
-        prioridad: 'Media',
+        prioridad: form.tipo_registro === 'Notas / General' ? '' : 'Media',
         fecha_limite: '',
         plazo_compra: '',
         responsable: '',
         observaciones: '',
         agendar_calendario:
-          form.tipo_registro !== 'Lista de Compras' && form.tipo_registro !== 'Consultas & Notas',
+          form.tipo_registro !== 'Compras' && form.tipo_registro !== 'Notas / General',
       });
       setShowNewForm(false);
       await onRefresh?.();
@@ -951,6 +974,39 @@ export default function TareasCampoView({
       notify?.(`Error al crear la tarea: ${err.message}`, 'error');
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Acción rápida: convertir una "Notas / General" en tarea de otra categoría conservando todos sus datos
+  async function handleConvertirNotaATarea(tarea, nuevoTipo) {
+    if (!tarea || !nuevoTipo || tarea._source === 'sanidad_legacy') return;
+    try {
+      const meta = parseTareaMeta(tarea);
+      const vetMatch = String(tarea.observaciones || '').match(/\[VET_ID:[^\]]+\]/i);
+      const baseObs = vetMatch ? `${vetMatch[0]} ${meta.observacionesLimpias}`.trim() : meta.observacionesLimpias;
+      const obsNueva = encodeTareaObservaciones(baseObs, {
+        tipo_registro: nuevoTipo,
+        es_obra: meta.es_obra,
+        agendar_calendario: nuevoTipo !== 'Compras' && nuevoTipo !== 'Notas / General',
+        plazo_compra: meta.plazo_compra,
+        ambito_ejecucion:
+          nuevoTipo === 'Hacienda & Sanidad' || nuevoTipo === 'Infraestructura & Mantenimiento'
+            ? 'Empleados'
+            : 'Administración',
+        duracion_estimada: meta.duracion_estimada,
+      });
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update({
+          observaciones: obsNueva,
+          prioridad: tarea.prioridad || 'Media',
+        })
+        .eq('id', tarea.id);
+      if (error) throw error;
+      notify?.(`Nota convertida a "${nuevoTipo}".`, 'success');
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error al convertir nota: ${err.message}`, 'error');
     }
   }
 
@@ -1263,7 +1319,12 @@ ${texto}`,
             checked: !yaCreada,
             yaCreada,
             titulo: tit || 'Tarea operativa',
-            destino: t.kind === 'compra' ? 'Lista de Compras' : t.kind === 'recordatorio' ? 'Sanidad' : 'Tarea de Campo',
+            destino:
+              t.kind === 'compra'
+                ? 'Compras'
+                : t.kind === 'recordatorio'
+                ? 'Notas / General'
+                : 'Hacienda & Sanidad',
             rodeo_or_lot: t.rodeo_or_lot || vetItem.rodeo_nombre || '',
             categoria: t.category || t.categoria || (t.kind === 'compra' ? 'Compras' : 'Sanidad'),
             prioridad: t.priority === 'Alta' || t.prioridad === 'Alta' ? 'Alta' : 'Normal',
@@ -1292,15 +1353,25 @@ ${texto}`,
       const vetItem = vetIaTasksModal.vetItem;
       const tag = `[VET_ID:${vetItem.id}]`;
       for (const tk of aprobadas) {
+        const destinoFinal = tk.destino || 'Hacienda & Sanidad';
+        const obsBase = `${tag} Derivada de indicación veterinaria (${vetItem.rodeo_nombre || 'General'} · ${formatFechaAR(vetItem.fecha)})`;
+        const obsConMeta = encodeTareaObservaciones(obsBase, {
+          tipo_registro: destinoFinal,
+          agendar_calendario: destinoFinal !== 'Compras' && destinoFinal !== 'Notas / General',
+          ambito_ejecucion:
+            destinoFinal === 'Hacienda & Sanidad' || destinoFinal === 'Infraestructura & Mantenimiento'
+              ? 'Empleados'
+              : 'Administración',
+        });
         const payload = {
           titulo: tk.titulo.trim(),
-          categoria: tk.categoria || 'Sanidad',
+          categoria: destinoFinal === 'Compras' ? 'Compras' : tk.categoria || 'Sanidad',
           prioridad: tk.prioridad || 'Normal',
           estado: 'pendiente',
           completada: false,
           fecha_limite: tk.fecha_limite || null,
           potrero_numero: tk.potrero_numero ? parseInt(tk.potrero_numero, 10) : null,
-          observaciones: `${tag} Derivada de indicación veterinaria (${vetItem.rodeo_nombre || 'General'} · ${formatFechaAR(vetItem.fecha)})`,
+          observaciones: obsConMeta,
         };
         const { error } = await supabase.from('tareas_campo').insert(payload);
         if (error) throw error;
@@ -2529,7 +2600,7 @@ ${texto}`,
             </div>
 
             <form onSubmit={handleAddTarea} className="space-y-4">
-              {/* Selector de Tipo de Registro (4 categorías claras) */}
+              {/* Selector de Tipo de Registro (5 categorías claras) */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-600 mr-1">
                   Tipo de Registro:
@@ -2537,13 +2608,15 @@ ${texto}`,
                 {TIPOS_REGISTRO_CUADERNO.map((tipoOpt) => {
                   const active = form.tipo_registro === tipoOpt;
                   const iconTxt =
-                    tipoOpt === 'Campo & Mantenimiento'
+                    tipoOpt === 'Hacienda & Sanidad'
+                      ? '🐄'
+                      : tipoOpt === 'Infraestructura & Mantenimiento'
                       ? '🔧'
-                      : tipoOpt === 'Lista de Compras'
+                      : tipoOpt === 'Compras'
                       ? '🛒'
                       : tipoOpt === 'Gestión & Decisiones'
                       ? '📋'
-                      : '💬';
+                      : '📝';
                   return (
                     <button
                       key={tipoOpt}
@@ -2552,10 +2625,14 @@ ${texto}`,
                         setForm((prev) => ({
                           ...prev,
                           tipo_registro: tipoOpt,
+                          es_obra: tipoOpt === 'Infraestructura & Mantenimiento' ? prev.es_obra : false,
+                          prioridad: tipoOpt === 'Notas / General' ? '' : prev.prioridad || 'Media',
                           ambito_ejecucion:
-                            tipoOpt === 'Campo & Mantenimiento' ? 'Empleados' : 'Administración',
+                            tipoOpt === 'Hacienda & Sanidad' || tipoOpt === 'Infraestructura & Mantenimiento'
+                              ? 'Empleados'
+                              : 'Administración',
                           agendar_calendario:
-                            tipoOpt !== 'Lista de Compras' && tipoOpt !== 'Consultas & Notas',
+                            tipoOpt !== 'Compras' && tipoOpt !== 'Notas / General',
                         }))
                       }
                       className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
@@ -2569,6 +2646,18 @@ ${texto}`,
                   );
                 })}
               </div>
+
+              {form.tipo_registro === 'Infraestructura & Mantenimiento' && (
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-sky-900 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.es_obra)}
+                    onChange={(e) => setForm((prev) => ({ ...prev, es_obra: e.target.checked }))}
+                    className="w-3.5 h-3.5 rounded border-sky-400 text-sky-700"
+                  />
+                  <span>🏗️ Es obra / proyecto multi-día</span>
+                </label>
+              )}
 
               {/* Selector Segmentado: Administración / Propia vs. Empleados / Campo + Duración Estimada */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -2617,7 +2706,7 @@ ${texto}`,
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-4">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    {form.tipo_registro === 'Lista de Compras'
+                    {form.tipo_registro === 'Compras'
                       ? 'Ítem / Cantidad a Comprar *'
                       : 'Título del Registro *'}
                   </label>
@@ -2626,7 +2715,7 @@ ${texto}`,
                     type="text"
                     required
                     placeholder={
-                      form.tipo_registro === 'Lista de Compras'
+                      form.tipo_registro === 'Compras'
                         ? 'Ej: 4 rollos alambre 17/15 + 2 bolsas sal mineral...'
                         : 'Ej: Revisar flotante bebida o tensar alambre...'
                     }
@@ -2894,13 +2983,16 @@ ${texto}`,
 
                 <div className="lg:col-span-2">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Prioridad *
+                    {form.tipo_registro === 'Notas / General' ? 'Prioridad (opcional)' : 'Prioridad *'}
                   </label>
                   <select
                     value={form.prioridad}
                     onChange={(e) => setForm({ ...form, prioridad: e.target.value })}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
                   >
+                    {form.tipo_registro === 'Notas / General' && (
+                      <option value="">Sin prioridad</option>
+                    )}
                     {PRIORIDADES_TAREA.map((pr) => (
                       <option key={pr} value={pr}>
                         {pr}
@@ -2934,7 +3026,7 @@ ${texto}`,
                   />
                 </div>
 
-                {form.tipo_registro === 'Lista de Compras' && (
+                {form.tipo_registro === 'Compras' && (
                   <div className="lg:col-span-3">
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
                       Plazo / Horizonte de Compra
@@ -2949,16 +3041,16 @@ ${texto}`,
                   </div>
                 )}
 
-                <div className={form.tipo_registro === 'Lista de Compras' ? 'lg:col-span-9' : 'lg:col-span-6'}>
+                <div className={form.tipo_registro === 'Compras' ? 'lg:col-span-9' : 'lg:col-span-6'}>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    {form.tipo_registro === 'Lista de Compras'
+                    {form.tipo_registro === 'Compras'
                       ? 'Indicaciones Técnicas / Proveedor sugerido'
                       : 'Instrucciones / Observaciones'}
                   </label>
                   <input
                     type="text"
                     placeholder={
-                      form.tipo_registro === 'Lista de Compras'
+                      form.tipo_registro === 'Compras'
                         ? 'Marca, medida, proveedor o especificación técnica...'
                         : 'Herramientas necesarias, detalles de acceso, etc.'
                     }
@@ -3038,21 +3130,20 @@ ${texto}`,
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {filterTipoRegistro === 'Lista de Compras' && (
+                {filterTipoRegistro === 'Compras' && (
                   <button
                     type="button"
                     onClick={handleExportarListaComprasPDF}
                     className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                   >
                     <FileDown className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Descargar PDF Lista de Compras</span>
+                    <span>Descargar PDF Compras</span>
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => {
-                    setFilterTipoRegistro('Campo & Mantenimiento');
                     setShowHojaPdfModal(true);
                   }}
                   className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
@@ -3460,20 +3551,24 @@ ${texto}`,
                 const isHistoryExpanded = Boolean(expandedAvances[t.id]);
 
                 const leftListBorder =
-                  metaTarea.tipo_registro === 'Lista de Compras'
+                  metaTarea.tipo_registro === 'Hacienda & Sanidad'
+                    ? 'border-l-rose-600'
+                    : metaTarea.tipo_registro === 'Compras'
                     ? 'border-l-blue-600'
                     : metaTarea.tipo_registro === 'Gestión & Decisiones'
                     ? 'border-l-violet-600'
-                    : metaTarea.tipo_registro === 'Consultas & Notas'
-                    ? 'border-l-amber-600'
+                    : metaTarea.tipo_registro === 'Notas / General'
+                    ? 'border-l-amber-500'
                     : 'border-l-emerald-600';
 
                 const rubroSoftCls =
-                  metaTarea.tipo_registro === 'Lista de Compras'
+                  metaTarea.tipo_registro === 'Hacienda & Sanidad'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : metaTarea.tipo_registro === 'Compras'
                     ? 'bg-blue-50 text-blue-800 border-blue-200'
                     : metaTarea.tipo_registro === 'Gestión & Decisiones'
                     ? 'bg-violet-50 text-violet-800 border-violet-200'
-                    : metaTarea.tipo_registro === 'Consultas & Notas'
+                    : metaTarea.tipo_registro === 'Notas / General'
                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                     : 'bg-emerald-50 text-emerald-800 border-emerald-200';
 
@@ -3519,10 +3614,33 @@ ${texto}`,
                             <span className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${rubroSoftCls}`}>
                               {metaTarea.tipo_registro}
                             </span>
+                            {metaTarea.es_obra && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-900 border border-sky-200">
+                                Obra
+                              </span>
+                            )}
                             {isEnCurso && (
                               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200">
                                 En Curso
                               </span>
+                            )}
+                            {metaTarea.tipo_registro === 'Notas / General' && !isCompletada && t._source !== 'sanidad_legacy' && (
+                              <select
+                                value=""
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  e.stopPropagation();
+                                  if (e.target.value) handleConvertirNotaATarea(t, e.target.value);
+                                }}
+                                className="px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-white text-slate-700 border border-slate-300 hover:border-emerald-500 cursor-pointer"
+                                title="Convertir esta nota en una tarea operativa"
+                              >
+                                <option value="">Convertir en tarea…</option>
+                                <option value="Hacienda & Sanidad">→ Hacienda & Sanidad</option>
+                                <option value="Infraestructura & Mantenimiento">→ Infraestructura & Mantenimiento</option>
+                                <option value="Compras">→ Compras</option>
+                                <option value="Gestión & Decisiones">→ Gestión & Decisiones</option>
+                              </select>
                             )}
                           </div>
 
@@ -4315,6 +4433,9 @@ ${texto}`,
                                 />
                                 <span className={done ? 'line-through text-slate-400' : 'font-semibold text-slate-800'}>
                                   {tk.titulo}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold shrink-0">
+                                  {parseTareaMeta(tk).tipo_registro}
                                 </span>
                                 {tk.fecha_limite && (
                                   <span className="ml-auto text-[10px] text-slate-500 tabular-nums">
@@ -5452,7 +5573,9 @@ ${texto}`,
       {/* MODAL DE FILTRADO PREVIO: PREPARAR HOJA DE TRABAJO PDF (ECO-IMPRESIÓN) */}
       <HojaTareasPdfModal
         open={showHojaPdfModal}
-        tareas={tareas}
+        tareas={tareas.filter(
+          (t) => parseTareaMeta(t).tipo_registro !== 'Notas / General' || Boolean(String(t.responsable || '').trim())
+        )}
         fechaOperacion={fechaOperacion}
         onClose={() => setShowHojaPdfModal(false)}
         notify={notify}
@@ -5820,7 +5943,7 @@ ${texto}`,
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pl-6">
                     <select
-                      value={tk.destino || 'Tarea de Campo'}
+                      value={tk.destino || 'Hacienda & Sanidad'}
                       onChange={(e) => {
                         const next = vetIaTasksModal.tasks.map((x, i) =>
                           i === idx ? { ...x, destino: e.target.value } : x
@@ -5829,9 +5952,10 @@ ${texto}`,
                       }}
                       className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
                     >
-                      <option value="Tarea de Campo">Tarea de Campo</option>
-                      <option value="Lista de Compras">Lista de Compras</option>
-                      <option value="Sanidad">Sanidad</option>
+                      <option value="Hacienda & Sanidad">Hacienda & Sanidad</option>
+                      <option value="Compras">Compras</option>
+                      <option value="Infraestructura & Mantenimiento">Infraestructura & Mantenimiento</option>
+                      <option value="Notas / General">Notas / General</option>
                     </select>
                     <input
                       type="text"
@@ -5887,7 +6011,7 @@ ${texto}`,
                         checked: true,
                         yaCreada: false,
                         titulo: '',
-                        destino: 'Tarea de Campo',
+                        destino: 'Hacienda & Sanidad',
                         rodeo_or_lot: vetIaTasksModal.vetItem?.rodeo_nombre || '',
                         categoria: 'Sanidad',
                         prioridad: 'Normal',

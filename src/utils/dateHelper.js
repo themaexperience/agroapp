@@ -389,11 +389,11 @@ export function confirmarEscrituraEjercicioCerrado(fechaIso, campanaActiva = nul
 }
 
 export const TIPOS_REGISTRO_CUADERNO = [
-  'Campo & Mantenimiento',
-  'Obra / Proyecto',
-  'Lista de Compras',
+  'Hacienda & Sanidad',
+  'Infraestructura & Mantenimiento',
+  'Compras',
   'Gestión & Decisiones',
-  'Consultas & Notas',
+  'Notas / General',
 ];
 
 export const AMBITOS_TAREA = ['Administración', 'Empleados'];
@@ -435,16 +435,52 @@ export function parseTareaMeta(tarea) {
   const plazoMatch = obsRaw.match(/\[PLAZO:([^\]]+)\]/i);
   const ambitoMatch = obsRaw.match(/\[AMBITO:([^\]]+)\]/i);
   const durMatch = obsRaw.match(/\[DUR:([^\]]+)\]/i);
+  const obraMatch = obsRaw.match(/\[OBRA:(SI|NO)\]/i);
 
-  let tipo_registro = tipoMatch ? tipoMatch[1].trim() : null;
+  const rawTipo = tipoMatch ? tipoMatch[1].trim() : '';
+  const catLower = String(tarea?.categoria || '').toLowerCase();
+  const titLower = String(tarea?.titulo || '').toLowerCase();
+  const isVetOrHacienda =
+    Boolean(tarea?.vet_record_id) ||
+    /\[VET_ID:/i.test(obsRaw) ||
+    /sanidad|vacun|rodeo|hacienda|tacto|ecograf|caravan|toro|terner|vaca|vaquill|veterin|ivermect|entore|parici|manga|destete/i.test(
+      `${catLower} ${titLower}`
+    );
+
+  let es_obra = obraMatch ? obraMatch[1].toUpperCase() === 'SI' : Boolean(tarea?.es_obra);
+  let tipo_registro = null;
+
+  if (rawTipo) {
+    const rl = rawTipo.toLowerCase();
+    if (rl === 'hacienda & sanidad') tipo_registro = 'Hacienda & Sanidad';
+    else if (rl === 'infraestructura & mantenimiento') tipo_registro = 'Infraestructura & Mantenimiento';
+    else if (rl === 'compras' || rl === 'lista de compras') tipo_registro = 'Compras';
+    else if (rl === 'gestión & decisiones' || rl === 'gestion & decisiones') tipo_registro = 'Gestión & Decisiones';
+    else if (rl === 'notas / general' || rl === 'consultas & notas') tipo_registro = 'Notas / General';
+    else if (rl === 'obra / proyecto' || rl.includes('obra')) {
+      tipo_registro = 'Infraestructura & Mantenimiento';
+      if (!obraMatch) es_obra = true;
+    } else if (rl === 'sanidad') {
+      tipo_registro = 'Hacienda & Sanidad';
+    } else if (rl === 'campo & mantenimiento' || rl === 'tarea de campo') {
+      tipo_registro = isVetOrHacienda ? 'Hacienda & Sanidad' : 'Infraestructura & Mantenimiento';
+    }
+  }
+
   if (!tipo_registro) {
-    const cat = String(tarea?.categoria || '').toLowerCase();
-    if (cat.includes('compra')) tipo_registro = 'Lista de Compras';
-    else if (cat.includes('gesti') || cat.includes('decisi') || cat.includes('admin') || cat.includes('finanz'))
+    if (catLower.includes('compra')) tipo_registro = 'Compras';
+    else if (catLower.includes('gesti') || catLower.includes('decisi') || catLower.includes('admin') || catLower.includes('finanz'))
       tipo_registro = 'Gestión & Decisiones';
-    else if (cat.includes('consulta') || cat.includes('nota') || cat.includes('recordat'))
-      tipo_registro = 'Consultas & Notas';
-    else tipo_registro = 'Campo & Mantenimiento';
+    else if (catLower.includes('consulta') || catLower.includes('nota') || catLower.includes('recordat'))
+      tipo_registro = 'Notas / General';
+    else if (catLower.includes('obra') || catLower.includes('proyecto')) {
+      tipo_registro = 'Infraestructura & Mantenimiento';
+      if (!obraMatch) es_obra = true;
+    } else if (isVetOrHacienda) {
+      tipo_registro = 'Hacienda & Sanidad';
+    } else {
+      tipo_registro = 'Infraestructura & Mantenimiento';
+    }
   }
 
   let agendar_calendario;
@@ -452,13 +488,15 @@ export function parseTareaMeta(tarea) {
     agendar_calendario = calMatch[1].toUpperCase() === 'SI';
   } else {
     agendar_calendario =
-      tipo_registro !== 'Lista de Compras' && tipo_registro !== 'Consultas & Notas';
+      tipo_registro !== 'Compras' && tipo_registro !== 'Notas / General';
   }
 
   let ambito_ejecucion = ambitoMatch ? ambitoMatch[1].trim() : null;
   if (!ambito_ejecucion) {
     ambito_ejecucion =
-      tipo_registro === 'Campo & Mantenimiento' ? 'Empleados' : 'Administración';
+      tipo_registro === 'Hacienda & Sanidad' || tipo_registro === 'Infraestructura & Mantenimiento'
+        ? 'Empleados'
+        : 'Administración';
   }
 
   const duracion_estimada = durMatch ? durMatch[1].trim() : '';
@@ -467,6 +505,7 @@ export function parseTareaMeta(tarea) {
 
   return {
     tipo_registro,
+    es_obra,
     agendar_calendario,
     plazo_compra,
     ambito_ejecucion,
@@ -481,7 +520,8 @@ export function parseTareaMeta(tarea) {
 export function encodeTareaObservaciones(
   observacionesLimpias = '',
   {
-    tipo_registro = 'Campo & Mantenimiento',
+    tipo_registro = 'Infraestructura & Mantenimiento',
+    es_obra = false,
     agendar_calendario = true,
     plazo_compra = '',
     ambito_ejecucion = 'Empleados',
@@ -493,6 +533,9 @@ export function encodeTareaObservaciones(
     `[CAL:${agendar_calendario ? 'SI' : 'NO'}]`,
     `[AMBITO:${ambito_ejecucion || 'Empleados'}]`,
   ];
+  if (es_obra) {
+    tags.push('[OBRA:SI]');
+  }
   if (duracion_estimada && String(duracion_estimada).trim()) {
     tags.push(`[DUR:${String(duracion_estimada).trim()}]`);
   }
@@ -505,6 +548,7 @@ export function encodeTareaObservaciones(
     .replace(/\[PLAZO:[^\]]+\]/gi, '')
     .replace(/\[AMBITO:[^\]]+\]/gi, '')
     .replace(/\[DUR:[^\]]+\]/gi, '')
+    .replace(/\[OBRA:(?:SI|NO)\]/gi, '')
     .trim();
   return [clean, tags.join(' ')].filter(Boolean).join(' ').trim();
 }
