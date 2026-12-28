@@ -2,6 +2,18 @@
 // Utilidades puras para el Módulo de Caravanas (Cajas 25/50, Padrón General y Bajas SENASA)
 
 /**
+ * Normaliza un código SENASA limpiando espacios/guiones y rellenando con ceros iniciales a 15 dígitos
+ * cuando es numérico de hasta 15 dígitos (ej. 32010011002401 -> 032010011002401).
+ */
+export function normalizeCaravana(raw) {
+  if (raw === null || raw === undefined) return '';
+  let c = String(raw).trim().toUpperCase().replace(/[\s-]+/g, '');
+  if (!c) return '';
+  if (/^\d{1,15}$/.test(c)) c = c.padStart(15, '0');
+  return c;
+}
+
+/**
  * Separa un código de caravana en prefijo no numérico y sufijo numérico (usando BigInt para soportar 15+ dígitos SENASA sin pérdida de precisión).
  * Ejemplos:
  *  - "0001"             -> { prefix: "", numStr: "0001", num: 1n, padLen: 4 }
