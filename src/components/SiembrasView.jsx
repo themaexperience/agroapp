@@ -382,6 +382,8 @@ export default function SiembrasView({
   }, [campanaGlobal]);
   const [estadoFilter, setEstadoFilter] = useState('TODOS');
   const [subVistaSiembras, setSubVistaSiembras] = useState('activas'); // 'activas' | 'planificacion'
+  const [planFilterTipo, setPlanFilterTipo] = useState('TODAS');
+  const [planCollapsedMonths, setPlanCollapsedMonths] = useState({});
   const [superficieTrabajableHa, setSuperficieTrabajableHa] = useState(() => {
     try {
       const saved = Number(localStorage.getItem('sanjose_superficie_trabajable_ha'));
@@ -746,7 +748,6 @@ export default function SiembrasView({
       const labelLotes =
         meta.lotes_asignados.length > 1
           ? `${meta.lotes_asignados.length} potreros (${meta.lotes_asignados
-              .slice(0, 2)
               .map((l) => `P#${l.potrero_numero}`)
               .join(', ')})`
           : meta.lotes_asignados[0]?.potrero_nombre ||
@@ -2784,7 +2785,7 @@ export default function SiembrasView({
           )}
         </div>
 
-        {/* 4. LISTADO PRINCIPAL DE SIEMBRAS (Clic en tarjeta abre Ficha de Siembra) */}
+        {/* 4. LISTADO PRINCIPAL DE SIEMBRAS (Cronograma por Mes en Planificadas, tarjetas en el resto) */}
         {siembrasFiltradas.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3 shadow-sm">
             <Sprout className="w-10 h-10 text-emerald-300 mx-auto" />
@@ -2795,7 +2796,449 @@ export default function SiembrasView({
               Cargá una nueva siembra o ajustá los filtros de campaña y estado.
             </p>
           </div>
-        ) : (
+        ) : subVistaSiembras === 'planificacion' ? (() => {
+          const MESES_CORTO_P = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+          const MESES_LARGOS_P = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+          const fmtHa = (v) => Number(v || 0).toLocaleString('es-AR', { maximumFractionDigits: 1 });
+          const hoyYm = todayIso.slice(0, 7);
+          const hoyMesIdx = parseInt(todayIso.slice(5, 7), 10) - 1;
+          const hoyAnio = todayIso.slice(0, 4);
+          const hoyMesLabel = `${MESES_LARGOS_P[hoyMesIdx] || ''} ${hoyAnio}`.trim();
+
+          const planAllRaw = siembrasFiltradas
+            .filter((s) => normalizarEstadoSiembra(s.estado) === 'Planificada')
+            .map((s) => {
+              const multiMeta = parseMultiPotreroMeta(s, potreros);
+              const lotesOrden = multiMeta.lotes_asignados;
+              const potObj = potreros.find((p) => Number(p.numero) === Number(s.potrero_numero));
+              const ha =
+                multiMeta.superficie_total_ha ||
+                Number(s.ha_sembradas || s.hectareas || potObj?.hectareas || 0);
+              const res = calcResumenEconomicoSiembra(s, ha);
+              const { notas } = splitCaldoYNotas(s.observaciones || '');
+              const iso = s.fecha ? String(s.fecha).slice(0, 10) : '';
+              const hasFecha = /^\d{4}-\d{2}-\d{2}$/.test(iso);
+              const ym = hasFecha ? iso.slice(0, 7) : '9999-99';
+              const mesIdx = hasFecha ? parseInt(iso.slice(5, 7), 10) - 1 : -1;
+              const anio = hasFecha ? iso.slice(0, 4) : '';
+              const dia = hasFecha ? iso.slice(8, 10) : '--';
+              const mesCorto = hasFecha ? (MESES_CORTO_P[mesIdx] || '---') : 'S/F';
+              const mesNombre = hasFecha ? (MESES_LARGOS_P[mesIdx] || 'Sin fecha') : 'Sin fecha definida';
+              const esVencida = hasFecha && iso < todayIso;
+              const nInsumos = Array.isArray(s.insumos_usados) ? s.insumos_usados.length : 0;
+              const nLaboreos = Array.isArray(s.laboreos_realizados) ? s.laboreos_realizados.length : 0;
+              const tienePrep = nInsumos > 0 || nLaboreos > 0;
+              const tipoPastura = s.tipo_pastura || '';
+              const modalidad = multiMeta.modalidad_agronomica || 'Siembra';
+
+              let borderL = 'border-l-sky-600';
+              let dayCls = 'bg-sky-50 text-sky-900 border-sky-200';
+              if (modalidad === 'Promoción') {
+                borderL = 'border-l-amber-500';
+                dayCls = 'bg-amber-50 text-amber-900 border-amber-200';
+              } else if (tipoPastura.toLowerCase().includes('perenne') || tipoPastura.toLowerCase().includes('pastura')) {
+                borderL = 'border-l-emerald-600';
+                dayCls = 'bg-emerald-50 text-emerald-900 border-emerald-200';
+              }
+
+              return {
+                s,
+                multiMeta,
+                lotesOrden,
+                ha,
+                res,
+                notas,
+                iso,
+                hasFecha,
+                ym,
+                anio,
+                dia,
+                mesCorto,
+                mesNombre,
+                esVencida,
+                nInsumos,
+                nLaboreos,
+                tienePrep,
+                tipoPastura,
+                modalidad,
+                borderL,
+                dayCls,
+              };
+            })
+            .sort((a, b) => {
+              if (a.hasFecha && b.hasFecha) return a.iso.localeCompare(b.iso);
+              if (a.hasFecha) return -1;
+              if (b.hasFecha) return 1;
+              return String(a.s.cultivo_variedad || '').localeCompare(String(b.s.cultivo_variedad || ''));
+            });
+
+          // Filtros rápidos dinámicos por tipo/modalidad
+          const tipoOptsSet = new Set();
+          planAllRaw.forEach((p) => {
+            if (p.tipoPastura) tipoOptsSet.add(p.tipoPastura);
+            if (p.modalidad) tipoOptsSet.add(p.modalidad);
+          });
+          const tipoOpts = ['TODAS', ...Array.from(tipoOptsSet)];
+
+          const planFiltered = planAllRaw.filter((p) => {
+            if (planFilterTipo === 'TODAS') return true;
+            return p.tipoPastura === planFilterTipo || p.modalidad === planFilterTipo;
+          });
+
+          const totalHaPlan = planFiltered.reduce((acc, p) => acc + p.ha, 0);
+          const conPrepCount = planFiltered.filter((p) => p.tienePrep).length;
+
+          const groupMap = new Map();
+          planFiltered.forEach((item) => {
+            if (!groupMap.has(item.ym)) {
+              groupMap.set(item.ym, {
+                ym: item.ym,
+                mesCorto: item.mesCorto,
+                mesNombre: item.mesNombre,
+                anio: item.anio,
+                hasFecha: item.hasFecha,
+                items: [],
+                haMes: 0,
+              });
+            }
+            const g = groupMap.get(item.ym);
+            g.items.push(item);
+            g.haMes += item.ha;
+          });
+          const groups = Array.from(groupMap.values()).sort((a, b) => a.ym.localeCompare(b.ym));
+          const hasCurrentMonthGroup = groups.some((g) => g.ym === hoyYm);
+
+          return (
+            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-5 space-y-4">
+              {/* Cabecera compacta de planificación + tira de meses + filtros por tipo */}
+              <div className="space-y-3 pb-3 border-b border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="font-bold text-slate-800 tabular-nums">
+                    <span className="text-emerald-900 font-black">{planFiltered.length}</span>{' '}
+                    {planFiltered.length === 1 ? 'lote planificado' : 'lotes planificados'} ·{' '}
+                    <span className="text-slate-950 font-black">{fmtHa(totalHaPlan)} ha</span> totales
+                  </div>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border tabular-nums ${
+                      conPrepCount === planFiltered.length && planFiltered.length > 0
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-amber-50 text-amber-900 border-amber-200'
+                    }`}
+                  >
+                    {conPrepCount}/{planFiltered.length} con insumos/laboreos cargados
+                  </span>
+                </div>
+
+                {/* Tira horizontal de meses */}
+                {groups.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    {groups.map((g) => {
+                      const hasVenc = g.items.some((i) => i.esVencida);
+                      return (
+                        <button
+                          key={g.ym}
+                          type="button"
+                          onClick={() => {
+                            setPlanCollapsedMonths((prev) => ({ ...prev, [g.ym]: false }));
+                            const el = document.getElementById(`siembra-plan-mes-${g.ym}`);
+                            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              hasVenc ? 'bg-rose-600' : 'bg-emerald-600'
+                            }`}
+                          />
+                          <span>{g.hasFecha ? `${g.mesCorto} ${g.anio}` : 'Sin fecha'}</span>
+                          <span className="text-[10px] text-slate-500 tabular-nums">
+                            ({g.items.length})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Filtros rápidos por tipo */}
+                {tipoOpts.length > 2 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {tipoOpts.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setPlanFilterTipo(opt)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          planFilterTipo === opt
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt === 'TODAS' ? 'Todas' : opt}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {groups.length === 0 ? (
+                <div className="p-8 text-center text-xs font-semibold text-slate-500">
+                  No hay siembras planificadas que coincidan con estos filtros.
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {groups.map((grp, gIdx) => {
+                    const esMesActual = grp.ym === hoyYm;
+                    const isCollapsed = Boolean(planCollapsedMonths[grp.ym]);
+                    const prevGrp = gIdx > 0 ? groups[gIdx - 1] : null;
+                    const showHoyDividerBefore =
+                      !hasCurrentMonthGroup &&
+                      grp.hasFecha &&
+                      grp.ym > hoyYm &&
+                      (!prevGrp || prevGrp.ym < hoyYm);
+
+                    // Cuenta regresiva al lote más cercano del mes
+                    let countdownTxt = '';
+                    if (grp.hasFecha && grp.items[0]?.iso) {
+                      const dFirst = new Date(`${grp.items[0].iso}T12:00:00`);
+                      const dHoy = new Date(`${todayIso}T12:00:00`);
+                      const diffD = Math.round((dFirst.getTime() - dHoy.getTime()) / 86400000);
+                      if (diffD < 0) countdownTxt = `Vencida hace ${Math.abs(diffD)} d`;
+                      else if (diffD === 0) countdownTxt = 'Hoy';
+                      else countdownTxt = `En ${diffD} días`;
+                    }
+
+                    return (
+                      <React.Fragment key={grp.ym}>
+                        {showHoyDividerBefore && (
+                          <div className="flex items-center gap-3 py-0.5">
+                            <div className="h-px flex-1 bg-emerald-300" />
+                            <span className="px-3 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-extrabold tracking-wide">
+                              — Hoy: {hoyMesLabel} —
+                            </span>
+                            <div className="h-px flex-1 bg-emerald-300" />
+                          </div>
+                        )}
+
+                        <section
+                          id={`siembra-plan-mes-${grp.ym}`}
+                          className={`space-y-2.5 scroll-mt-20 ${
+                            esMesActual ? 'p-3.5 rounded-2xl bg-emerald-50/35 border border-emerald-200' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90">
+                            <div className="flex items-center gap-2 flex-wrap min-w-0">
+                              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800">
+                                {grp.hasFecha ? `${grp.mesNombre} ${grp.anio}` : 'Sin fecha definida'}
+                              </h3>
+                              {esMesActual && (
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
+                                  Mes actual
+                                </span>
+                              )}
+                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                {grp.items.length === 1 ? '1 lote' : `${grp.items.length} lotes`} · {fmtHa(grp.haMes)} ha planificadas
+                              </span>
+                              {countdownTxt && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                                    countdownTxt.startsWith('Vencida')
+                                      ? 'bg-rose-100 text-rose-900 border border-rose-200'
+                                      : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  }`}
+                                >
+                                  {countdownTxt}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPlanCollapsedMonths((prev) => ({
+                                  ...prev,
+                                  [grp.ym]: !prev[grp.ym],
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer transition shrink-0"
+                            >
+                              {isCollapsed ? 'Expandir ▸' : 'Ocultar ▾'}
+                            </button>
+                          </div>
+
+                          {!isCollapsed && (
+                            <div className="grid grid-cols-1 gap-3">
+                              {grp.items.map((item) => {
+                                const { s, lotesOrden, ha, notas, dia, mesCorto, esVencida, nInsumos, nLaboreos, tienePrep, tipoPastura, modalidad, borderL, dayCls } = item;
+                                const estadoNorm = normalizarEstadoSiembra(s.estado);
+                                return (
+                                  <div
+                                    key={s.id}
+                                    id={`siembra-card-${s.id}`}
+                                    onClick={() => {
+                                      setFichaSiembraId(s.id);
+                                      setFichaTab('tecnica');
+                                    }}
+                                    className={`p-3.5 rounded-xl bg-white border border-slate-200/95 border-l-4 ${borderL} hover:border-emerald-500 transition cursor-pointer space-y-2.5`}
+                                  >
+                                    <div className="flex items-start gap-3">
+                                      {/* Badge compacto con número de día */}
+                                      <div
+                                        className={`w-11 h-11 rounded-xl flex flex-col items-center justify-center shrink-0 border leading-none ${dayCls}`}
+                                      >
+                                        <span className="text-sm font-black tabular-nums">{dia}</span>
+                                        <span className="text-[9px] font-bold tracking-wider opacity-80 mt-0.5">
+                                          {mesCorto}
+                                        </span>
+                                      </div>
+
+                                      <div className="min-w-0 flex-1 space-y-1.5">
+                                        {/* Fila superior: título + badges + ha destacadas */}
+                                        <div className="flex items-start justify-between gap-2">
+                                          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                            <h4 className="text-sm sm:text-base font-bold text-slate-950 leading-snug">
+                                              {s.cultivo_variedad || 'Lote planificado'}
+                                            </h4>
+                                            {tipoPastura && (
+                                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+                                                {tipoPastura}
+                                              </span>
+                                            )}
+                                            <span
+                                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                                modalidad === 'Promoción'
+                                                  ? 'bg-amber-50 text-amber-900 border-amber-200'
+                                                  : 'bg-sky-50 text-sky-900 border-sky-200'
+                                              }`}
+                                            >
+                                              {modalidad}
+                                            </span>
+                                            {esVencida && (
+                                              <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold">
+                                                Fecha vencida
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-extrabold whitespace-nowrap shrink-0 tabular-nums">
+                                            {fmtHa(ha)} ha
+                                          </span>
+                                        </div>
+
+                                        {/* Chips de potreros y ha parciales */}
+                                        {lotesOrden.length > 0 && (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {lotesOrden.map((l, lIdx) => (
+                                              <span
+                                                key={`${l.potrero_numero}-${lIdx}`}
+                                                className="px-2 py-0.5 rounded-md bg-emerald-50/80 text-emerald-900 border border-emerald-200/80 text-[11px] font-semibold"
+                                              >
+                                                Potrero {l.potrero_numero} · {fmtHa(l.hectareas)} ha
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+
+                                        {/* Preparación / estado operativo */}
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                          {tienePrep ? (
+                                            <span className="font-semibold text-slate-600 tabular-nums">
+                                              {nInsumos} insumos · {nLaboreos} laboreos
+                                            </span>
+                                          ) : (
+                                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 font-bold">
+                                              Sin insumos cargados · pendiente de definir
+                                            </span>
+                                          )}
+                                          {s.fecha && (
+                                            <span className="text-slate-500 font-mono tabular-nums">
+                                              · {formatFechaAR(s.fecha)}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {/* Nota técnica si existe */}
+                                        {notas && (
+                                          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-950 font-medium">
+                                            {notas}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* Barra inferior de acciones intacta */}
+                                    <div
+                                      className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => handleQuickEstado(s, 'Sembrada')}
+                                        className="px-2.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-black cursor-pointer transition shadow-2xs"
+                                        title="Activar lote planificado y pasarlo a Orden Sembrada"
+                                      >
+                                        ▶ Ejecutar / Pasar a Curso
+                                      </button>
+                                      <select
+                                        value={estadoNorm}
+                                        onChange={(e) => handleQuickEstado(s, e.target.value)}
+                                        className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer focus:outline-none ${getEstadoBadgeClass(estadoNorm)}`}
+                                        title="Cambiar estado de la siembra"
+                                      >
+                                        {ESTADOS_CICLO.map((st) => (
+                                          <option key={st} value={st} className="bg-white text-slate-900">
+                                            {st}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setFichaSiembraId(s.id);
+                                          setFichaTab('tecnica');
+                                        }}
+                                        className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                                      >
+                                        <ClipboardList className="w-3.5 h-3.5 text-emerald-700" />
+                                        <span>Ficha Técnica / Orden</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditDrawer(s)}
+                                        className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5 text-emerald-800" />
+                                        <span>Editar</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onNavigate?.('calendario', { date: s.fecha })}
+                                        className="p-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-500 hover:text-emerald-800 border border-slate-200 cursor-pointer transition"
+                                        title="Ver fecha en Calendario / Agenda"
+                                      >
+                                        <Calendar className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSiembra(s)}
+                                        className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 cursor-pointer transition"
+                                        title="Eliminar siembra"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })() : (
           <div className="space-y-3">
             {siembrasFiltradas
             .filter((s) => {
