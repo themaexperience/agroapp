@@ -1512,6 +1512,202 @@ ${texto}`,
   };
   const [showVetModal, setShowVetModal] = useState(false);
   const [scanningVetIA, setScanningVetIA] = useState(false);
+
+  // Importar IA Multidestino (Tareas & Recorridas | Cuaderno Veterinario | Movimientos Pactados)
+  const [showSmartImportModal, setShowSmartImportModal] = useState(false);
+  const [smartImportText, setSmartImportText] = useState('');
+  const [smartImportAnalyzing, setSmartImportAnalyzing] = useState(false);
+  const [smartImportSaving, setSmartImportSaving] = useState(false);
+  const [smartImportItems, setSmartImportItems] = useState([]);
+
+  const handleAnalyzeSmartImport = async () => {
+    const raw = String(smartImportText || '').trim();
+    if (!raw) {
+      notify?.('Pegá primero el texto, nota o mensaje que querés analizar.', 'warning');
+      return;
+    }
+    setSmartImportAnalyzing(true);
+    try {
+      const todayLocal = new Date().toISOString().slice(0, 10);
+      const pistaSolapa =
+        activeSolapa === 'veterinario'
+          ? 'veterinario'
+          : activeSolapa === 'movimientos'
+          ? 'movimiento'
+          : 'tarea';
+      const rodeosTxt = (rodeos || []).map((r) => `${r.nombre} (P#${r.potrero_numero ?? 's/p'})`).join(', ');
+      const potrerosTxt = (potreros || []).map((p) => `P#${p.numero} ${p.nombre || ''}`.trim()).join(', ');
+
+      const headers = await getGeminiAuthHeaders();
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'gemini-2.5-flash',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Sos asistente operativo de Estancia San José (Las Flores, Buenos Aires).
+Fecha actual local: ${todayLocal}.
+Pestaña activa del usuario (usar SOLO como pista si el texto es ambiguo): ${pistaSolapa}.
+Rodeos existentes: ${rodeosTxt || 'No especificados'}.
+Potreros existentes: ${potrerosTxt || 'No especificados'}.
+
+Separá el siguiente texto en 1 o varios ítems atómicos y clasificá cada uno en su destino real:
+- "tarea": tareas operativas, mantenimiento, compras, gestión o notas (ej: "comprar alambre y revisar molino del 14" -> 2 tareas).
+- "veterinario": SOLO si es una indicación clínica, diagnóstico, tacto, ecografía, tratamiento o visita veterinaria.
+- "movimiento": SOLO si habla claramente de traslados, apartes, ventas, compras o ingresos de hacienda con destino/cantidad.
+
+Devolvé ÚNICAMENTE un JSON válido:
+{"items":[{"destino":"tarea | veterinario | movimiento","titulo":"título conciso","tipo_registro":"Hacienda & Sanidad | Infraestructura & Mantenimiento | Compras | Gestión & Decisiones | Notas / General","ambito_ejecucion":"Empleados | Administración","prioridad":"Urgente | Alta | Media | Baja","fecha_limite":"YYYY-MM-DD o null","potrero_numero":null,"rodeo_nombre":null,"responsable":null,"observaciones":"","tipo_labor":"Sanidad / Tratamiento","diagnostico":"","tratamiento_indicado":"","cantidad_cabezas":null,"rodeo_destino":null}]}
+
+TEXTO A ANALIZAR:
+${raw}`,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const txt = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error('La IA no devolvió un JSON válido.');
+      const parsed = JSON.parse(m[0]);
+      const arr = Array.isArray(parsed?.items) ? parsed.items : [];
+      if (arr.length === 0) {
+        notify?.('No se detectaron ítems accionables en el texto.', 'warning');
+        setSmartImportItems([]);
+        return;
+      }
+      setSmartImportItems(
+        arr.map((it, idx) => {
+          const dest = ['tarea', 'veterinario', 'movimiento'].includes(it.destino)
+            ? it.destino
+            : pistaSolapa;
+          const tipoReg = TIPOS_REGISTRO_CUADERNO.includes(it.tipo_registro)
+            ? it.tipo_registro
+            : 'Infraestructura & Mantenimiento';
+          const fLim =
+            it.fecha_limite && /^\d{4}-\d{2}-\d{2}$/.test(String(it.fecha_limite))
+              ? String(it.fecha_limite)
+              : '';
+          return {
+            _id: `si-${idx}-${Date.now()}`,
+            checked: true,
+            destino: dest,
+            titulo: String(it.titulo || '').trim() || 'Registro importado',
+            tipo_registro: tipoReg,
+            ambito_ejecucion:
+              it.ambito_ejecucion === 'Administración' ? 'Administración' : 'Empleados',
+            prioridad: ['Urgente', 'Alta', 'Media', 'Baja'].includes(it.prioridad)
+              ? it.prioridad
+              : 'Media',
+            fecha_limite: fLim,
+            potrero_numero: it.potrero_numero != null && it.potrero_numero !== '' ? Number(it.potrero_numero) : null,
+            rodeo_nombre: it.rodeo_nombre || '',
+            responsable: it.responsable || '',
+            observaciones: it.observaciones || '',
+            tipo_labor: it.tipo_labor || 'Sanidad / Tratamiento',
+            diagnostico: it.diagnostico || it.observaciones || '',
+            tratamiento_indicado: it.tratamiento_indicado || '',
+            cantidad_cabezas: it.cantidad_cabezas != null ? Number(it.cantidad_cabezas) : null,
+            rodeo_destino: it.rodeo_destino || '',
+          };
+        })
+      );
+    } catch (err) {
+      notify?.(`No se pudo analizar con IA (${err.message}). Reintentá.`, 'error');
+    } finally {
+      setSmartImportAnalyzing(false);
+    }
+  };
+
+  const handleSaveSmartImport = async () => {
+    const selected = (smartImportItems || []).filter((it) => it.checked && it.titulo.trim());
+    if (selected.length === 0) return;
+    setSmartImportSaving(true);
+    let cTareas = 0;
+    let cVet = 0;
+    let cMov = 0;
+    try {
+      const todayLocal = new Date().toISOString().slice(0, 10);
+      for (const it of selected) {
+        if (it.destino === 'veterinario') {
+          const { error } = await supabase.from('cuaderno_veterinario').insert({
+            fecha: it.fecha_limite || todayLocal,
+            veterinario: 'Dr. Veterinario',
+            rodeo_nombre: it.rodeo_nombre || 'General',
+            tipo_labor: it.tipo_labor || 'Sanidad / Tratamiento',
+            diagnostico: it.diagnostico || it.titulo,
+            tratamiento_indicado: it.tratamiento_indicado || '',
+            recomendaciones: it.observaciones || '',
+            estado: 'pendiente',
+          });
+          if (error) throw error;
+          cVet += 1;
+        } else if (it.destino === 'movimiento') {
+          const { error } = await supabase.from('movimientos_pactados').insert({
+            fecha_pactada: it.fecha_limite || todayLocal,
+            tipo_movimiento: it.titulo,
+            rodeo_origen: it.rodeo_nombre || 'General',
+            rodeo_destino: it.rodeo_destino || '',
+            cantidad_cabezas: it.cantidad_cabezas || 0,
+            prioridad: it.prioridad || 'Media',
+            estado: 'pendiente',
+            observaciones: it.observaciones || it.titulo,
+          });
+          if (error) throw error;
+          cMov += 1;
+        } else {
+          const obsEncoded = encodeTareaObservaciones(it.observaciones || '', {
+            tipo_registro: it.tipo_registro,
+            agendar_calendario:
+              it.tipo_registro !== 'Compras' && it.tipo_registro !== 'Notas / General',
+            ambito_ejecucion: it.ambito_ejecucion || 'Empleados',
+          });
+          const { error } = await supabase.from('tareas_campo').insert({
+            titulo: it.titulo.trim(),
+            categoria:
+              it.tipo_registro === 'Compras'
+                ? 'Compras'
+                : it.tipo_registro === 'Hacienda & Sanidad'
+                ? 'Sanidad'
+                : 'General',
+            prioridad: it.tipo_registro === 'Notas / General' ? null : it.prioridad || 'Media',
+            fecha_limite: it.fecha_limite || null,
+            potrero_numero: it.potrero_numero || null,
+            responsable: it.responsable || null,
+            estado: 'pendiente',
+            completada: false,
+            observaciones: obsEncoded,
+          });
+          if (error) throw error;
+          cTareas += 1;
+        }
+      }
+      const resumen = [
+        cTareas ? `${cTareas} tarea(s)` : null,
+        cVet ? `${cVet} vet` : null,
+        cMov ? `${cMov} mov.` : null,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      notify?.(`Importación IA guardada: ${resumen}.`, 'success');
+      setShowSmartImportModal(false);
+      setSmartImportText('');
+      setSmartImportItems([]);
+      await onRefresh?.({ silent: true });
+      if (cVet > 0) await fetchCuadernoVet?.();
+    } catch (err) {
+      notify?.(`Error guardando importación IA: ${err.message}`, 'error');
+    } finally {
+      setSmartImportSaving(false);
+    }
+  };
   const [editingVetItem, setEditingVetItem] = useState(null);
   const [expandedVetTranscriptId, setExpandedVetTranscriptId] = useState(null);
   const [vetFilterRodeo, setFilterVetRodeo] = useState('TODOS');
@@ -2452,19 +2648,16 @@ ${texto}`,
             )}
           </button>
 
-          {/* Control Secundario Limpio: Importar con IA */}
-          <label className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-200 transition active:scale-95 cursor-pointer shrink-0">
+          {/* Control Secundario Limpio: Importar IA Multidestino */}
+          <button
+            type="button"
+            onClick={() => setShowSmartImportModal(true)}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 border border-slate-200 transition active:scale-95 cursor-pointer shrink-0"
+            title="Pegá notas, mensajes o partes: la IA los separa en Tareas, Veterinario o Movimientos para que revises antes de guardar."
+          >
             <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
-            <span>{scanningVetIA ? 'Transcribiendo...' : 'Importar IA'}</span>
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              capture="environment"
-              className="hidden"
-              onChange={handleScanHojaVet}
-              disabled={scanningVetIA}
-            />
-          </label>
+            <span>Importar IA</span>
+          </button>
 
           {/* Control 3: Dropdown Compacto Acciones ▾ */}
           <div className="relative">
@@ -4924,6 +5117,209 @@ ${texto}`,
       {/* ========================================================================= */}
       {/* MODAL: REGISTRAR / EDITAR EN CUADERNO VETERINARIO                         */}
       {/* ========================================================================= */}
+      {showSmartImportModal && (
+        <div
+          className="fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !smartImportSaving && setShowSmartImportModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-2xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-emerald-700" />
+                  Importar con IA — Cuaderno de Campo
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Pegá notas, mensajes o partes: la IA los separa en Tareas, Veterinario o Movimientos para que revises antes de guardar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSmartImportModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div className="space-y-2">
+                <textarea
+                  rows={4}
+                  value={smartImportText}
+                  onChange={(e) => setSmartImportText(e.target.value)}
+                  placeholder="Ej: Comprar 4 rollos de alambre y revisar molino del potrero 14 el viernes. También vacunar terneros de Coloradas contra mancha..."
+                  className="w-full px-3 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-600"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">
+                    Pestaña activa como pista por defecto:{' '}
+                    <strong className="text-slate-700">
+                      {activeSolapa === 'veterinario'
+                        ? 'Cuaderno Veterinario'
+                        : activeSolapa === 'movimientos'
+                        ? 'Movimientos Pactados'
+                        : 'Tareas & Recorridas'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAnalyzeSmartImport}
+                    disabled={smartImportAnalyzing || !smartImportText.trim()}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{smartImportAnalyzing ? 'Analizando...' : 'Analizar y Clasificar'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {smartImportItems.length > 0 && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                  <div className="text-xs font-extrabold text-slate-800">
+                    Vista previa antes de guardar ({smartImportItems.filter((i) => i.checked).length} seleccionados)
+                  </div>
+                  {smartImportItems.map((it, idx) => (
+                    <div
+                      key={it._id}
+                      className={`p-3 rounded-xl border space-y-2 text-xs ${
+                        it.checked ? 'bg-slate-50/70 border-slate-200' : 'bg-slate-50/30 border-slate-100 opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(it.checked)}
+                          onChange={(e) =>
+                            setSmartImportItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, checked: e.target.checked } : x))
+                            )
+                          }
+                          className="w-4 h-4 rounded border-slate-300 text-emerald-700 cursor-pointer shrink-0"
+                        />
+                        <input
+                          type="text"
+                          value={it.titulo}
+                          onChange={(e) =>
+                            setSmartImportItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, titulo: e.target.value } : x))
+                            )
+                          }
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pl-6">
+                        <select
+                          value={it.destino}
+                          onChange={(e) =>
+                            setSmartImportItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, destino: e.target.value } : x))
+                            )
+                          }
+                          className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-800"
+                        >
+                          <option value="tarea">Destino: Tarea</option>
+                          <option value="veterinario">Destino: Cuaderno Vet</option>
+                          <option value="movimiento">Destino: Movimiento</option>
+                        </select>
+
+                        {it.destino === 'tarea' ? (
+                          <select
+                            value={it.tipo_registro}
+                            onChange={(e) =>
+                              setSmartImportItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, tipo_registro: e.target.value } : x))
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                          >
+                            {TIPOS_REGISTRO_CUADERNO.map((tr) => (
+                              <option key={tr} value={tr}>
+                                {tr}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={it.rodeo_nombre || ''}
+                            onChange={(e) =>
+                              setSmartImportItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, rodeo_nombre: e.target.value } : x))
+                              )
+                            }
+                            placeholder="Rodeo..."
+                            className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
+                          />
+                        )}
+
+                        <input
+                          type="date"
+                          value={it.fecha_limite || ''}
+                          onChange={(e) =>
+                            setSmartImportItems((prev) =>
+                              prev.map((x, i) => (i === idx ? { ...x, fecha_limite: e.target.value } : x))
+                            )
+                          }
+                          className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
+                        />
+
+                        {it.destino === 'tarea' ? (
+                          <select
+                            value={it.ambito_ejecucion}
+                            onChange={(e) =>
+                              setSmartImportItems((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, ambito_ejecucion: e.target.value } : x))
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold"
+                          >
+                            <option value="Empleados">Empleados / Campo</option>
+                            <option value="Administración">Administración / Propia</option>
+                          </select>
+                        ) : (
+                          <span className="px-2 py-1 text-[10.5px] text-slate-500 self-center truncate">
+                            {it.destino === 'veterinario' ? it.tipo_labor : it.rodeo_destino || 'Movimiento'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSmartImportModal(false)}
+                disabled={smartImportSaving}
+                className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              {smartImportItems.length > 0 && (() => {
+                const nSel = smartImportItems.filter((i) => i.checked && i.titulo.trim()).length;
+                return (
+                  <button
+                    type="button"
+                    disabled={smartImportSaving || nSel === 0}
+                    onClick={handleSaveSmartImport}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer transition"
+                  >
+                    {smartImportSaving ? 'Guardando...' : `Guardar seleccionados (${nSel})`}
+                  </button>
+                );
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
       {showVetModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150 my-8">
