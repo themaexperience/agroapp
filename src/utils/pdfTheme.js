@@ -743,13 +743,121 @@ export async function exportarReporteEjecutivoEcoPDF({
   }
 }
 
+// ------------------------------------------------------------------
+// ESTÁNDAR DE IMPRESIÓN LEGIBLE A4 (RETROCOMPATIBLE)
+// ------------------------------------------------------------------
+export const PDF_PRINT_LAYOUT = {
+  pageWidth: 210,
+  pageHeight: 297,
+  marginX: 12,
+  marginTop: 12,
+  marginBottom: 14,
+  contentWidth: 186, // 210 - 12 * 2 (simétrico: x = 12..198)
+  fontSize: {
+    title: 15,
+    subtitle: 11,
+    sectionHeader: 10.5,
+    body: 10,
+    label: 9,
+    tableHeader: 9,
+    kpiValue: 15.5,
+    kpiLabel: 8.5,
+    footer: 8,
+  },
+  bodyLineHeight: 5.4,
+  sectionGap: 6,
+  cardPad: 4.5,
+  colors: {
+    primary: [17, 24, 39],      // #111827
+    label: [55, 65, 81],        // #374151
+    border: [148, 163, 184],    // #94A3B8
+    borderSoft: [203, 213, 225],// #CBD5E1
+    accent: [6, 78, 59],        // #064E3B (verde institucional)
+    accentSoft: [236, 253, 245],// #ECFDF5
+    bgSoft: [248, 250, 252],    // #F8FAFC
+    white: [255, 255, 255],
+  },
+};
+
+/**
+ * Encabezado compacto de impresión A4 (~24 mm de alto): fondo blanco con barra verde
+ * institucional de 2.5 mm arriba, logo nítido y tipografía legible (ahorra tóner).
+ */
+export function drawCompactPrintHeader(
+  doc,
+  {
+    title = 'ESTABLECIMIENTO SAN JOSÉ',
+    subtitle = '',
+    metaRight = [],
+    logoDataUrl = null,
+  } = {}
+) {
+  const L = PDF_PRINT_LAYOUT;
+  const x0 = L.marginX;
+  const x1 = L.marginX + L.contentWidth;
+  let y = L.marginTop;
+
+  // Barra superior verde institucional (2.5 mm)
+  doc.setFillColor(...L.colors.accent);
+  doc.rect(x0, y, L.contentWidth, 2.5, 'F');
+  y += 5;
+
+  const logoSize = 14;
+  let textX = x0;
+  if (logoDataUrl) {
+    try {
+      doc.addImage(logoDataUrl, 'PNG', x0, y, logoSize, logoSize);
+      textX = x0 + logoSize + 4;
+    } catch {
+      textX = x0;
+    }
+  }
+
+  // Metadatos a la derecha (alineados al borde derecho x = 198)
+  const rightLines = (Array.isArray(metaRight) ? metaRight : [metaRight]).filter(Boolean);
+  const rightReserve = rightLines.length > 0 ? 48 : 0;
+  const maxTitleW = x1 - textX - rightReserve - 2;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(L.fontSize.title);
+  doc.setTextColor(...L.colors.primary);
+  const titleLines = doc.splitTextToSize(ecoText(title), Math.max(60, maxTitleW));
+  doc.text(titleLines[0] || '', textX, y + 5.5);
+
+  if (subtitle) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(L.fontSize.subtitle);
+    doc.setTextColor(...L.colors.label);
+    const subLines = doc.splitTextToSize(ecoText(subtitle), Math.max(60, maxTitleW));
+    doc.text(subLines[0] || '', textX, y + 11.2);
+  }
+
+  if (rightLines.length > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(L.fontSize.label);
+    doc.setTextColor(...L.colors.label);
+    rightLines.forEach((ln, idx) => {
+      doc.text(ecoText(ln), x1, y + 5 + idx * 4.6, { align: 'right' });
+    });
+  }
+
+  const bottomY = y + Math.max(logoSize, rightLines.length * 4.6 + 3) + 3;
+  doc.setDrawColor(...L.colors.border);
+  doc.setLineWidth(0.35);
+  doc.line(x0, bottomY, x1, bottomY);
+
+  return bottomY + L.sectionGap;
+}
+
 export default {
   ECO,
   ECO_MARGIN,
+  PDF_PRINT_LAYOUT,
   ecoText,
   getEcoLogoDataUrl,
   createEcoDoc,
   drawEcoHeader,
+  drawCompactPrintHeader,
   drawEcoTable,
   drawEcoSignatureBlock,
   applyEcoFooters,

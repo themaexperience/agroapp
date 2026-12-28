@@ -15,7 +15,11 @@ import {
   runWithControlledConcurrency,
   convertPdfPageToImage,
 } from '../lib/pdfSlicer.js';
-import { exportarHojaTareasEcoPDF } from './pdfTheme.js';
+import {
+  exportarHojaTareasEcoPDF,
+  PDF_PRINT_LAYOUT,
+  drawCompactPrintHeader,
+} from './pdfTheme.js';
 
 export {
   safeStr,
@@ -1660,19 +1664,22 @@ export async function exportarDetalleLiquidacionPDF(
   try {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const logoDataUrl = await getSanJoseLogoDataUrl();
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const margin = 12;
+    const L = PDF_PRINT_LAYOUT;
+    const x0 = L.marginX;
+    const contentW = L.contentWidth; // 186 mm simétrico (12..198)
+    const x1 = x0 + contentW;
 
-    const numLiq = venta.observaciones?.match(/Liquidación N°\s*([^\s·]+)/i)?.[1]
-      || venta.tipo_comprobante
-      || venta.comprobante
-      || 'S/N';
+    const numLiq =
+      venta.observaciones?.match(/Liquidación N°\s*([^\s·]+)/i)?.[1] ||
+      venta.tipo_comprobante ||
+      venta.comprobante ||
+      'S/N';
+    const fechaFormateada = formatFechaAR(venta.fecha || fechaOperacion) || 'Sin fecha';
 
-    const startY = drawCorporateHeader(doc, {
+    let y = drawCompactPrintHeader(doc, {
       title: 'COMPROBANTE OFICIAL DE VENTA DE HACIENDA',
-      subtitle: `LIQUIDACIÓN: ${safeStr(numLiq)} · ${safeStr(venta.comprador || venta.destino_consignatario || 'CONSIGNATARIO')}`,
-      campana: 'Campaña 2026/2027',
-      fechaOperacion: venta.fecha || fechaOperacion,
+      subtitle: `Liq. ${safeStr(numLiq)} · ${safeStr(venta.comprador || venta.destino_consignatario || 'Consignatario')}`,
+      metaRight: [`Fecha: ${fechaFormateada}`, 'Campaña 2026/2027'],
       logoDataUrl,
     });
 
@@ -1681,157 +1688,217 @@ export async function exportarDetalleLiquidacionPDF(
     const promKg = cab > 0 ? (kg / cab).toFixed(1) : '0';
     const bruto = Number(venta.importe_bruto_ars) || 0;
     const gastos = Number(venta.gastos_comercializacion_ars) || 0;
-    const ivaDeb = Number(venta.monto_iva) || (bruto * 0.105);
-    const netoArs = Number(venta.ingreso_neto_ars) || (bruto - gastos + ivaDeb);
+    const subtotalComercial = Number(venta.neto_gravado) || Math.max(0, bruto - gastos);
+    const ivaDeb = Number(venta.monto_iva) || Math.round(subtotalComercial * 0.105);
+    const ret = Number(venta.retenciones_iva) || 0;
+    const perc = Number(venta.percepciones_iva) || 0;
+    const totalFacturadoConIva = subtotalComercial + ivaDeb + perc - ret;
     const tc = Number(venta.tipo_cambio) || Number(dolarRef) || 1600;
-    const netoUsd = Number(venta.ingreso_neto_usd) || (netoArs / tc);
+    const netoComercialUsd = tc > 0 ? subtotalComercial / tc : 0;
     const precioKg = Number(venta.precio_kg) || (kg > 0 ? bruto / kg : 0);
 
-    // Tarjetas KPI principales
+    // 4 Tarjetas KPI a ancho completo simétrico (186 mm)
     const kpiCards = [
       {
-        label: 'INGRESO NETO (ARS)',
-        value: `$${Math.round(netoArs).toLocaleString('es-AR')}`,
-        subtext: `Equiv: USD ${Math.round(netoUsd).toLocaleString('es-AR')}`,
-        accentColor: [6, 78, 59],
+        label: 'TOTAL FACTURADO (C/ IVA)',
+        value: `$${Math.round(totalFacturadoConIva).toLocaleString('es-AR')}`,
+        subtext: `Sin IVA: USD ${Math.round(netoComercialUsd).toLocaleString('es-AR')}`,
+        accent: [6, 78, 59],
       },
       {
         label: 'CABEZAS VENDIDAS',
         value: `${cab.toLocaleString('es-AR')} cab.`,
-        subtext: `${safeStr(venta.categoria, 'Hacienda')} (${safeStr(venta.rodeo_nombre, 'General')})`,
-        accentColor: [15, 118, 110],
+        subtext: `${safeStr(venta.categoria, 'Hacienda')} · ${safeStr(venta.rodeo_nombre, 'General')}`,
+        accent: [15, 118, 110],
       },
       {
         label: 'KILOS EN BALANZA',
         value: `${Math.round(kg).toLocaleString('es-AR')} kg`,
-        subtext: `Promedio: ${promKg} kg/cab`,
-        accentColor: [29, 78, 216],
+        subtext: `Prom: ${promKg} kg/cab`,
+        accent: [29, 78, 216],
       },
       {
         label: 'PRECIO UNITARIO',
         value: `$${Number(precioKg).toLocaleString('es-AR', { maximumFractionDigits: 2 })}/kg`,
-        subtext: `TC: $${tc.toLocaleString('es-AR')}`,
-        accentColor: [217, 119, 6],
+        subtext: `TC Ref: $${tc.toLocaleString('es-AR')}`,
+        accent: [217, 119, 6],
       },
     ];
 
-    let y = drawKpiCards(doc, kpiCards, { startY, cardHeight: 16 });
+    const kpiGap = 3.5;
+    const kpiW = (contentW - kpiGap * 3) / 4;
+    const kpiH = 23;
+    kpiCards.forEach((k, idx) => {
+      const kx = x0 + idx * (kpiW + kpiGap);
+      doc.setFillColor(...L.colors.bgSoft);
+      doc.setDrawColor(...L.colors.border);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(kx, y, kpiW, kpiH, 2, 2, 'FD');
 
-    // Cuadro 1: Datos de la Operación y Hacienda (2 columnas amplias con splitTextToSize para cero superposición)
-    const contentW = pageWidth - margin * 2;
-    const colGap = 6;
-    const colW = (contentW - 7 - colGap) / 2;
-    const col1X = margin + 3.5;
+      doc.setFillColor(...k.accent);
+      doc.rect(kx, y, kpiW, 1.8, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(L.fontSize.kpiLabel);
+      doc.setTextColor(...L.colors.label);
+      doc.text(safeStr(k.label), kx + 3, y + 6.2);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(L.fontSize.kpiValue);
+      doc.setTextColor(...L.colors.primary);
+      const valFit = doc.splitTextToSize(safeStr(k.value), kpiW - 6)[0] || '';
+      doc.text(valFit, kx + 3, y + 13.8);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...L.colors.label);
+      const subFit = doc.splitTextToSize(safeStr(k.subtext), kpiW - 6)[0] || '';
+      doc.text(subFit, kx + 3, y + 19.8);
+    });
+
+    y += kpiH + L.sectionGap;
+
+    // 1. DATOS DE LA OPERACIÓN Y HACIENDA VENDIDA (10 pt legible, 2 columnas simétricas)
+    const pad = L.cardPad;
+    const colGap = 8;
+    const colW = (contentW - pad * 2 - colGap) / 2;
+    const col1X = x0 + pad;
     const col2X = col1X + colW + colGap;
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
+    doc.setFontSize(L.fontSize.body);
     const leftLines = [
-      ...doc.splitTextToSize(`Fecha Operación: ${safeStr(formatFechaAR(venta.fecha))}`, colW),
+      ...doc.splitTextToSize(`Fecha Operación: ${fechaFormateada}`, colW),
       ...doc.splitTextToSize(`Consignatario: ${safeStr(venta.comprador || venta.destino_consignatario, 'Consignatario')}`, colW),
-      ...doc.splitTextToSize(`Comprobante / Liq: ${safeStr(numLiq)}`, colW),
+      ...doc.splitTextToSize(`Comprobante / Liq.: ${safeStr(numLiq)}`, colW),
       ...doc.splitTextToSize(`Rodeo Origen: ${safeStr(venta.rodeo_nombre, 'General')}`, colW),
     ];
     const rightLines = [
       ...doc.splitTextToSize(`Categoría: ${safeStr(venta.categoria, 'Hacienda')}`, colW),
-      ...doc.splitTextToSize(`Cantidad Cabezas: ${cab} cabezas`, colW),
-      ...doc.splitTextToSize(`Kilos Totales: ${Math.round(kg).toLocaleString('es-AR')} kg (Prom: ${promKg} kg/cab)`, colW),
+      ...doc.splitTextToSize(`Cantidad: ${cab} cabezas`, colW),
+      ...doc.splitTextToSize(`Kilos Totales: ${Math.round(kg).toLocaleString('es-AR')} kg (${promKg} kg/cab)`, colW),
       ...doc.splitTextToSize(`Precio Acordado: $${Number(precioKg).toLocaleString('es-AR', { maximumFractionDigits: 2 })} / kg`, colW),
     ];
     const maxRows = Math.max(leftLines.length, rightLines.length);
-    const box1H = Math.max(28, 10 + maxRows * 4.2 + 3);
+    const box1H = 12 + maxRows * L.bodyLineHeight + 3;
 
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(margin, y, contentW, box1H, 1.5, 1.5, 'FD');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(6, 78, 59);
-    doc.text('1. DATOS DE LA OPERACIÓN Y HACIENDA VENDIDA', margin + 3.5, y + 5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(30, 41, 59);
-    leftLines.forEach((ln, idx) => doc.text(ln, col1X, y + 10.5 + idx * 4.2));
-    rightLines.forEach((ln, idx) => doc.text(ln, col2X, y + 10.5 + idx * 4.2));
-
-    y += box1H + 5;
-
-    // Cuadro 2: Desglose Económico e Impositivo
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(margin, y, pageWidth - margin * 2, 42, 1.5, 1.5, 'FD');
+    doc.setFillColor(...L.colors.white);
+    doc.setDrawColor(...L.colors.border);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x0, y, contentW, box1H, 2, 2, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(6, 78, 59);
-    doc.text('2. LIQUIDACIÓN COMERCIAL E IMPOSITIVA', margin + 3.5, y + 5);
+    doc.setFontSize(L.fontSize.sectionHeader);
+    doc.setTextColor(...L.colors.accent);
+    doc.text('1. DATOS DE LA OPERACIÓN Y HACIENDA VENDIDA', col1X, y + 6.8);
+
+    doc.setDrawColor(...L.colors.borderSoft);
+    doc.setLineWidth(0.25);
+    doc.line(col1X, y + 8.8, x1 - pad, y + 8.8);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(51, 65, 85);
+    doc.setFontSize(L.fontSize.body);
+    doc.setTextColor(...L.colors.primary);
+    leftLines.forEach((ln, idx) => doc.text(ln, col1X, y + 14 + idx * L.bodyLineHeight));
+    rightLines.forEach((ln, idx) => doc.text(ln, col2X, y + 14 + idx * L.bodyLineHeight));
 
-    const leftX = margin + 4;
-    const rightValX = pageWidth - margin - 4;
+    y += box1H + L.sectionGap;
 
-    const drawMoneyRow = (label, valStr, yPos, isBold = false, isHighlight = false) => {
-      doc.setFont('helvetica', isBold ? 'bold' : 'normal');
-      doc.setFontSize(isHighlight ? 8 : 7);
-      if (isHighlight) {
-        doc.setTextColor(6, 78, 59);
-      } else {
-        doc.setTextColor(30, 41, 59);
-      }
-      doc.text(safeStr(label), leftX, yPos);
-      doc.text(safeStr(valStr), rightValX, yPos, { align: 'right' });
+    // 2. LIQUIDACIÓN COMERCIAL E IMPOSITIVA (cuentas claras y 100% consistentes)
+    const hasRetPerc = ret > 0 || perc > 0;
+    const box2H = hasRetPerc ? 68 : 61;
+
+    doc.setFillColor(...L.colors.white);
+    doc.setDrawColor(...L.colors.border);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x0, y, contentW, box2H, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(L.fontSize.sectionHeader);
+    doc.setTextColor(...L.colors.accent);
+    doc.text('2. LIQUIDACIÓN COMERCIAL E IMPOSITIVA', col1X, y + 6.8);
+
+    doc.setDrawColor(...L.colors.borderSoft);
+    doc.setLineWidth(0.25);
+    doc.line(col1X, y + 8.8, x1 - pad, y + 8.8);
+
+    const rightValX = x1 - pad;
+    let ry = y + 15;
+
+    const drawMoneyRow = (label, valStr, opts = {}) => {
+      const { bold = false, size = L.fontSize.body, color = L.colors.primary } = opts;
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setFontSize(size);
+      doc.setTextColor(...color);
+      doc.text(safeStr(label), col1X, ry);
+      doc.text(safeStr(valStr), rightValX, ry, { align: 'right' });
+      ry += 6.2;
     };
 
-    drawMoneyRow('Importe Bruto de Venta (Hacienda en Pie):', `$${Math.round(bruto).toLocaleString('es-AR')}`, y + 11);
-    drawMoneyRow('(-) Gastos de Comercialización, Fletes, Comisión y Sellados:', `-$${Math.round(gastos).toLocaleString('es-AR')}`, y + 16.5);
-    drawMoneyRow('(=) Base Neta Imponible Gravada:', `$${Math.round(Number(venta.neto_gravado) || (bruto - gastos)).toLocaleString('es-AR')}`, y + 22);
-    drawMoneyRow('(+) IVA Débito Fiscal Ganadero (10,5%):', `+$${Math.round(ivaDeb).toLocaleString('es-AR')}`, y + 27.5);
+    drawMoneyRow('Importe Bruto Hacienda (en pie):', `$${Math.round(bruto).toLocaleString('es-AR')}`);
+    drawMoneyRow('(-) Gastos comerciales, fletes, comisión y sellados:', `-$${Math.round(gastos).toLocaleString('es-AR')}`);
+    drawMoneyRow('(=) Subtotal Neto Comercial (sin IVA):', `$${Math.round(subtotalComercial).toLocaleString('es-AR')}`, { bold: true });
+    drawMoneyRow('(+) IVA Débito Fiscal Ganadero (10,5%):', `+$${Math.round(ivaDeb).toLocaleString('es-AR')}`, { color: L.colors.label });
 
-    // Retenciones o percepciones si hubiera
-    const ret = Number(venta.retenciones_iva) || 0;
-    const perc = Number(venta.percepciones_iva) || 0;
-    if (ret > 0 || perc > 0) {
-      drawMoneyRow(`Retenciones (-$${Math.round(ret).toLocaleString('es-AR')}) / Percepciones (+$${Math.round(perc).toLocaleString('es-AR')}):`, `$${Math.round(perc - ret).toLocaleString('es-AR')}`, y + 32.5);
+    if (hasRetPerc) {
+      drawMoneyRow(
+        `Retenciones (-$${Math.round(ret).toLocaleString('es-AR')}) / Percepciones (+$${Math.round(perc).toLocaleString('es-AR')}):`,
+        `$${Math.round(perc - ret).toLocaleString('es-AR')}`,
+        { color: L.colors.label }
+      );
     }
 
-    doc.setDrawColor(6, 78, 59);
-    doc.setLineWidth(0.4);
-    doc.line(leftX, y + 34, rightValX, y + 34);
+    doc.setDrawColor(...L.colors.accent);
+    doc.setLineWidth(0.45);
+    doc.line(col1X, ry - 2.5, rightValX, ry - 2.5);
+    ry += 3;
 
-    drawMoneyRow('TOTAL NETO A COBRAR / LIQUIDADO:', `$${Math.round(netoArs).toLocaleString('es-AR')} (USD ${Math.round(netoUsd).toLocaleString('es-AR')})`, y + 38.5, true, true);
+    drawMoneyRow(
+      'TOTAL FACTURADO (c/ IVA):',
+      `$${Math.round(totalFacturadoConIva).toLocaleString('es-AR')}`,
+      { bold: true, size: 11.5, color: L.colors.accent }
+    );
+    drawMoneyRow(
+      'NETO COMERCIAL / REFERENCIA SIN IVA:',
+      `$${Math.round(subtotalComercial).toLocaleString('es-AR')} (USD ${Math.round(netoComercialUsd).toLocaleString('es-AR')})`,
+      { bold: true, size: 10, color: L.colors.label }
+    );
 
-    y += 48;
+    y += box2H + L.sectionGap;
 
-    // Cuadro 3: Observaciones y Trazabilidad (DTA, Guía, Remate)
+    // 3. OBSERVACIONES, GUÍA DE TRASLADO Y DTA (10 pt legible, altura dinámica)
     if (venta.observaciones) {
-      doc.setFillColor(241, 245, 249);
-      doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(margin, y, pageWidth - margin * 2, 22, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(L.fontSize.body);
+      const splitObs = doc.splitTextToSize(
+        safeStr(sanitizePdfText(venta.observaciones)),
+        contentW - pad * 2
+      );
+      const box3H = 12 + splitObs.length * L.bodyLineHeight + 3;
+
+      doc.setFillColor(...L.colors.bgSoft);
+      doc.setDrawColor(...L.colors.border);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(x0, y, contentW, box3H, 2, 2, 'FD');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.2);
-      doc.setTextColor(6, 78, 59);
-      doc.text('3. OBSERVACIONES, GUÍA DE TRASLADO Y DTA', margin + 3.5, y + 5);
+      doc.setFontSize(L.fontSize.sectionHeader);
+      doc.setTextColor(...L.colors.accent);
+      doc.text('3. OBSERVACIONES, GUÍA DE TRASLADO Y DTA', col1X, y + 6.8);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.5);
-      doc.setTextColor(51, 65, 85);
-      const splitObs = doc.splitTextToSize(safeStr(sanitizePdfText(venta.observaciones)), pageWidth - margin * 2 - 8);
-      doc.text(splitObs, margin + 3.5, y + 10);
+      doc.setFontSize(L.fontSize.body);
+      doc.setTextColor(...L.colors.primary);
+      splitObs.forEach((ln, idx) => doc.text(ln, col1X, y + 13.5 + idx * L.bodyLineHeight));
 
-      y += 26;
+      y += box3H + L.sectionGap;
     }
 
-    // Firmas institucionales
+    // Firmas institucionales al pie de la página A4
     drawSanJoseSignatureFooter(doc, {
       leftLabel: 'Responsable de Ventas / Administración',
       rightLabel: 'Dirección San José · Rincón del Sur S.A.',
-      sigY: doc.internal.pageSize.getHeight() - 32,
+      sigY: L.pageHeight - 30,
     });
 
     addPageNumbersAndFooters(doc, {
