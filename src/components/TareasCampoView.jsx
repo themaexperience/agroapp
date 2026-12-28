@@ -67,11 +67,60 @@ export const CATEGORIAS_TAREA = [
   'Aguadas',
   'Alambrados',
   'Hacienda',
+  'Sanidad',
   'Caminos',
   'Maquinaria',
   'Pasturas / Siembra',
+  'Compras',
+  'Gestión',
   'General',
 ];
+
+function getDefaultsForTipoRegistro(tipo) {
+  switch (tipo) {
+    case 'Gestión & Decisiones':
+      return {
+        ambito_ejecucion: 'Administración',
+        categoria: 'Gestión',
+        es_obra: false,
+        prioridad: 'Media',
+        agendar_calendario: true,
+      };
+    case 'Compras':
+      return {
+        ambito_ejecucion: 'Administración',
+        categoria: 'Compras',
+        es_obra: false,
+        prioridad: 'Media',
+        agendar_calendario: false,
+      };
+    case 'Notas / General':
+      return {
+        ambito_ejecucion: 'Administración',
+        categoria: 'General',
+        es_obra: false,
+        prioridad: '',
+        agendar_calendario: false,
+      };
+    case 'Hacienda & Sanidad':
+      return {
+        ambito_ejecucion: 'Empleados',
+        categoria: 'Sanidad',
+        es_obra: false,
+        prioridad: 'Media',
+        agendar_calendario: true,
+      };
+    case 'Infraestructura & Mantenimiento':
+    default:
+      return {
+        ambito_ejecucion: 'Empleados',
+        categoria: 'Aguadas',
+        es_obra: false,
+        prioridad: 'Media',
+        agendar_calendario: true,
+      };
+  }
+}
 
 export const PRIORIDADES_TAREA = ['Urgente', 'Alta', 'Media', 'Baja'];
 
@@ -242,6 +291,12 @@ export default function TareasCampoView({
       return next;
     });
   };
+
+  const [manualFormFields, setManualFormFields] = useState({
+    ambito: false,
+    categoria: false,
+    agendar: false,
+  });
 
   const [form, setForm] = useState({
     titulo: '',
@@ -898,11 +953,14 @@ export default function TareasCampoView({
       const payload = {
         titulo: form.titulo.trim(),
         categoria:
-          tipoFinal === 'Compras'
+          form.categoria ||
+          (tipoFinal === 'Compras'
             ? 'Compras'
             : tipoFinal === 'Hacienda & Sanidad'
             ? 'Sanidad'
-            : form.categoria,
+            : tipoFinal === 'Gestión & Decisiones'
+            ? 'Gestión'
+            : 'General'),
         potrero_numero:
           potrerosMulti.length > 0
             ? potrerosMulti[0]
@@ -945,27 +1003,33 @@ export default function TareasCampoView({
         if (formPreselectedCuadrante && created?.id != null) {
           await handleMoveTareaCuadrante(created, formPreselectedCuadrante);
         }
-        notify?.('Registro guardado exitosamente en Cuaderno de Campo.', 'success');
+        if (filterTipoRegistro !== 'TODAS' && filterTipoRegistro !== tipoFinal) {
+          setFilterTipoRegistro(tipoFinal);
+          notify?.(`Guardado en ${tipoFinal}.`, 'success');
+        } else {
+          notify?.('Registro guardado exitosamente en Cuaderno de Campo.', 'success');
+        }
       }
       setFormPreselectedCuadrante(null);
       setPotrerosMulti([]);
       setTrazaVinculada('');
+      setManualFormFields({ ambito: false, categoria: false, agendar: false });
+      const resetDefaults = getDefaultsForTipoRegistro(tipoFinal);
       setForm({
         titulo: '',
-        tipo_registro: form.tipo_registro || 'Infraestructura & Mantenimiento',
-        es_obra: false,
-        ambito_ejecucion: form.ambito_ejecucion || 'Empleados',
+        tipo_registro: tipoFinal,
+        es_obra: resetDefaults.es_obra,
+        ambito_ejecucion: resetDefaults.ambito_ejecucion,
         duracion_estimada: '',
-        categoria: 'Aguadas',
+        categoria: resetDefaults.categoria,
         potrero_numero: '',
         infraestructura_nombre: '',
-        prioridad: form.tipo_registro === 'Notas / General' ? '' : 'Media',
+        prioridad: resetDefaults.prioridad,
         fecha_limite: '',
         plazo_compra: '',
         responsable: '',
         observaciones: '',
-        agendar_calendario:
-          form.tipo_registro !== 'Compras' && form.tipo_registro !== 'Notas / General',
+        agendar_calendario: resetDefaults.agendar_calendario,
       });
       setShowNewForm(false);
       await onRefresh?.();
@@ -2288,11 +2352,32 @@ ${texto}`,
                 setShowNewForm((prev) => {
                   const next = !prev;
                   if (next) {
+                    const tipoInicial =
+                      filterTipoRegistro !== 'TODAS' &&
+                      TIPOS_REGISTRO_CUADERNO.includes(filterTipoRegistro)
+                        ? filterTipoRegistro
+                        : 'Infraestructura & Mantenimiento';
+                    const defaults = getDefaultsForTipoRegistro(tipoInicial);
+                    setManualFormFields({ ambito: false, categoria: false, agendar: false });
+                    setForm((prevForm) => ({
+                      ...prevForm,
+                      id: null,
+                      titulo: '',
+                      tipo_registro: tipoInicial,
+                      es_obra: defaults.es_obra,
+                      ambito_ejecucion: defaults.ambito_ejecucion,
+                      categoria: defaults.categoria,
+                      prioridad: defaults.prioridad,
+                      agendar_calendario: defaults.agendar_calendario,
+                    }));
                     setTimeout(() => {
+                      const formEl = document.getElementById('form-nuevo-registro-cuaderno');
+                      if (formEl) {
+                        formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }
                       const inputEl = document.getElementById('input-titulo-nueva-tarea');
                       if (inputEl) {
-                        inputEl.focus();
-                        inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        inputEl.focus({ preventScroll: true });
                       }
                     }, 80);
                   }
@@ -2565,7 +2650,7 @@ ${texto}`,
 
           {/* Formulario Colapsable para Crear Nuevo Registro (cerrado por defecto) */}
           {showNewForm && (
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5 animate-in fade-in slide-in-from-top-2 duration-150">
+          <div id="form-nuevo-registro-cuaderno" className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5 animate-in fade-in slide-in-from-top-2 duration-150">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-emerald-900/10 text-emerald-900 border border-emerald-200">
@@ -2635,18 +2720,30 @@ ${texto}`,
                       key={tipoOpt}
                       type="button"
                       onClick={() =>
-                        setForm((prev) => ({
-                          ...prev,
-                          tipo_registro: tipoOpt,
-                          es_obra: tipoOpt === 'Infraestructura & Mantenimiento' ? prev.es_obra : false,
-                          prioridad: tipoOpt === 'Notas / General' ? '' : prev.prioridad || 'Media',
-                          ambito_ejecucion:
-                            tipoOpt === 'Hacienda & Sanidad' || tipoOpt === 'Infraestructura & Mantenimiento'
-                              ? 'Empleados'
-                              : 'Administración',
-                          agendar_calendario:
-                            tipoOpt !== 'Compras' && tipoOpt !== 'Notas / General',
-                        }))
+                        setForm((prev) => {
+                          const defaults = getDefaultsForTipoRegistro(tipoOpt);
+                          const isEditing = Boolean(prev.id);
+                          return {
+                            ...prev,
+                            tipo_registro: tipoOpt,
+                            es_obra:
+                              tipoOpt === 'Infraestructura & Mantenimiento' ? prev.es_obra : false,
+                            prioridad:
+                              tipoOpt === 'Notas / General' ? '' : prev.prioridad || 'Media',
+                            ambito_ejecucion:
+                              isEditing || manualFormFields.ambito
+                                ? prev.ambito_ejecucion
+                                : defaults.ambito_ejecucion,
+                            categoria:
+                              isEditing || manualFormFields.categoria
+                                ? prev.categoria
+                                : defaults.categoria,
+                            agendar_calendario:
+                              isEditing || manualFormFields.agendar
+                                ? prev.agendar_calendario
+                                : defaults.agendar_calendario,
+                          };
+                        })
                       }
                       className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
                         active
@@ -2677,7 +2774,10 @@ ${texto}`,
                 <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
                   <button
                     type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, ambito_ejecucion: 'Administración' }))}
+                    onClick={() => {
+                      setManualFormFields((m) => ({ ...m, ambito: true }));
+                      setForm((prev) => ({ ...prev, ambito_ejecucion: 'Administración' }));
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                       form.ambito_ejecucion === 'Administración'
                         ? 'bg-indigo-700 text-white shadow-2xs'
@@ -2688,7 +2788,10 @@ ${texto}`,
                   </button>
                   <button
                     type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, ambito_ejecucion: 'Empleados' }))}
+                    onClick={() => {
+                      setManualFormFields((m) => ({ ...m, ambito: true }));
+                      setForm((prev) => ({ ...prev, ambito_ejecucion: 'Empleados' }));
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
                       form.ambito_ejecucion === 'Empleados'
                         ? 'bg-emerald-800 text-white shadow-2xs'
@@ -2744,7 +2847,10 @@ ${texto}`,
                   </label>
                   <select
                     value={form.categoria}
-                    onChange={(e) => setForm({ ...form, categoria: e.target.value })}
+                    onChange={(e) => {
+                      setManualFormFields((m) => ({ ...m, categoria: true }));
+                      setForm({ ...form, categoria: e.target.value });
+                    }}
                     className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white font-semibold"
                   >
                     {CATEGORIAS_TAREA.map((c) => (
@@ -3079,7 +3185,10 @@ ${texto}`,
                   <input
                     type="checkbox"
                     checked={Boolean(form.agendar_calendario)}
-                    onChange={(e) => setForm({ ...form, agendar_calendario: e.target.checked })}
+                    onChange={(e) => {
+                      setManualFormFields((m) => ({ ...m, agendar: true }));
+                      setForm({ ...form, agendar_calendario: e.target.checked });
+                    }}
                     className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-500 w-4 h-4"
                   />
                   <span>📅 Agendar en Calendario del Campo</span>
@@ -3229,7 +3338,7 @@ ${texto}`,
 
                     <div className="text-[11px] text-slate-600 font-medium">
                       Mostrando <strong className="text-slate-900">{tareasFiltradas.length}</strong> de{' '}
-                      <strong className="text-slate-900">{estadoCounts.total}</strong> en{' '}
+                      <strong className="text-slate-900">{tipoCounts.TODAS}</strong> en{' '}
                       <strong className="text-slate-800">
                         {filterTipoRegistro === 'TODAS' ? 'Todas' : filterTipoRegistro}
                       </strong>
