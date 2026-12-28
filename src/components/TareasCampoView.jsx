@@ -1520,6 +1520,249 @@ ${texto}`,
   const [smartImportSaving, setSmartImportSaving] = useState(false);
   const [smartImportItems, setSmartImportItems] = useState([]);
 
+  // Mini Asistente "Ordenar semana (IA)" (on-demand, liviano y accionable)
+  const DIAS_SEMANA_OPTS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const [showOrdenarSemanaModal, setShowOrdenarSemanaModal] = useState(false);
+  const [diasEnCampo, setDiasEnCampo] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sanjose_dias_campo_v1') || 'null');
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {
+      // ignore
+    }
+    return ['Lun', 'Mar', 'Mié', 'Jue', 'Vie'];
+  });
+  const [enfoqueSemana, setEnfoqueSemana] = useState('semana'); // 'semana' | 'hoy' | 'vencidas'
+  const [ordenarSemanaLoading, setOrdenarSemanaLoading] = useState(false);
+  const [ordenarSemanaApplying, setOrdenarSemanaApplying] = useState(false);
+  const [ordenarSemanaResult, setOrdenarSemanaResult] = useState(null);
+  const [ordenarSemanaError, setOrdenarSemanaError] = useState('');
+
+  const toggleDiaEnCampo = (dia) => {
+    setDiasEnCampo((prev) => {
+      const next = prev.includes(dia) ? prev.filter((d) => d !== dia) : [...prev, dia];
+      const safe = next.length > 0 ? next : [dia];
+      try {
+        localStorage.setItem('sanjose_dias_campo_v1', JSON.stringify(safe));
+      } catch {
+        // ignore
+      }
+      return safe;
+    });
+  };
+
+  const buildDeterministicOrdenarFallback = (pendList, todayLocal) => {
+    const sorted = [...pendList].sort((a, b) => {
+      const aVenc = a.vencida ? 0 : 1;
+      const bVenc = b.vencida ? 0 : 1;
+      if (aVenc !== bVenc) return aVenc - bVenc;
+      const aBio = a.tipo_registro === 'Hacienda & Sanidad' ? 0 : 1;
+      const bBio = b.tipo_registro === 'Hacienda & Sanidad' ? 0 : 1;
+      if (aBio !== bBio) return aBio - bBio;
+      return String(a.fecha_limite || '9999-12-31').localeCompare(String(b.fecha_limite || '9999-12-31'));
+    });
+    const campoItems = sorted.filter((t) => t.ambito === 'Empleados');
+    const remotoItems = sorted.filter((t) => t.ambito !== 'Empleados');
+    const planDias = diasEnCampo.map((dia, idx) => ({
+      dia,
+      items: campoItems
+        .filter((_, i) => i % Math.max(1, diasEnCampo.length) === idx)
+        .slice(0, 3)
+        .map((t) => ({ task_id: t.id, motivo: t.vencida ? 'Vencida · priorizar en recorrida' : 'Programada en recorrida' })),
+    })).filter((d) => d.items.length > 0);
+
+    return {
+      diagnostico: `Ordenamiento rápido sin IA (${todayLocal}): ${pendList.filter((t) => t.vencida).length} tareas vencidas detectadas. Priorizá primero hacienda/sanidad y aguadas, y resolvé compras/gestión desde oficina.`,
+      hacer_ya: sorted.slice(0, 4).map((t) => ({
+        task_id: t.id,
+        motivo: t.vencida ? 'Vencida' : t.tipo_registro,
+      })),
+      plan_por_dias: planDias,
+      remoto_oficina: remotoItems.slice(0, 6).map((t) => ({
+        task_id: t.id,
+        motivo: `${t.tipo_registro} (resolución remota)`,
+      })),
+      delegar_personal: campoItems.slice(0, 5).map((t) => ({
+        task_id: t.id,
+        responsable: t.responsable || 'Personal de campo',
+        nota: t.potrero ? `Potrero ${t.potrero}` : 'Recorrida general',
+      })),
+      sugerencias_limpieza: sorted
+        .filter((t) => (t.prioridad === 'Urgente' || t.prioridad === 'Alta') && t.tipo_registro !== 'Hacienda & Sanidad')
+        .slice(0, 4)
+        .map((t) => ({
+          _checked: false,
+          task_id: t.id,
+          accion: 'bajar_prioridad',
+          nueva_prioridad: 'Media',
+          nueva_fecha: '',
+          fijar_calendario: false,
+          motivo: 'Desinflar urgentes para focalizar en lo crítico de la semana.',
+        })),
+    };
+  };
+
+  const handleRunOrdenarSemana = async () => {
+    setOrdenarSemanaLoading(true);
+    setOrdenarSemanaError('');
+    setOrdenarSemanaResult(null);
+
+    const todayLocal = new Date().toISOString().slice(0, 10);
+    const pendRaw = (tareas || []).filter((t) => getTareaEstado(t) !== 'completada');
+    const pendById = new Map(pendRaw.map((t) => [String(t.id), t]));
+
+    const pendCompact = pendRaw.map((t) => {
+      const m = parseTareaMeta(t);
+      return {
+        id: String(t.id),
+        titulo: t.titulo,
+        tipo_registro: m.tipo_registro,
+        ambito: m.ambito_ejecucion,
+        potrero: t.potrero_numero ?? null,
+        responsable: t.responsable || null,
+        fecha_limite: t.fecha_limite || null,
+        prioridad: t.prioridad || 'Media',
+        vencida: Boolean(t.fecha_limite && t.fecha_limite < todayLocal),
+      };
+    });
+
+    if (pendCompact.length === 0) {
+      setOrdenarSemanaError('No hay tareas pendientes en Tareas & Recorridas para ordenar.');
+      setOrdenarSemanaLoading(false);
+      return;
+    }
+
+    const lim30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const sanContext = (eventosSanitarios || [])
+      .filter((e) => !e.realizado && e.fecha_programada && String(e.fecha_programada).slice(0, 10) <= lim30)
+      .slice(0, 10)
+      .map((e) => `${String(e.fecha_programada).slice(0, 10)}: ${e.nombre_protocolo || e.titulo || e.tipo}`);
+
+    try {
+      const headers = await getGeminiAuthHeaders();
+      const enfoqueTxt =
+        enfoqueSemana === 'hoy'
+          ? 'Solo hoy'
+          : enfoqueSemana === 'vencidas'
+          ? 'Despejar vencidas'
+          : 'Semana completa';
+
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'gemini-2.5-flash',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Sos asesor operativo de Estancia San José (Las Flores, Buenos Aires, horario -03:00).
+Fecha actual local: ${todayLocal}.
+Días disponibles en el campo: ${diasEnCampo.join(', ')}.
+Enfoque elegido: ${enfoqueTxt}.
+
+Reglas estrictas:
+1. Priorizá primero lo biológico/crítico (agua, hacienda, sanidad, plazos reproductivos como retiro de toros).
+2. Agrupá tareas de campo por potrero/cercanía para no duplicar viajes.
+3. Separá lo que se resuelve remoto/oficina (Compras, Gestión & Decisiones, llamados) de lo que requiere presencia en el campo.
+4. En sugerencias_limpieza proponé bajar_prioridad o reprogramar tareas que inflan falsamente las urgentes sin frenar la semana.
+5. NUNCA inventes tareas ni IDs: usá EXCLUSIVAMENTE los "id" exactos del array TAREAS_PENDIENTES.
+
+Contexto solo lectura — Plan Sanitario próximo/atrasado: ${sanContext.join(' | ') || 'Ninguno'}
+
+TAREAS_PENDIENTES:
+${JSON.stringify(pendCompact)}
+
+Devolvé ÚNICAMENTE JSON válido:
+{"diagnostico":"máx 2-3 líneas directas","hacer_ya":[{"task_id":"...","motivo":"..."}],"plan_por_dias":[{"dia":"Lun","items":[{"task_id":"...","motivo":"..."}]}],"remoto_oficina":[{"task_id":"...","motivo":"..."}],"delegar_personal":[{"task_id":"...","responsable":"...","nota":"..."}],"sugerencias_limpieza":[{"task_id":"...","accion":"bajar_prioridad | reprogramar | fijar_calendario","nueva_prioridad":"Media | Baja | Alta | null","nueva_fecha":"YYYY-MM-DD o null","fijar_calendario":false,"motivo":"..."}]}`,
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const txt = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error('JSON inválido');
+      const parsed = JSON.parse(m[0]);
+
+      // Validar que TODOS los task_id existan en pendById
+      const validId = (id) => id != null && pendById.has(String(id));
+      const cleanRes = {
+        diagnostico: String(parsed.diagnostico || '').trim(),
+        hacer_ya: (Array.isArray(parsed.hacer_ya) ? parsed.hacer_ya : []).filter((x) => validId(x?.task_id)).slice(0, 5),
+        plan_por_dias: (Array.isArray(parsed.plan_por_dias) ? parsed.plan_por_dias : [])
+          .filter((d) => diasEnCampo.includes(d?.dia))
+          .map((d) => ({
+            dia: d.dia,
+            items: (Array.isArray(d.items) ? d.items : []).filter((x) => validId(x?.task_id)),
+          }))
+          .filter((d) => d.items.length > 0),
+        remoto_oficina: (Array.isArray(parsed.remoto_oficina) ? parsed.remoto_oficina : []).filter((x) => validId(x?.task_id)),
+        delegar_personal: (Array.isArray(parsed.delegar_personal) ? parsed.delegar_personal : []).filter((x) => validId(x?.task_id)),
+        sugerencias_limpieza: (Array.isArray(parsed.sugerencias_limpieza) ? parsed.sugerencias_limpieza : [])
+          .filter((x) => validId(x?.task_id))
+          .map((x) => ({
+            ...x,
+            _checked: true,
+          })),
+      };
+      setOrdenarSemanaResult(cleanRes);
+    } catch (err) {
+      setOrdenarSemanaError(
+        `No se pudo consultar la IA (${err.message}). Podés reintentar o usar el ordenamiento rápido sin IA.`
+      );
+      setOrdenarSemanaResult(buildDeterministicOrdenarFallback(pendCompact, todayLocal));
+    } finally {
+      setOrdenarSemanaLoading(false);
+    }
+  };
+
+  const handleApplyOrdenarSemana = async () => {
+    if (!ordenarSemanaResult) return;
+    const toApply = (ordenarSemanaResult.sugerencias_limpieza || []).filter((s) => s._checked);
+    if (toApply.length === 0) return;
+    setOrdenarSemanaApplying(true);
+    try {
+      for (const s of toApply) {
+        const orig = (tareas || []).find((t) => String(t.id) === String(s.task_id));
+        if (!orig) continue;
+        const patch = {};
+        if (s.nueva_prioridad && ['Urgente', 'Alta', 'Media', 'Baja'].includes(s.nueva_prioridad)) {
+          patch.prioridad = s.nueva_prioridad;
+        }
+        if (s.nueva_fecha && /^\d{4}-\d{2}-\d{2}$/.test(String(s.nueva_fecha))) {
+          patch.fecha_limite = String(s.nueva_fecha);
+        }
+        if (s.fijar_calendario) {
+          const meta = parseTareaMeta(orig);
+          patch.observaciones = encodeTareaObservaciones(meta.observacionesLimpias, {
+            tipo_registro: meta.tipo_registro,
+            es_obra: meta.es_obra,
+            agendar_calendario: true,
+            plazo_compra: meta.plazo_compra,
+            ambito_ejecucion: meta.ambito_ejecucion,
+            duracion_estimada: meta.duracion_estimada,
+          });
+        }
+        if (Object.keys(patch).length > 0) {
+          const { error } = await supabase.from('tareas_campo').update(patch).eq('id', orig.id);
+          if (error) throw error;
+        }
+      }
+      notify?.(`Se aplicaron ${toApply.length} cambio(s) en Cuaderno de Campo.`, 'success');
+      setShowOrdenarSemanaModal(false);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error aplicando cambios: ${err.message}`, 'error');
+    } finally {
+      setOrdenarSemanaApplying(false);
+    }
+  };
+
   const handleAnalyzeSmartImport = async () => {
     const raw = String(smartImportText || '').trim();
     if (!raw) {
@@ -3506,6 +3749,16 @@ ${raw}`,
 
                 <button
                   type="button"
+                  onClick={() => setShowOrdenarSemanaModal(true)}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  title="Asistente IA bajo demanda para priorizar y repartir las tareas de la semana"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Ordenar semana (IA)</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     setShowHojaPdfModal(true);
                   }}
@@ -5117,6 +5370,291 @@ ${raw}`,
       {/* ========================================================================= */}
       {/* MODAL: REGISTRAR / EDITAR EN CUADERNO VETERINARIO                         */}
       {/* ========================================================================= */}
+      {showOrdenarSemanaModal && (() => {
+        const tareaById = new Map((tareas || []).map((t) => [String(t.id), t]));
+        const res = ordenarSemanaResult;
+        const selectedCleanCount = (res?.sugerencias_limpieza || []).filter((s) => s._checked).length;
+
+        const copyPartePersonal = () => {
+          const list = res?.delegar_personal || [];
+          if (list.length === 0) return;
+          const lines = [
+            `*Parte de Campo — Estancia San José*`,
+            ...list.map((d) => {
+              const tk = tareaById.get(String(d.task_id));
+              return `• ${tk?.titulo || 'Tarea'}${d.responsable ? ` (${d.responsable})` : ''}${d.nota ? ` — ${d.nota}` : ''}`;
+            }),
+          ];
+          navigator.clipboard?.writeText(lines.join('\n'));
+          notify?.('Parte copiado para pegar en WhatsApp.', 'success');
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+            onClick={() => !ordenarSemanaApplying && setShowOrdenarSemanaModal(false)}
+          >
+            <div
+              className="bg-white w-full max-w-2xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <span>Ordenar semana (IA)</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Priorización práctica según tus días en el campo. Nada se modifica sin tu confirmación.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOrdenarSemanaModal(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+                {/* Controles rápidos */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 block">
+                      Días en el campo
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {DIAS_SEMANA_OPTS.map((d) => {
+                        const on = diasEnCampo.includes(d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => toggleDiaEnCampo(d)}
+                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                              on
+                                ? 'bg-emerald-700 text-white border-emerald-700'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { id: 'semana', label: 'Semana completa' },
+                        { id: 'hoy', label: 'Solo hoy' },
+                        { id: 'vencidas', label: 'Despejar vencidas' },
+                      ].map((e) => (
+                        <button
+                          key={e.id}
+                          type="button"
+                          onClick={() => setEnfoqueSemana(e.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                            enfoqueSemana === e.id
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {e.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRunOrdenarSemana}
+                      disabled={ordenarSemanaLoading}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{ordenarSemanaLoading ? 'Analizando...' : 'Analizar y ordenar'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {ordenarSemanaError && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold">
+                    {ordenarSemanaError}
+                  </div>
+                )}
+
+                {res && (
+                  <div className="space-y-4">
+                    {/* Diagnóstico corto */}
+                    {res.diagnostico && (
+                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-950 font-semibold leading-relaxed">
+                        {res.diagnostico}
+                      </div>
+                    )}
+
+                    {/* 1) Hacer ya / Prioridad real */}
+                    {res.hacer_ya.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-rose-800">
+                          1. Hacer ya / Prioridad real
+                        </h4>
+                        <div className="space-y-1.5">
+                          {res.hacer_ya.map((x, idx) => {
+                            const tk = tareaById.get(String(x.task_id));
+                            return (
+                              <div key={`${x.task_id}-${idx}`} className="p-2.5 rounded-xl bg-rose-50/50 border border-rose-200/80 text-xs">
+                                <div className="font-bold text-slate-900">{tk?.titulo}</div>
+                                <div className="text-[11px] text-slate-600 mt-0.5">{x.motivo}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 2) Plan por días + Remoto / Desde oficina */}
+                    {(res.plan_por_dias.length > 0 || res.remoto_oficina.length > 0) && (
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                          2. Plan por días & Remoto
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {res.plan_por_dias.map((d) => (
+                            <div key={d.dia} className="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1">
+                              <div className="text-[11px] font-black uppercase text-emerald-800">{d.dia} (Campo)</div>
+                              {d.items.map((it, i) => {
+                                const tk = tareaById.get(String(it.task_id));
+                                return (
+                                  <div key={`${it.task_id}-${i}`} className="text-xs text-slate-800">
+                                    • <span className="font-semibold">{tk?.titulo}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ))}
+                          {res.remoto_oficina.length > 0 && (
+                            <div className="p-2.5 rounded-xl bg-blue-50/50 border border-blue-200/80 space-y-1">
+                              <div className="text-[11px] font-black uppercase text-blue-900">Remoto / Desde oficina</div>
+                              {res.remoto_oficina.map((it, i) => {
+                                const tk = tareaById.get(String(it.task_id));
+                                return (
+                                  <div key={`${it.task_id}-${i}`} className="text-xs text-slate-800">
+                                    • <span className="font-semibold">{tk?.titulo}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 3) Para delegar al personal */}
+                    {res.delegar_personal.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                            3. Para delegar al personal
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={copyPartePersonal}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer"
+                          >
+                            Copiar parte
+                          </button>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                          {res.delegar_personal.map((d, i) => {
+                            const tk = tareaById.get(String(d.task_id));
+                            return (
+                              <div key={`${d.task_id}-${i}`} className="text-xs text-slate-800">
+                                • <span className="font-semibold">{tk?.titulo}</span>
+                                {d.responsable && <span className="text-slate-500"> ({d.responsable})</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 4) Sugerencias de limpieza (confirmables) */}
+                    {res.sugerencias_limpieza.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h4 className="text-xs font-black uppercase tracking-wider text-amber-800">
+                          4. Sugerencias de limpieza (confirmables)
+                        </h4>
+                        <div className="space-y-1.5">
+                          {res.sugerencias_limpieza.map((s, idx) => {
+                            const tk = tareaById.get(String(s.task_id));
+                            return (
+                              <label
+                                key={`${s.task_id}-${idx}`}
+                                className="flex items-start gap-2.5 p-2.5 rounded-xl bg-amber-50/40 border border-amber-200/80 text-xs cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(s._checked)}
+                                  onChange={(e) =>
+                                    setOrdenarSemanaResult((prev) => ({
+                                      ...prev,
+                                      sugerencias_limpieza: prev.sugerencias_limpieza.map((x, i) =>
+                                        i === idx ? { ...x, _checked: e.target.checked } : x
+                                      ),
+                                    }))
+                                  }
+                                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-emerald-700 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-slate-900">{tk?.titulo}</div>
+                                  <div className="text-[11px] text-amber-900 font-semibold">
+                                    {s.nueva_prioridad ? `Prioridad → ${s.nueva_prioridad}` : ''}
+                                    {s.nueva_fecha ? ` · Fecha → ${formatFechaAR(s.nueva_fecha)}` : ''}
+                                    {s.fijar_calendario ? ' · Fijar en Calendario' : ''}
+                                  </div>
+                                  {s.motivo && <div className="text-[11px] text-slate-600">{s.motivo}</div>}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="px-4 sm:px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOrdenarSemanaModal(false)}
+                  disabled={ordenarSemanaApplying}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  Cerrar
+                </button>
+                {selectedCleanCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={ordenarSemanaApplying}
+                    onClick={handleApplyOrdenarSemana}
+                    className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer transition"
+                  >
+                    {ordenarSemanaApplying
+                      ? 'Aplicando...'
+                      : `Aplicar cambios seleccionados (${selectedCleanCount})`}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {showSmartImportModal && (
         <div
           className="fixed inset-0 z-[1050] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
