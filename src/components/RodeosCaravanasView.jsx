@@ -950,7 +950,7 @@ export default function RodeosCaravanasView({
     }
   }, [navContext, rodeos, onClearNavContext]);
 
-  // Conteo ESTRICTO de caravanas colocadas por Rodeo (asignación única por Map: cero doble conteo)
+  // Conteo ESTRICTO de caravanas colocadas por Rodeo (esquema real: animales.rodeo + estado_caravana='PUESTA_CAMPO')
   const caravanasPorRodeo = useMemo(() => {
     const counts = {};
     const norm = (s) =>
@@ -963,31 +963,22 @@ export default function RodeosCaravanasView({
             .replace(/[\u0300-\u036f]/g, '')
         : '';
 
-    const rodeoById = new Map();
     const rodeoByNormName = new Map();
     const bucketAnimals = new Map(); // rodeoIdStr -> animal[]
 
     (rodeos || []).forEach((rodeo) => {
       const rId = rodeo.id != null ? String(rodeo.id) : null;
       const rNom = norm(rodeo.nombre);
-      if (rId) {
-        rodeoById.set(rId, rodeo);
-        bucketAnimals.set(rId, []);
-      }
+      if (rId) bucketAnimals.set(rId, []);
       if (rNom && rId && !rodeoByNormName.has(rNom)) {
         rodeoByNormName.set(rNom, rId);
       }
     });
 
-    const cajaById = new Map();
-    (cajasCaravanas || []).forEach((c) => {
-      if (c.id != null) cajaById.set(String(c.id), c);
-    });
-
-    const sinRodeoList = [];
+    const sinMapearMap = new Map(); // rawLabel -> animal[]
     let fueraDeCajas = 0;
 
-    // Recorrer caravanas activas UNA SOLA VEZ usando el criterio canónico compartido con Cajas
+    // Recorrer filas con estado_caravana === 'PUESTA_CAMPO' (canónico 'COLOCADA') UNA SOLA VEZ
     const activas = (animales || []).filter((a) => getEstadoCaravanaCanonico(a) === 'COLOCADA');
 
     activas.forEach((a) => {
@@ -996,35 +987,27 @@ export default function RodeosCaravanasView({
       );
       if (!inAnyBox) fueraDeCajas += 1;
 
-      // 1) Match estricto por rodeo_id
-      const aRodeoId = a.rodeo_id != null ? String(a.rodeo_id) : null;
-      if (aRodeoId && rodeoById.has(aRodeoId)) {
-        bucketAnimals.get(aRodeoId).push(a);
-        return;
-      }
-
-      // 2) Solo si falta rodeo_id (o no existe en rodeos activos), igualdad EXACTA normalizada
-      const aNom = norm(a.rodeo || a.rodeo_asignado || a.rodeo_nombre);
+      const rawLabel = String(a.rodeo || '').trim();
+      const aNom = norm(rawLabel);
       const matchedId = aNom ? rodeoByNormName.get(aNom) : null;
+
       if (matchedId && bucketAnimals.has(matchedId)) {
         bucketAnimals.get(matchedId).push(a);
-        return;
+      } else {
+        const key = rawLabel || 'Sin rodeo';
+        if (!sinMapearMap.has(key)) sinMapearMap.set(key, []);
+        sinMapearMap.get(key).push(a);
       }
-
-      // 3) Todo lo demás va al bucket explícito "Sin rodeo / Revisar"
-      sinRodeoList.push(a);
     });
 
-    // Helper para resumir rangos compactos en vivo por caja
+    // Helper para resumir rangos compactos en vivo cruzando animales × cajas_caravanas (desde/hasta)
     const buildLiveRangesLabel = (list) => {
       if (!list || list.length === 0) return '';
       const byCaja = new Map();
       list.forEach((a) => {
-        const cObj =
-          (a.caja_id != null ? cajaById.get(String(a.caja_id)) : null) ||
-          (cajasCaravanas || []).find((c) =>
-            isCaravanaInRange(a.caravana, c.desde || c.rango_desde, c.hasta || c.rango_hasta)
-          );
+        const cObj = (cajasCaravanas || []).find((c) =>
+          isCaravanaInRange(a.caravana, c.desde || c.rango_desde, c.hasta || c.rango_hasta)
+        );
         const key = cObj ? `Caja #${cObj.caja_numero}` : 'Sin caja';
         if (!byCaja.has(key)) byCaja.set(key, []);
         byCaja.get(key).push(String(a.caravana || '').trim());
@@ -1041,11 +1024,13 @@ export default function RodeosCaravanasView({
     };
 
     const rangosByRodeo = {};
+    let sumaRodeosActivos = 0;
     (rodeos || []).forEach((rodeo) => {
       const rId = rodeo.id != null ? String(rodeo.id) : null;
       const rNom = norm(rodeo.nombre);
       const list = rId ? bucketAnimals.get(rId) || [] : [];
       const total = list.length;
+      sumaRodeosActivos += total;
 
       if (rId) {
         counts[rId] = total;
@@ -1055,7 +1040,19 @@ export default function RodeosCaravanasView({
       if (rodeo.nombre) counts[(rodeo.nombre || '').trim().toUpperCase()] = total;
     });
 
-    counts._sinRodeo = sinRodeoList.length;
+    const sinMapearList = Array.from(sinMapearMap.entries())
+      .map(([label, list]) => ({
+        label,
+        count: list.length,
+        rangos: buildLiveRangesLabel(list),
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const sumaSinMapear = sinMapearList.reduce((acc, x) => acc + x.count, 0);
+
+    counts._sinRodeo = sumaSinMapear;
+    counts._sinMapearList = sinMapearList;
+    counts._sumaRodeosActivos = sumaRodeosActivos;
     counts._totalColocadas = activas.length;
     counts._fueraDeCajas = fueraDeCajas;
     counts._rangosByRodeo = rangosByRodeo;
