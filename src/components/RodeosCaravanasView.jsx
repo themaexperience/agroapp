@@ -950,76 +950,118 @@ export default function RodeosCaravanasView({
     }
   }, [navContext, rodeos, onClearNavContext]);
 
-  // Conteo de caravanas individuales activas vinculadas a cada Rodeo (tanto por rodeo_id como por rodeo.nombre)
+  // Conteo ESTRICTO de caravanas colocadas por Rodeo (asignación única por Map: cero doble conteo)
   const caravanasPorRodeo = useMemo(() => {
     const counts = {};
-    const norm = (s) => (s ? String(s).trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') : '');
+    const norm = (s) =>
+      s
+        ? String(s)
+            .trim()
+            .replace(/\s+/g, ' ')
+            .toUpperCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+        : '';
 
-    const esActiva = (a) => {
-      if (!a) return false;
-      const est = String(a.estado_caravana || a.estado || 'En campo').toLowerCase().trim();
-      const mot = String(a.motivo_salida || a.observaciones || '').toLowerCase().trim();
-      if (est.includes('stock') || est.includes('deposito') || est.includes('depósito')) return false;
-      if (
-        est === 'baja' ||
-        est === 'vendida' ||
-        est === 'vendido' ||
-        est === 'salida' ||
-        est === 'muerto' ||
-        est === 'muerta' ||
-        est.includes('baja') ||
-        est.includes('salida') ||
-        est.includes('vendid') ||
-        est.includes('muert') ||
-        est.includes('merma') ||
-        est.includes('rotura') ||
-        est.includes('despacho') ||
-        est.includes('d-te') ||
-        mot.includes('merma') ||
-        mot.includes('rotur')
-      ) {
-        return false;
-      }
-      return true;
-    };
-
-    const activas = (animales || []).filter(esActiva);
-
-    const matchesRodeo = (aNom, rNom) => {
-      if (!aNom || !rNom) return false;
-      if (aNom === rNom) return true;
-      const isR2 = (s) => s.includes('RODEO 2') || s.includes('COLADA 2') || s === 'RODEO 2';
-      if (isR2(aNom) && isR2(rNom)) return true;
-      const isToro = (s) => s.includes('TORO');
-      if (isToro(aNom) && isToro(rNom)) return true;
-      const isVaq = (s) => s.includes('VAQUILLONA') || s.includes('OTONO');
-      if (isVaq(aNom) && isVaq(rNom)) return true;
-      const isPunta = (s) => s.includes('PUNTA') || s.includes('RODEO 1');
-      if (isPunta(aNom) && isPunta(rNom)) return true;
-      const isR3 = (s) => s.includes('RODEO 3');
-      if (isR3(aNom) && isR3(rNom)) return true;
-      const isCola = (s) => s.includes('COLA');
-      if (isCola(aNom) && isCola(rNom)) return true;
-      return false;
-    };
+    const rodeoById = new Map();
+    const rodeoByNormName = new Map();
+    const bucketAnimals = new Map(); // rodeoIdStr -> animal[]
 
     (rodeos || []).forEach((rodeo) => {
       const rId = rodeo.id != null ? String(rodeo.id) : null;
       const rNom = norm(rodeo.nombre);
+      if (rId) {
+        rodeoById.set(rId, rodeo);
+        bucketAnimals.set(rId, []);
+      }
+      if (rNom && rId && !rodeoByNormName.has(rNom)) {
+        rodeoByNormName.set(rNom, rId);
+      }
+    });
 
-      const total = activas.filter((a) => {
-        if (rId && a.rodeo_id != null && String(a.rodeo_id) === rId) return true;
-        const aNom = norm(a.rodeo || a.rodeo_asignado || a.rodeo_nombre);
-        return matchesRodeo(aNom, rNom);
-      }).length;
+    const cajaById = new Map();
+    (cajasCaravanas || []).forEach((c) => {
+      if (c.id != null) cajaById.set(String(c.id), c);
+    });
 
-      if (rId) counts[rId] = total;
+    const sinRodeoList = [];
+    let fueraDeCajas = 0;
+
+    // Recorrer caravanas activas UNA SOLA VEZ usando el criterio canónico compartido con Cajas
+    const activas = (animales || []).filter((a) => getEstadoCaravanaCanonico(a) === 'COLOCADA');
+
+    activas.forEach((a) => {
+      const inAnyBox = (cajasCaravanas || []).some((c) =>
+        isCaravanaInRange(a.caravana, c.desde || c.rango_desde, c.hasta || c.rango_hasta)
+      );
+      if (!inAnyBox) fueraDeCajas += 1;
+
+      // 1) Match estricto por rodeo_id
+      const aRodeoId = a.rodeo_id != null ? String(a.rodeo_id) : null;
+      if (aRodeoId && rodeoById.has(aRodeoId)) {
+        bucketAnimals.get(aRodeoId).push(a);
+        return;
+      }
+
+      // 2) Solo si falta rodeo_id (o no existe en rodeos activos), igualdad EXACTA normalizada
+      const aNom = norm(a.rodeo || a.rodeo_asignado || a.rodeo_nombre);
+      const matchedId = aNom ? rodeoByNormName.get(aNom) : null;
+      if (matchedId && bucketAnimals.has(matchedId)) {
+        bucketAnimals.get(matchedId).push(a);
+        return;
+      }
+
+      // 3) Todo lo demás va al bucket explícito "Sin rodeo / Revisar"
+      sinRodeoList.push(a);
+    });
+
+    // Helper para resumir rangos compactos en vivo por caja
+    const buildLiveRangesLabel = (list) => {
+      if (!list || list.length === 0) return '';
+      const byCaja = new Map();
+      list.forEach((a) => {
+        const cObj =
+          (a.caja_id != null ? cajaById.get(String(a.caja_id)) : null) ||
+          (cajasCaravanas || []).find((c) =>
+            isCaravanaInRange(a.caravana, c.desde || c.rango_desde, c.hasta || c.rango_hasta)
+          );
+        const key = cObj ? `Caja #${cObj.caja_numero}` : 'Sin caja';
+        if (!byCaja.has(key)) byCaja.set(key, []);
+        byCaja.get(key).push(String(a.caravana || '').trim());
+      });
+      return Array.from(byCaja.entries())
+        .map(([cajaLbl, codes]) => {
+          const sorted = [...codes].sort();
+          const first = sorted[0]?.slice(-5) || '';
+          const last = sorted[sorted.length - 1]?.slice(-5) || '';
+          const rng = first && last && first !== last ? `${first}–${last}` : first;
+          return `${cajaLbl}${rng ? ` (${rng})` : ''} · ${codes.length} un.`;
+        })
+        .join(' · ');
+    };
+
+    const rangosByRodeo = {};
+    (rodeos || []).forEach((rodeo) => {
+      const rId = rodeo.id != null ? String(rodeo.id) : null;
+      const rNom = norm(rodeo.nombre);
+      const list = rId ? bucketAnimals.get(rId) || [] : [];
+      const total = list.length;
+
+      if (rId) {
+        counts[rId] = total;
+        rangosByRodeo[rId] = buildLiveRangesLabel(list);
+      }
       if (rNom) counts[rNom] = total;
       if (rodeo.nombre) counts[(rodeo.nombre || '').trim().toUpperCase()] = total;
     });
 
+    counts._sinRodeo = sinRodeoList.length;
+    counts._totalColocadas = activas.length;
+    counts._fueraDeCajas = fueraDeCajas;
+    counts._rangosByRodeo = rangosByRodeo;
+
     return counts;
-  }, [animales, rodeos]);
+  }, [animales, rodeos, cajasCaravanas]);
 
   // Totales de la Planilla Maestra de Rodeos (15 rodeos = 2.024 cabezas conciliadas al 30/10/2026)
   // Array ÚNICO renderizado (ordenado por `orden`): tabla, fila TOTAL y KPIs salen de acá
