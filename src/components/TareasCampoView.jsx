@@ -11,6 +11,8 @@ import {
   Trash2,
   Wrench,
   Calendar,
+  CalendarCheck,
+  CalendarPlus,
   MapPin,
   RotateCcw,
   Filter,
@@ -1068,9 +1070,9 @@ export default function TareasCampoView({
       if (error) throw error;
       notify?.(
         nextVal
-          ? `"${tarea.titulo}" agendada en el Calendario.`
-          : `"${tarea.titulo}" quitada del Calendario.`,
-        'info'
+          ? `Fijada en Calendario${tarea.fecha_limite ? ` (${formatFechaAR(tarea.fecha_limite)})` : ''}`
+          : 'Quitada de fijadas en Calendario',
+        'success'
       );
       await onRefresh?.({ silent: true });
     } catch (err) {
@@ -3861,18 +3863,22 @@ ${texto}`,
                                   e.stopPropagation();
                                   handleToggleEnCalendario(t);
                                 }}
-                                className={`w-7 h-7 rounded-lg border text-xs flex items-center justify-center transition cursor-pointer ${
+                                className={`w-7 h-7 rounded-lg border flex items-center justify-center transition cursor-pointer ${
                                   metaTarea.agendar_calendario
-                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                                    : 'bg-slate-50 border-slate-200 text-slate-400 opacity-65 hover:opacity-100 hover:text-slate-700'
+                                    ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 shadow-2xs'
+                                    : 'bg-white border-slate-300 text-slate-400 hover:text-emerald-700 hover:border-emerald-400'
                                 }`}
                                 title={
                                   metaTarea.agendar_calendario
-                                    ? 'Visible en Calendario (clic para quitar)'
-                                    : 'Agendar en Calendario en 1 clic'
+                                    ? 'En calendario (clic para quitar)'
+                                    : 'Fijar en calendario'
                                 }
                               >
-                                📅
+                                {metaTarea.agendar_calendario ? (
+                                  <CalendarCheck className="w-3.5 h-3.5" />
+                                ) : (
+                                  <CalendarPlus className="w-3.5 h-3.5" />
+                                )}
                               </button>
                             )}
                           </div>

@@ -43,6 +43,7 @@ import {
   calcularRangoSemanal,
   formatRangoProveedorAR,
   TIPOS_REGISTRO_CUADERNO,
+  CALENDAR_CATEGORY_STYLES,
   parseTareaMeta,
   encodeTareaObservaciones,
   parseSiembraVentana,
@@ -186,11 +187,12 @@ export default function CalendarioSanitarioView({
   const [cuadernoFilter, setCuadernoFilter] = useState({
     'Hacienda & Sanidad': true,
     'Infraestructura & Mantenimiento': true,
-    Compras: true,
+    Compras: false,
     'Gestión & Decisiones': true,
-    'Notas / General': true,
+    'Notas / General': false,
   });
-  const [soloAgendadas, setSoloAgendadas] = useState(true);
+  const [soloAgendadas, setSoloAgendadas] = useState(false);
+  const [rightPanelTab, setRightPanelTab] = useState('proximos'); // 'dia' | 'proximos' | 'vencidas'
 
   // Modales y estados de trabajo
   const [saving, setSaving] = useState(false);
@@ -452,24 +454,28 @@ export default function CalendarioSanitarioView({
       });
     }
 
-    // 4. Tareas del Cuaderno de Campo (fuente única de verdad, con filtro por categoría y switch Solo agendadas / Todas con fecha)
+    // 4. Tareas del Cuaderno de Campo (fuente única de verdad, visibilidad inteligente)
     (tareas || []).forEach((t) => {
       const dStr = normalizeDateIso(t.fecha_limite || t.fecha);
       if (!dStr) return;
 
       const meta = parseTareaMeta(t);
       const tipoReg = meta.tipo_registro || 'Infraestructura & Mantenimiento';
-      if (!cuadernoFilter[tipoReg]) return;
-
       const isAgendada = Boolean(meta.agendar_calendario);
-      if (soloAgendadas && !isAgendada) return;
+
+      if (soloAgendadas) {
+        if (!isAgendada) return;
+      } else {
+        // Mostrar si su chip de categoría está activo O si fue fijada manualmente en calendario
+        if (!cuadernoFilter[tipoReg] && !isAgendada) return;
+      }
 
       const styleByTipo = {
-        'Hacienda & Sanidad': { color: 'amber', badge: '🐄 Hacienda & Sanidad', group: 'sanidad' },
-        'Infraestructura & Mantenimiento': { color: 'purple', badge: '🔧 Infraestructura', group: 'tareas' },
-        Compras: { color: 'indigo', badge: '🛒 Compras', group: 'compras_gestion' },
-        'Gestión & Decisiones': { color: 'emerald', badge: '📋 Gestión', group: 'compras_gestion' },
-        'Notas / General': { color: 'slate', badge: '📝 Notas', group: 'compras_gestion' },
+        'Hacienda & Sanidad': { color: 'rose', badge: 'Hacienda & Sanidad', group: 'sanidad' },
+        'Infraestructura & Mantenimiento': { color: 'amber', badge: 'Infraestructura', group: 'tareas' },
+        Compras: { color: 'blue', badge: 'Compras', group: 'compras_gestion' },
+        'Gestión & Decisiones': { color: 'purple', badge: 'Gestión', group: 'compras_gestion' },
+        'Notas / General': { color: 'slate', badge: 'Notas', group: 'compras_gestion' },
       };
       const st = styleByTipo[tipoReg] || styleByTipo['Infraestructura & Mantenimiento'];
 
@@ -479,6 +485,7 @@ export default function CalendarioSanitarioView({
         originTable: 'tareas_campo',
         source: 'tarea',
         categoryGroup: st.group,
+        calCatKey: tipoReg,
         tipo_registro: tipoReg,
         agendar_calendario: isAgendada,
         colorCategory: st.color,
@@ -487,7 +494,7 @@ export default function CalendarioSanitarioView({
         title: t.titulo || t.descripcion || 'Tarea operativa',
         date: dStr,
         realizado: Boolean(t.completada || t.estado === 'completada' || t.estado === 'Completada'),
-        producto: t.responsable || t.asignado_a || 'Equipo campo',
+        producto: t.responsable || t.asignado_a || '',
         categoria: t.prioridad ? `Prioridad: ${t.prioridad}` : (t.categoria || 'Operativo'),
         rodeo: t.potrero_numero ? `Potrero #${t.potrero_numero}` : 'San José',
         dosis: t.estado || 'Pendiente',
@@ -1751,6 +1758,65 @@ export default function CalendarioSanitarioView({
       .slice(0, 5);
   }, [eventosFiltradosList, selectedDateStr, hoyStr]);
 
+  // Conteos del mes actual por categoría (para barra de filtros con contador)
+  const monthCountsByCat = useMemo(() => {
+    const padM = String(currentMonth + 1).padStart(2, '0');
+    const prefix = `${currentYear}-${padM}`;
+    const counts = {
+      Hitos: 0,
+      'Hacienda & Sanidad': 0,
+      'Infraestructura & Mantenimiento': 0,
+      Compras: 0,
+      'Gestión & Decisiones': 0,
+      'Notas / General': 0,
+    };
+    (allAgendaEvents || []).forEach((ev) => {
+      if (!ev.date || !ev.date.startsWith(prefix)) return;
+      const k = ev.originTable === 'tareas_campo' ? (ev.tipo_registro || 'Infraestructura & Mantenimiento') : 'Hitos';
+      if (counts[k] !== undefined) counts[k] += 1;
+    });
+    // Contar también tareas del mes cuya categoría esté apagada en el filtro para que el usuario vea cuántas hay
+    (tareas || []).forEach((t) => {
+      const dStr = normalizeDateIso(t.fecha_limite || t.fecha);
+      if (!dStr || !dStr.startsWith(prefix)) return;
+      const meta = parseTareaMeta(t);
+      const tipoReg = meta.tipo_registro || 'Infraestructura & Mantenimiento';
+      const alreadyIn = (allAgendaEvents || []).some((e) => e.id === `tarea_${t.id}`);
+      if (!alreadyIn && counts[tipoReg] !== undefined) {
+        counts[tipoReg] += 1;
+      }
+    });
+    return counts;
+  }, [allAgendaEvents, tareas, currentYear, currentMonth]);
+
+  // Próximos 14 días unificados (Hitos + Cuaderno de Campo, ordenados por fecha)
+  const proximos14d = useMemo(() => {
+    const base = new Date(`${hoyStr}T12:00:00`);
+    const lim = new Date(base.getTime() + 14 * 86400000);
+    const limIso = `${lim.getFullYear()}-${String(lim.getMonth() + 1).padStart(2, '0')}-${String(lim.getDate()).padStart(2, '0')}`;
+    return (allAgendaEvents || [])
+      .filter((ev) => !ev.realizado && ev.date && ev.date >= hoyStr && ev.date <= limIso)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }, [allAgendaEvents, hoyStr]);
+
+  // Vencidas del Cuaderno de Campo (pendientes con fecha_limite < hoy)
+  const vencidasCuaderno = useMemo(() => {
+    return (allAgendaEvents || [])
+      .filter((ev) => !ev.realizado && ev.date && ev.date < hoyStr && ev.originTable === 'tareas_campo')
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }, [allAgendaEvents, hoyStr]);
+
+  const getCountdownBadge = (dateStr, realizado) => {
+    if (realizado) return { label: 'Hecho', cls: 'bg-emerald-100 text-emerald-800 border border-emerald-200' };
+    if (!dateStr) return null;
+    const dEv = new Date(`${dateStr}T12:00:00`);
+    const dHoy = new Date(`${hoyStr}T12:00:00`);
+    const diff = Math.round((dEv.getTime() - dHoy.getTime()) / 86400000);
+    if (diff < 0) return { label: `VENCIDA (${Math.abs(diff)}d)`, cls: 'bg-rose-600 text-white' };
+    if (diff === 0) return { label: 'HOY', cls: 'bg-amber-500 text-white' };
+    return { label: `En ${diff} d`, cls: 'bg-slate-900 text-white' };
+  };
+
   // Imprimir Calendario limpio (@media print)
   function handlePrintCalendario() {
     if (typeof window === 'undefined') return;
@@ -2147,27 +2213,33 @@ export default function CalendarioSanitarioView({
                 }}
                 className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
                   hitosOn
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-emerald-50 text-emerald-950 border-emerald-300 shadow-xs'
+                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
                 }`}
                 title="Hitos productivos (entore, tacto, pasturas/siembras y proveedores)"
               >
-                <span>🌾 Hitos</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                <span>Hitos</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-900 tabular-nums">
+                  {monthCountsByCat.Hitos || 0}
+                </span>
               </button>
             );
           })()}
 
           <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
 
-          {/* 5 categorías del Cuaderno de Campo */}
+          {/* 5 categorías del Cuaderno de Campo con punto de color y contador mensual */}
           {[
-            { key: 'Hacienda & Sanidad', short: '🐄 Hacienda & Sanidad', activeCls: 'bg-amber-50 text-amber-950 border-amber-300' },
-            { key: 'Infraestructura & Mantenimiento', short: '🔧 Infraestructura', activeCls: 'bg-purple-50 text-purple-950 border-purple-300' },
-            { key: 'Compras', short: '🛒 Compras', activeCls: 'bg-indigo-50 text-indigo-950 border-indigo-300' },
-            { key: 'Gestión & Decisiones', short: '📋 Gestión', activeCls: 'bg-emerald-50 text-emerald-950 border-emerald-300' },
-            { key: 'Notas / General', short: '📝 Notas', activeCls: 'bg-slate-100 text-slate-900 border-slate-300' },
+            { key: 'Hacienda & Sanidad', short: 'Hacienda & Sanidad' },
+            { key: 'Infraestructura & Mantenimiento', short: 'Infraestructura' },
+            { key: 'Compras', short: 'Compras' },
+            { key: 'Gestión & Decisiones', short: 'Gestión' },
+            { key: 'Notas / General', short: 'Notas' },
           ].map((cat) => {
             const isOn = Boolean(cuadernoFilter[cat.key]);
+            const st = CALENDAR_CATEGORY_STYLES[cat.key] || CALENDAR_CATEGORY_STYLES['Notas / General'];
+            const cnt = monthCountsByCat[cat.key] || 0;
             return (
               <button
                 key={cat.key}
@@ -2175,33 +2247,25 @@ export default function CalendarioSanitarioView({
                 onClick={() =>
                   setCuadernoFilter((prev) => ({ ...prev, [cat.key]: !prev[cat.key] }))
                 }
-                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer border shrink-0 ${
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
                   isOn
-                    ? `${cat.activeCls} shadow-xs`
-                    : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100 hover:text-slate-700'
+                    ? `${st.chipActive} shadow-xs`
+                    : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50 hover:text-slate-800'
                 }`}
                 title={`Mostrar u ocultar tareas de ${cat.key}`}
               >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isOn ? st.dot : 'bg-slate-300'}`} />
                 <span>{cat.short}</span>
+                <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold tabular-nums ${isOn ? 'bg-white/80 text-slate-900' : 'bg-slate-100 text-slate-500'}`}>
+                  {cnt}
+                </span>
               </button>
             );
           })}
         </div>
 
-        {/* Switch compacto: Solo agendadas / Todas con fecha */}
+        {/* Switch compacto: Mostrar todo con fecha / Solo fijadas */}
         <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 shrink-0">
-          <button
-            type="button"
-            onClick={() => setSoloAgendadas(true)}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
-              soloAgendadas
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-            title="Mostrar solo hitos y tareas fijadas en calendario"
-          >
-            Solo agendadas
-          </button>
           <button
             type="button"
             onClick={() => setSoloAgendadas(false)}
@@ -2210,9 +2274,21 @@ export default function CalendarioSanitarioView({
                 ? 'bg-white text-emerald-900 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
-            title="Sumar también tareas del Cuaderno con fecha que aún no están fijadas en calendario"
+            title="Mostrar hitos y todas las tareas con fecha de las categorías activas (más cualquier tarea fijada)"
           >
-            Todas con fecha
+            Mostrar todo con fecha
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoloAgendadas(true)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+              soloAgendadas
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+            title="Mostrar únicamente hitos y tareas fijadas manualmente en calendario"
+          >
+            Solo fijadas
           </button>
         </div>
       </div>
@@ -2728,9 +2804,9 @@ export default function CalendarioSanitarioView({
             </div>
           )}
 
-          {/* VISTA GRILLA SPLIT-VIEW PROTAGONISTA: IZQUIERDA (9 cols · 75%) GRILLA + DERECHA (3 cols · 25%) AGENDA DEL DÍA */}
+          {/* VISTA GRILLA SPLIT-VIEW PROTAGONISTA: IZQUIERDA GRILLA + DERECHA PANEL ALTO CONTRASTE */}
           <div className={`${mobileCalendarSubView === 'agenda' ? 'hidden md:grid' : 'grid'} grid-cols-1 lg:grid-cols-12 gap-5 items-start`}>
-            <div className="lg:col-span-9 space-y-4">
+            <div className="lg:col-span-8 space-y-4">
             {/* Grilla Semanal: Cabecera Lunes a Domingo */}
             <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center text-xs font-bold text-slate-600 uppercase tracking-wider py-1 border-b border-slate-200">
               {DIAS_SEMANA_COMPLETOS.map((d, i) => (
@@ -2774,7 +2850,10 @@ export default function CalendarioSanitarioView({
                         return (
                           <div
                             key={idx}
-                            onClick={() => setSelectedDateStr(cell.dateStr)}
+                            onClick={() => {
+                              setSelectedDateStr(cell.dateStr);
+                              setRightPanelTab('dia');
+                            }}
                             className={`min-h-[92px] sm:min-h-[115px] p-1.5 sm:p-2 rounded-xl border flex flex-col justify-between transition cursor-pointer relative group overflow-hidden ${cellSurfaceClass}`}
                           >
                             {/* Cinta superior sutil integrada dentro de las celdas de la semana si hay proveedores esperados */}
@@ -3042,229 +3121,239 @@ export default function CalendarioSanitarioView({
             </div>
             </div>
 
-            {/* PANEL DERECHO SPLIT-VIEW (lg:col-span-3 · 25%): AGENDA DEL DÍA & EXPORTACIÓN CELULAR */}
-            <div className="hidden md:flex lg:col-span-3 flex-col gap-3.5 bg-slate-50/80 border border-slate-200/95 rounded-2xl p-3.5">
-              <div className="space-y-2 pb-3 border-b border-slate-200">
+            {/* PANEL DERECHO SPLIT-VIEW (lg:col-span-4): ALTO CONTRASTE CON 3 PESTAÑAS (DÍA / PRÓX. 14D / VENCIDAS) */}
+            <div className="hidden md:flex lg:col-span-4 flex-col gap-3.5 bg-slate-50 border border-slate-200/90 rounded-2xl p-4">
+              {/* Cabecera con contraste fuerte */}
+              <div className="space-y-2.5 pb-3 border-b border-slate-200">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                      Agenda del Día
+                      Agenda Operativa
                     </span>
-                    <h3 className="text-sm font-black text-slate-950">
+                    <h3 className="text-base font-black text-slate-900 leading-tight">
                       {selectedDateStr ? formatFechaAR(selectedDateStr) : 'Seleccioná un día'}
                     </h3>
                   </div>
-                  {selectedDateStr && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenNewEventOnDate(selectedDateStr)}
-                      className="px-2.5 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Agendar</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleOpenNewEventOnDate(selectedDateStr || hoyStr)}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition shrink-0 shadow-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Agendar</span>
+                  </button>
                 </div>
-                {selectedDateStr && eventosDiaSeleccionado.length > 0 && (
+
+                {/* 3 Pestañas compactas con contador numérico */}
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab('dia')}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1 transition cursor-pointer ${
+                      rightPanelTab === 'dia'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Día</span>
+                    <span className="px-1.5 rounded-full text-[10px] bg-slate-100 text-slate-700 tabular-nums">
+                      {eventosDiaSeleccionado.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab('proximos')}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1 transition cursor-pointer ${
+                      rightPanelTab === 'proximos'
+                        ? 'bg-white text-emerald-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Próx. 14d</span>
+                    <span className="px-1.5 rounded-full text-[10px] bg-emerald-100 text-emerald-900 tabular-nums">
+                      {proximos14d.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab('vencidas')}
+                    className={`px-2 py-1.5 rounded-lg text-[11px] font-extrabold flex items-center justify-center gap-1 transition cursor-pointer ${
+                      rightPanelTab === 'vencidas'
+                        ? 'bg-white text-rose-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Vencidas</span>
+                    <span
+                      className={`px-1.5 rounded-full text-[10px] tabular-nums ${
+                        vencidasCuaderno.length > 0
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {vencidasCuaderno.length}
+                    </span>
+                  </button>
+                </div>
+
+                {rightPanelTab === 'dia' && selectedDateStr && eventosDiaSeleccionado.length > 0 && (
                   <button
                     type="button"
                     onClick={() => handleExportDayIcs(selectedDateStr, eventosDiaSeleccionado)}
-                    className="w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
-                    title="Descargar archivo .ics para importar con 1 toque en el celular"
+                    className="w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
                   >
-                    <span>📲 Exportar Día al Celular (.ics)</span>
+                    <span>Exportar Día al Celular (.ics)</span>
                   </button>
                 )}
               </div>
 
-              {/* Proveedores semanales del día seleccionado */}
-              {proveedoresSemanaSeleccionada.length > 0 && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-                  <div className="text-[11px] font-extrabold text-amber-950 flex items-center gap-1.5">
-                    <Truck className="w-3.5 h-3.5 text-amber-700" />
-                    <span>Proveedores de la semana ({proveedoresSemanaSeleccionada.length})</span>
-                  </div>
-                  {proveedoresSemanaSeleccionada.map((prov) => (
-                    <div
-                      key={prov.id}
-                      onClick={() => setModalEventDetail(prov)}
-                      className="p-2.5 rounded-lg bg-white border border-amber-200 space-y-1.5 cursor-pointer hover:border-amber-400 transition"
-                    >
-                      <div className="text-xs font-bold text-slate-950 leading-snug">
-                        {prov.producto || prov.title}
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-semibold text-amber-800">{prov.labelRango}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleRealizado(prov);
-                          }}
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
-                            prov.realizado
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                          }`}
-                        >
-                          {prov.realizado ? '✓ Recibido' : '✓ Marcar hecho'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {/* Renderizado unificado de tarjetas de alto contraste */}
+              {(() => {
+                const itemsToShow =
+                  rightPanelTab === 'dia'
+                    ? eventosDiaSeleccionado
+                    : rightPanelTab === 'proximos'
+                    ? proximos14d
+                    : vencidasCuaderno;
 
-              {/* Eventos completos del día seleccionado (sin truncar) */}
-              <div className="space-y-2">
-                {eventosDiaSeleccionado.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-white border border-slate-200 text-center text-xs text-slate-500">
-                    Sin eventos cargados en este día.
-                  </div>
-                ) : (
-                  eventosDiaSeleccionado.map((ev) => {
-                    const canToggle =
-                      ev.source === 'sanidad' ||
-                      ev.source === 'proveedor' ||
-                      ev.originTable === 'tareas_campo' ||
-                      ev.originTable === 'eventos_sanitarios';
-                    return (
-                      <div
-                        key={ev.id}
-                        onClick={() => setModalEventDetail(ev)}
-                        className={`p-3 rounded-xl transition space-y-2 cursor-pointer ${
-                          ev.originTable === 'tareas_campo' && !ev.agendar_calendario
-                            ? 'bg-slate-50/80 border border-dashed border-slate-300 hover:border-emerald-400'
-                            : 'bg-white border border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${getPillClasses(
-                              ev.colorCategory,
-                              ev.realizado
-                            )}`}
+                if (itemsToShow.length === 0) {
+                  return (
+                    <div className="p-4 rounded-xl bg-white border border-slate-200 text-center space-y-2.5">
+                      <p className="text-xs font-semibold text-slate-600">
+                        {rightPanelTab === 'dia'
+                          ? 'Sin eventos cargados para este día.'
+                          : rightPanelTab === 'proximos'
+                          ? 'Sin eventos pendientes en los próximos 14 días.'
+                          : 'Al día · No hay tareas vencidas.'}
+                      </p>
+                      {rightPanelTab === 'dia' && (
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenNewEventOnDate(selectedDateStr || hoyStr)}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
                           >
-                            {ev.badge || ev.colorCategory}
-                          </span>
-                          <span
-                            className={`text-[10px] font-bold ${
-                              ev.realizado ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
+                            + Crear tarea este día
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRightPanelTab('proximos')}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer"
                           >
-                            {ev.realizado ? '✓ Realizado' : 'Pendiente'}
-                          </span>
+                            Ver próximos ({proximos14d.length})
+                          </button>
                         </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-0.5">
+                    {itemsToShow.map((ev) => {
+                      const catKey =
+                        ev.originTable === 'tareas_campo'
+                          ? ev.tipo_registro || 'Infraestructura & Mantenimiento'
+                          : 'Hitos';
+                      const catSt = CALENDAR_CATEGORY_STYLES[catKey] || CALENDAR_CATEGORY_STYLES.Hitos;
+                      const cd = getCountdownBadge(ev.date, ev.realizado);
+                      const canToggle =
+                        ev.source === 'sanidad' ||
+                        ev.source === 'proveedor' ||
+                        ev.originTable === 'tareas_campo' ||
+                        ev.originTable === 'eventos_sanitarios';
+                      const contextParts = [
+                        ev.rodeo && ev.rodeo !== 'San José' ? ev.rodeo : null,
+                        ev.producto || null,
+                      ].filter(Boolean);
+
+                      return (
                         <div
-                          className={`text-xs font-extrabold leading-snug break-words ${
-                            ev.realizado ? 'line-through text-slate-400' : 'text-slate-950'
+                          key={ev.id}
+                          className={`p-3 rounded-xl bg-white border border-slate-200/90 border-l-4 ${catSt.borderL} shadow-2xs hover:shadow-sm transition space-y-2 ${
+                            ev.realizado ? 'opacity-70' : ''
                           }`}
                         >
-                          {ev.title}
-                        </div>
-                        {(ev.rodeo || ev.dosis) && (
-                          <div className="text-[11px] text-slate-600 font-medium break-words">
-                            {ev.rodeo} {ev.dosis ? `· ${ev.dosis}` : ''}
-                          </div>
-                        )}
-                        {ev.observaciones && (
-                          <p className="text-[11px] text-slate-500 italic break-words">{ev.observaciones}</p>
-                        )}
-                        <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {ev.originTable === 'tareas_campo' && ev.raw && !ev.agendar_calendario && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleFijarEnCalendario(ev.raw, true);
-                                }}
-                                className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition"
-                                title="Fijar esta tarea en el Calendario"
-                              >
-                                <span>📌 Fijar en calendario</span>
-                              </button>
-                            )}
-                            {ev.originTable === 'tareas_campo' && onNavigate && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onNavigate('tareas', { tareaId: ev.originalId });
-                                }}
-                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
-                                title="Abrir y editar en Cuaderno de Campo"
-                              >
-                                <span>✏️ Cuaderno</span>
-                              </button>
-                            )}
-                            <a
-                              href={buildGoogleCalendarUrl(ev, selectedDateStr)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
-                              title="Abrir en Google Calendar"
+                          {/* Fila superior: chip categoría + cuenta regresiva */}
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border ${catSt.badge}`}
                             >
-                              <span>📅 Google Calendar</span>
-                            </a>
+                              {catKey === 'Infraestructura & Mantenimiento' ? 'Infraestructura' : catKey}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {rightPanelTab !== 'dia' && ev.date && (
+                                <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+                                  {formatFechaAR(ev.date)}
+                                </span>
+                              )}
+                              {cd && (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-extrabold uppercase tracking-wide ${cd.cls}`}
+                                >
+                                  {cd.label}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          {canToggle && (
+
+                          {/* Título legible + checkbox sincronizado */}
+                          <div className="flex items-start gap-2.5">
+                            {canToggle && (
+                              <input
+                                type="checkbox"
+                                checked={Boolean(ev.realizado)}
+                                onChange={() => handleToggleRealizado(ev)}
+                                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-emerald-700 cursor-pointer shrink-0"
+                                title={ev.realizado ? 'Reabrir' : 'Marcar como completada'}
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`text-sm font-semibold leading-snug break-words ${
+                                  ev.realizado ? 'line-through text-slate-500' : 'text-slate-900'
+                                }`}
+                              >
+                                {ev.title}
+                              </div>
+                              {contextParts.length > 0 && (
+                                <div className="text-[11px] text-slate-600 mt-0.5">
+                                  {contextParts.join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Pie sutil: Fijar / Abrir */}
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                            {ev.originTable === 'tareas_campo' && ev.raw && !ev.agendar_calendario ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleFijarEnCalendario(ev.raw, true)}
+                                className="text-[10.5px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                              >
+                                Fijar en calendario
+                              </button>
+                            ) : (
+                              <span />
+                            )}
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleToggleRealizado(ev);
+                              onClick={() => {
+                                if (ev.date) setSelectedDateStr(ev.date);
+                                setModalEventDetail(ev);
                               }}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
-                                ev.realizado
-                                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                                  : 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                              }`}
+                              className="text-[11px] font-bold text-emerald-800 hover:text-emerald-950 hover:underline cursor-pointer"
                             >
-                              <Check className="w-3 h-3" />
-                              <span>{ev.realizado ? 'Reabrir' : '✓ Marcar hecho'}</span>
+                              Abrir →
                             </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Próximos Hitos desde la fecha seleccionada */}
-              <div className="pt-3 border-t border-slate-200 space-y-2">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Próximos Hitos Pendientes
-                </div>
-                {proximosHitosAgenda.length === 0 ? (
-                  <p className="text-[11px] text-slate-500">Al día · Sin próximos hitos pendientes.</p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {proximosHitosAgenda.map((h) => (
-                      <div
-                        key={h.id}
-                        onClick={() => {
-                          setSelectedDateStr(h.date);
-                          setModalEventDetail(h);
-                        }}
-                        className="p-2 rounded-xl bg-white border border-slate-200/90 hover:border-emerald-300 flex items-start justify-between gap-2 cursor-pointer transition"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[11px] font-bold text-slate-900 leading-snug break-words">
-                            {h.title}
                           </div>
-                          <div className="text-[10px] text-slate-500">{h.rodeo || h.badge}</div>
                         </div>
-                        <span className="text-[10px] font-bold text-emerald-800 shrink-0 tabular-nums">
-                          {formatFechaAR(h.date)}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
           </div>
         </div>
