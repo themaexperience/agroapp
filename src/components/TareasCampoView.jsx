@@ -1041,6 +1041,43 @@ export default function TareasCampoView({
     }
   }
 
+  // Toggle 1-clic de "Agendar en Calendario" desde la lista del Cuaderno de Campo
+  async function handleToggleEnCalendario(tarea) {
+    if (!tarea || tarea._source === 'sanidad_legacy') return;
+    try {
+      const meta = parseTareaMeta(tarea);
+      const nextVal = !meta.agendar_calendario;
+      const vetMatch = String(tarea.observaciones || '').match(/\[VET_ID:[^\]]+\]/i);
+      const ubicMatch = String(tarea.observaciones || '').match(/\[UBIC:[^\]]+\]/i);
+      const baseObs = [vetMatch?.[0], meta.observacionesLimpias, ubicMatch?.[0]]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      const obsNueva = encodeTareaObservaciones(baseObs, {
+        tipo_registro: meta.tipo_registro,
+        es_obra: meta.es_obra,
+        agendar_calendario: nextVal,
+        plazo_compra: meta.plazo_compra,
+        ambito_ejecucion: meta.ambito_ejecucion,
+        duracion_estimada: meta.duracion_estimada,
+      });
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update({ observaciones: obsNueva })
+        .eq('id', tarea.id);
+      if (error) throw error;
+      notify?.(
+        nextVal
+          ? `"${tarea.titulo}" agendada en el Calendario.`
+          : `"${tarea.titulo}" quitada del Calendario.`,
+        'info'
+      );
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error al actualizar calendario: ${err.message}`, 'error');
+    }
+  }
+
   // Acción rápida: convertir una "Notas / General" en tarea de otra categoría conservando todos sus datos
   async function handleConvertirNotaATarea(tarea, nuevoTipo) {
     if (!tarea || !nuevoTipo || tarea._source === 'sanidad_legacy') return;
@@ -1391,21 +1428,27 @@ ${texto}`,
         tasks: parsedTasks.map((t, i) => {
           const tit = String(t.title || t.titulo || '').trim();
           const yaCreada = existingNorms.some((ex) => ex && tit && (ex.includes(normTitle(tit).slice(0, 18)) || normTitle(tit).includes(ex.slice(0, 18))));
+          const destinoInit =
+            t.kind === 'compra'
+              ? 'Compras'
+              : t.kind === 'recordatorio'
+              ? 'Notas / General'
+              : 'Hacienda & Sanidad';
+          const fechaInit =
+            (t.due_date || t.fecha_limite) && /^\d{4}-\d{2}-\d{2}$/.test(t.due_date || t.fecha_limite)
+              ? (t.due_date || t.fecha_limite)
+              : '';
           return {
             _id: `vt-${i}-${Date.now()}`,
             checked: !yaCreada,
             yaCreada,
             titulo: tit || 'Tarea operativa',
-            destino:
-              t.kind === 'compra'
-                ? 'Compras'
-                : t.kind === 'recordatorio'
-                ? 'Notas / General'
-                : 'Hacienda & Sanidad',
+            destino: destinoInit,
             rodeo_or_lot: t.rodeo_or_lot || vetItem.rodeo_nombre || '',
             categoria: t.category || t.categoria || (t.kind === 'compra' ? 'Compras' : 'Sanidad'),
             prioridad: t.priority === 'Alta' || t.prioridad === 'Alta' ? 'Alta' : 'Normal',
-            fecha_limite: (t.due_date || t.fecha_limite) && /^\d{4}-\d{2}-\d{2}$/.test(t.due_date || t.fecha_limite) ? (t.due_date || t.fecha_limite) : '',
+            fecha_limite: fechaInit,
+            agendar_calendario: destinoInit === 'Hacienda & Sanidad' && Boolean(fechaInit),
             reason: t.reason || '',
             potrero_numero: potDefault,
           };
@@ -1434,7 +1477,10 @@ ${texto}`,
         const obsBase = `${tag} Derivada de indicación veterinaria (${vetItem.rodeo_nombre || 'General'} · ${formatFechaAR(vetItem.fecha)})`;
         const obsConMeta = encodeTareaObservaciones(obsBase, {
           tipo_registro: destinoFinal,
-          agendar_calendario: destinoFinal !== 'Compras' && destinoFinal !== 'Notas / General',
+          agendar_calendario:
+            tk.agendar_calendario !== undefined
+              ? Boolean(tk.agendar_calendario)
+              : destinoFinal !== 'Compras' && destinoFinal !== 'Notas / General',
           ambito_ejecucion:
             destinoFinal === 'Hacienda & Sanidad' || destinoFinal === 'Infraestructura & Mantenimiento'
               ? 'Empleados'
@@ -3796,17 +3842,40 @@ ${texto}`,
                       {/* Derecha: únicamente Fecha límite + Menú ••• */}
                       <div className="flex items-center gap-2 shrink-0">
                         {t.fecha_limite && (
-                          <span
-                            className={`text-xs font-semibold tabular-nums whitespace-nowrap ${
-                              esVencida
-                                ? 'text-rose-700 font-bold'
-                                : venceHoy
-                                ? 'text-amber-700 font-bold'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            {formatFechaAR(t.fecha_limite)}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`text-xs font-semibold tabular-nums whitespace-nowrap ${
+                                esVencida
+                                  ? 'text-rose-700 font-bold'
+                                  : venceHoy
+                                  ? 'text-amber-700 font-bold'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {formatFechaAR(t.fecha_limite)}
+                            </span>
+                            {t._source !== 'sanidad_legacy' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleEnCalendario(t);
+                                }}
+                                className={`w-7 h-7 rounded-lg border text-xs flex items-center justify-center transition cursor-pointer ${
+                                  metaTarea.agendar_calendario
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                                    : 'bg-slate-50 border-slate-200 text-slate-400 opacity-65 hover:opacity-100 hover:text-slate-700'
+                                }`}
+                                title={
+                                  metaTarea.agendar_calendario
+                                    ? 'Visible en Calendario (clic para quitar)'
+                                    : 'Agendar en Calendario en 1 clic'
+                                }
+                              >
+                                📅
+                              </button>
+                            )}
+                          </div>
                         )}
 
                         <div className="relative">
@@ -6108,17 +6177,43 @@ ${texto}`,
                       type="date"
                       value={tk.fecha_limite || ''}
                       onChange={(e) => {
+                        const newFecha = e.target.value;
                         const next = vetIaTasksModal.tasks.map((x, i) =>
-                          i === idx ? { ...x, fecha_limite: e.target.value } : x
+                          i === idx
+                            ? {
+                                ...x,
+                                fecha_limite: newFecha,
+                                agendar_calendario:
+                                  x.destino === 'Hacienda & Sanidad' && Boolean(newFecha)
+                                    ? true
+                                    : x.agendar_calendario,
+                              }
+                            : x
                         );
                         setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
                       }}
                       className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
                     />
                   </div>
-                  {tk.reason && (
-                    <div className="pl-6 text-[10.5px] text-slate-500 italic">{tk.reason}</div>
-                  )}
+                  <div className="pl-6 flex items-center justify-between gap-2 flex-wrap">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(tk.agendar_calendario)}
+                        onChange={(e) => {
+                          const next = vetIaTasksModal.tasks.map((x, i) =>
+                            i === idx ? { ...x, agendar_calendario: e.target.checked } : x
+                          );
+                          setVetIaTasksModal({ ...vetIaTasksModal, tasks: next });
+                        }}
+                        className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-700 cursor-pointer"
+                      />
+                      <span>📅 Calendario</span>
+                    </label>
+                    {tk.reason && (
+                      <div className="text-[10.5px] text-slate-500 italic">{tk.reason}</div>
+                    )}
+                  </div>
                 </div>
               ))}
               <button

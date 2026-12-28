@@ -42,10 +42,24 @@ import {
   buildGoogleCalendarUrl,
   calcularRangoSemanal,
   formatRangoProveedorAR,
+  TIPOS_REGISTRO_CUADERNO,
   parseTareaMeta,
+  encodeTareaObservaciones,
   parseSiembraVentana,
   cleanTaskDescription,
 } from '../utils/dateHelper';
+
+function normalizeDateIso(val) {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const arMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (arMatch) {
+    const [, dd, mm, yyyy] = arMatch;
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+  return null;
+}
 import {
   getSanJoseLogoDataUrl,
   drawSanJosePdfHeader,
@@ -158,15 +172,25 @@ export default function CalendarioSanitarioView({
   const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REALIZADOS'
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Capas activas en la agenda del calendario (Compras y Gestión apagado por defecto para no saturar)
+  // Capas activas en la agenda del calendario
   const [layers, setLayers] = useState({
     sanidad: true, // Ámbar / Naranja (Vacunaciones y antiparasitarios)
     manejo: true, // Esmeralda (Reproductivo y manejo: Entore, Tacto, etc.)
     siembras: true, // Azul / Cian (Siembras y labores)
     tareas: true, // Violeta (Mantenimiento y campo agendado)
     proveedores: true, // Naranja / Ámbar (Proveedores y logística de campo)
-    compras_gestion: false, // Índigo (Lista de Compras, Gestión & Consultas)
+    compras_gestion: true,
   });
+
+  // Filtros por categoría del Cuaderno de Campo y switch "Solo agendadas" vs "Todas con fecha"
+  const [cuadernoFilter, setCuadernoFilter] = useState({
+    'Hacienda & Sanidad': true,
+    'Infraestructura & Mantenimiento': true,
+    Compras: true,
+    'Gestión & Decisiones': true,
+    'Notas / General': true,
+  });
+  const [soloAgendadas, setSoloAgendadas] = useState(true);
 
   // Modales y estados de trabajo
   const [saving, setSaving] = useState(false);
@@ -428,42 +452,50 @@ export default function CalendarioSanitarioView({
       });
     }
 
-    // 4. Tareas Operativas de Campo (Mantenimiento) y Compras/Gestión (respetando agendar_calendario)
-    if (layers.tareas || layers.compras_gestion) {
-      tareas.forEach((t) => {
-        const meta = parseTareaMeta(t);
-        const esCompraOGestion = meta.tipo_registro !== 'Campo & Mantenimiento';
+    // 4. Tareas del Cuaderno de Campo (fuente única de verdad, con filtro por categoría y switch Solo agendadas / Todas con fecha)
+    (tareas || []).forEach((t) => {
+      const dStr = normalizeDateIso(t.fecha_limite || t.fecha);
+      if (!dStr) return;
 
-        // Si no fue marcada para agendar en calendario, solo se muestra si el usuario enciende "Compras y Gestión"
-        if (!meta.agendar_calendario && !layers.compras_gestion) return;
-        if (esCompraOGestion && !layers.compras_gestion) return;
-        if (!esCompraOGestion && !layers.tareas) return;
+      const meta = parseTareaMeta(t);
+      const tipoReg = meta.tipo_registro || 'Infraestructura & Mantenimiento';
+      if (!cuadernoFilter[tipoReg]) return;
 
-        const dStr = t.fecha_limite || t.fecha || (t.created_at ? t.created_at.slice(0, 10) : null);
-        if (!dStr) return;
+      const isAgendada = Boolean(meta.agendar_calendario);
+      if (soloAgendadas && !isAgendada) return;
 
-        list.push({
-          id: `tarea_${t.id}`,
-          originalId: t.id,
-          originTable: 'tareas_campo',
-          source: 'tarea',
-          categoryGroup: esCompraOGestion ? 'compras_gestion' : 'tareas',
-          colorCategory: esCompraOGestion ? 'indigo' : 'purple',
-          badge: esCompraOGestion ? meta.tipo_registro : 'Mantenimiento',
-          tipo: t.categoria ? `${meta.tipo_registro} (${t.categoria})` : meta.tipo_registro,
-          title: t.titulo || t.descripcion || 'Tarea operativa',
-          date: dStr,
-          realizado: Boolean(t.completada),
-          producto: t.responsable || t.asignado_a || 'Equipo campo',
-          categoria: t.prioridad ? `Prioridad: ${t.prioridad}` : (t.categoria || 'Operativo'),
-          rodeo: t.potrero_numero ? `Potrero #${t.potrero_numero}` : 'San José',
-          dosis: t.estado || 'En curso',
-          mes_epoca: 'Campo',
-          observaciones: meta.observacionesLimpias || t.notas || t.descripcion || '',
-          raw: t,
-        });
+      const styleByTipo = {
+        'Hacienda & Sanidad': { color: 'amber', badge: '🐄 Hacienda & Sanidad', group: 'sanidad' },
+        'Infraestructura & Mantenimiento': { color: 'purple', badge: '🔧 Infraestructura', group: 'tareas' },
+        Compras: { color: 'indigo', badge: '🛒 Compras', group: 'compras_gestion' },
+        'Gestión & Decisiones': { color: 'emerald', badge: '📋 Gestión', group: 'compras_gestion' },
+        'Notas / General': { color: 'slate', badge: '📝 Notas', group: 'compras_gestion' },
+      };
+      const st = styleByTipo[tipoReg] || styleByTipo['Infraestructura & Mantenimiento'];
+
+      list.push({
+        id: `tarea_${t.id}`,
+        originalId: t.id,
+        originTable: 'tareas_campo',
+        source: 'tarea',
+        categoryGroup: st.group,
+        tipo_registro: tipoReg,
+        agendar_calendario: isAgendada,
+        colorCategory: st.color,
+        badge: st.badge,
+        tipo: t.categoria ? `${tipoReg} (${t.categoria})` : tipoReg,
+        title: t.titulo || t.descripcion || 'Tarea operativa',
+        date: dStr,
+        realizado: Boolean(t.completada || t.estado === 'completada' || t.estado === 'Completada'),
+        producto: t.responsable || t.asignado_a || 'Equipo campo',
+        categoria: t.prioridad ? `Prioridad: ${t.prioridad}` : (t.categoria || 'Operativo'),
+        rodeo: t.potrero_numero ? `Potrero #${t.potrero_numero}` : 'San José',
+        dosis: t.estado || 'Pendiente',
+        mes_epoca: 'Cuaderno de Campo',
+        observaciones: meta.observacionesLimpias || t.notas || t.descripcion || '',
+        raw: t,
       });
-    }
+    });
 
     // 5. Proveedores y Servicios Esperados (Naranja / Ámbar cálido)
     if (layers.proveedores) {
@@ -530,7 +562,42 @@ export default function CalendarioSanitarioView({
     }
 
     return list;
-  }, [effectiveSanitarios, siembras, tareas, effectiveProveedores, potreros, layers]);
+  }, [effectiveSanitarios, siembras, tareas, effectiveProveedores, potreros, layers, cuadernoFilter, soloAgendadas]);
+
+  async function handleToggleFijarEnCalendario(tareaObj, nextVal) {
+    if (!tareaObj?.id) return;
+    try {
+      const meta = parseTareaMeta(tareaObj);
+      const vetMatch = String(tareaObj.observaciones || '').match(/\[VET_ID:[^\]]+\]/i);
+      const ubicMatch = String(tareaObj.observaciones || '').match(/\[UBIC:[^\]]+\]/i);
+      const baseObs = [vetMatch?.[0], meta.observacionesLimpias, ubicMatch?.[0]]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      const obsNueva = encodeTareaObservaciones(baseObs, {
+        tipo_registro: meta.tipo_registro,
+        es_obra: meta.es_obra,
+        agendar_calendario: Boolean(nextVal),
+        plazo_compra: meta.plazo_compra,
+        ambito_ejecucion: meta.ambito_ejecucion,
+        duracion_estimada: meta.duracion_estimada,
+      });
+      const { error } = await supabase
+        .from('tareas_campo')
+        .update({ observaciones: obsNueva })
+        .eq('id', tareaObj.id);
+      if (error) throw error;
+      notify?.(
+        nextVal
+          ? `"${tareaObj.titulo}" fijada en el Calendario.`
+          : `"${tareaObj.titulo}" quitada del Calendario.`,
+        'success'
+      );
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error actualizando calendario: ${err.message}`, 'error');
+    }
+  }
 
   // Mapa de eventos indexados por fecha 'YYYY-MM-DD'
   // Nota: Los proveedores de semana o rango se excluyen de las celdas diarias puntuales
@@ -2058,136 +2125,96 @@ export default function CalendarioSanitarioView({
       </div>
 
       {/* ========================================================================= */}
-      {/* BARRA UNIFICADA DE FILTROS Y CAPAS DEL CALENDARIO (sin tarjeta anidada)   */}
+      {/* BARRA UNIFICADA DE FILTROS Y CAPAS DEL CALENDARIO (responsive móvil)      */}
       {/* ========================================================================= */}
-      <div className="pb-3 border-b border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-        {/* Botón rápido 'Todas' */}
-        <button
-          type="button"
-          onClick={() =>
-            setLayers({
-              sanidad: true,
-              manejo: true,
-              siembras: true,
-              tareas: true,
-              proveedores: true,
-              compras_gestion: true,
-            })
-          }
-          className={`px-3 py-1.5 rounded-xl font-black text-xs transition cursor-pointer shrink-0 border ${
-            layers.sanidad &&
-            layers.manejo &&
-            layers.siembras &&
-            layers.tareas &&
-            layers.proveedores &&
-            layers.compras_gestion
-              ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-              : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
-          }`}
-          title="Activar todas las categorías del calendario"
-        >
-          Todas
-        </button>
+      <div className="pb-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Chip Hitos (entore, tacto, pasturas/siembras, proveedores) */}
+          {(() => {
+            const hitosOn = layers.sanidad || layers.manejo || layers.siembras || layers.proveedores;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !hitosOn;
+                  setLayers((prev) => ({
+                    ...prev,
+                    sanidad: next,
+                    manejo: next,
+                    siembras: next,
+                    proveedores: next,
+                  }));
+                }}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
+                  hitosOn
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title="Hitos productivos (entore, tacto, pasturas/siembras y proveedores)"
+              >
+                <span>🌾 Hitos</span>
+              </button>
+            );
+          })()}
 
-        <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
+          <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
 
-        {/* 1. Sanidad & Reprod. (independiente de Siembras) */}
-        <button
-          type="button"
-          onClick={() => {
-            const nextVal = !(layers.sanidad || layers.manejo);
-            setLayers({ ...layers, sanidad: nextVal, manejo: nextVal });
-          }}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.sanidad || layers.manejo
-              ? 'bg-amber-50 text-amber-950 border-amber-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Protocolos Sanitarios y Manejo Reproductivo"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.sanidad || layers.manejo ? 'bg-amber-600 shadow-xs' : 'bg-slate-400'
+          {/* 5 categorías del Cuaderno de Campo */}
+          {[
+            { key: 'Hacienda & Sanidad', short: '🐄 Hacienda & Sanidad', activeCls: 'bg-amber-50 text-amber-950 border-amber-300' },
+            { key: 'Infraestructura & Mantenimiento', short: '🔧 Infraestructura', activeCls: 'bg-purple-50 text-purple-950 border-purple-300' },
+            { key: 'Compras', short: '🛒 Compras', activeCls: 'bg-indigo-50 text-indigo-950 border-indigo-300' },
+            { key: 'Gestión & Decisiones', short: '📋 Gestión', activeCls: 'bg-emerald-50 text-emerald-950 border-emerald-300' },
+            { key: 'Notas / General', short: '📝 Notas', activeCls: 'bg-slate-100 text-slate-900 border-slate-300' },
+          ].map((cat) => {
+            const isOn = Boolean(cuadernoFilter[cat.key]);
+            return (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() =>
+                  setCuadernoFilter((prev) => ({ ...prev, [cat.key]: !prev[cat.key] }))
+                }
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition cursor-pointer border shrink-0 ${
+                  isOn
+                    ? `${cat.activeCls} shadow-xs`
+                    : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100 hover:text-slate-700'
+                }`}
+                title={`Mostrar u ocultar tareas de ${cat.key}`}
+              >
+                <span>{cat.short}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Switch compacto: Solo agendadas / Todas con fecha */}
+        <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSoloAgendadas(true)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+              soloAgendadas
+                ? 'bg-white text-slate-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
-          />
-          <span className="font-extrabold">Sanidad &amp; Reprod.</span>
-        </button>
-
-        {/* 2. Siembras (independiente) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, siembras: !layers.siembras })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.siembras
-              ? 'bg-sky-50 text-sky-950 border-sky-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Ventanas y labores de Siembra"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.siembras ? 'bg-sky-600 shadow-xs' : 'bg-slate-400'
+            title="Mostrar solo hitos y tareas fijadas en calendario"
+          >
+            Solo agendadas
+          </button>
+          <button
+            type="button"
+            onClick={() => setSoloAgendadas(false)}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer ${
+              !soloAgendadas
+                ? 'bg-white text-emerald-900 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
-          />
-          <span className="font-extrabold">Siembras</span>
-        </button>
-
-        {/* 2. Proveedores (Naranja) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, proveedores: !layers.proveedores })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.proveedores
-              ? 'bg-orange-50 text-orange-950 border-orange-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Proveedores y Logística de Campo"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.proveedores ? 'bg-orange-500 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Proveedores</span>
-        </button>
-
-        {/* 3. Mantenimiento (Violeta) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, tareas: !layers.tareas })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.tareas
-              ? 'bg-purple-50 text-purple-950 border-purple-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Campo y Mantenimiento agendado"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.tareas ? 'bg-purple-500 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Mantenimiento</span>
-        </button>
-
-        {/* 4. Compras y Gestión (Índigo — apagado por defecto para no saturar) */}
-        <button
-          type="button"
-          onClick={() => setLayers({ ...layers, compras_gestion: !layers.compras_gestion })}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border shrink-0 ${
-            layers.compras_gestion
-              ? 'bg-indigo-50 text-indigo-950 border-indigo-300 shadow-xs'
-              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-800'
-          }`}
-          title="Lista de Compras, Gestión & Decisiones y Consultas del Cuaderno"
-        >
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              layers.compras_gestion ? 'bg-indigo-600 shadow-xs' : 'bg-slate-400'
-            }`}
-          />
-          <span className="font-extrabold">Compras y Gestión</span>
-        </button>
+            title="Sumar también tareas del Cuaderno con fecha que aún no están fijadas en calendario"
+          >
+            Todas con fecha
+          </button>
+        </div>
       </div>
 
       {/* ========================================================================= */}
@@ -3105,7 +3132,11 @@ export default function CalendarioSanitarioView({
                       <div
                         key={ev.id}
                         onClick={() => setModalEventDetail(ev)}
-                        className="p-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition space-y-2 cursor-pointer"
+                        className={`p-3 rounded-xl transition space-y-2 cursor-pointer ${
+                          ev.originTable === 'tareas_campo' && !ev.agendar_calendario
+                            ? 'bg-slate-50/80 border border-dashed border-slate-300 hover:border-emerald-400'
+                            : 'bg-white border border-slate-200 hover:border-slate-300'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span
@@ -3124,7 +3155,11 @@ export default function CalendarioSanitarioView({
                             {ev.realizado ? '✓ Realizado' : 'Pendiente'}
                           </span>
                         </div>
-                        <div className="text-xs font-extrabold text-slate-950 leading-snug break-words">
+                        <div
+                          className={`text-xs font-extrabold leading-snug break-words ${
+                            ev.realizado ? 'line-through text-slate-400' : 'text-slate-950'
+                          }`}
+                        >
                           {ev.title}
                         </div>
                         {(ev.rodeo || ev.dosis) && (
@@ -3136,16 +3171,44 @@ export default function CalendarioSanitarioView({
                           <p className="text-[11px] text-slate-500 italic break-words">{ev.observaciones}</p>
                         )}
                         <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5 flex-wrap">
-                          <a
-                            href={buildGoogleCalendarUrl(ev, selectedDateStr)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
-                            title="Abrir en Google Calendar"
-                          >
-                            <span>📅 Google Calendar</span>
-                          </a>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {ev.originTable === 'tareas_campo' && ev.raw && !ev.agendar_calendario && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleToggleFijarEnCalendario(ev.raw, true);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition"
+                                title="Fijar esta tarea en el Calendario"
+                              >
+                                <span>📌 Fijar en calendario</span>
+                              </button>
+                            )}
+                            {ev.originTable === 'tareas_campo' && onNavigate && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onNavigate('tareas', { tareaId: ev.originalId });
+                                }}
+                                className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                title="Abrir y editar en Cuaderno de Campo"
+                              >
+                                <span>✏️ Cuaderno</span>
+                              </button>
+                            )}
+                            <a
+                              href={buildGoogleCalendarUrl(ev, selectedDateStr)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-sky-50 text-slate-700 hover:text-sky-800 border border-slate-200 text-[10px] font-bold inline-flex items-center gap-1 transition"
+                              title="Abrir en Google Calendar"
+                            >
+                              <span>📅 Google Calendar</span>
+                            </a>
+                          </div>
                           {canToggle && (
                             <button
                               type="button"
