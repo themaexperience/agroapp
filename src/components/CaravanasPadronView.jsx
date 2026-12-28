@@ -57,6 +57,7 @@ import {
   SortableTh,
   DateRangeQuickFilter,
 } from '../utils/useTableSortAndDateFilter';
+import SearchableSelect from './SearchableSelect.jsx';
 
 const PAGE_SIZE = 50;
 
@@ -2617,26 +2618,25 @@ export default function CaravanasPadronView({
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Rodeo Destino *
                   </label>
-                  <select
-                    required
-                    value={colocarForm.rodeo_id}
-                    onChange={(e) =>
-                      setColocarForm({ ...colocarForm, rodeo_id: e.target.value })
+                  <SearchableSelect
+                    value={colocarForm.rodeo_id ? String(colocarForm.rodeo_id) : ''}
+                    onChange={(val) =>
+                      setColocarForm({ ...colocarForm, rodeo_id: val })
                     }
-                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
-                  >
-                    <option value="">-- Elegir rodeo --</option>
-                    {rodeos.map((r) => {
+                    placeholder="-- Elegir rodeo --"
+                    searchPlaceholder="Buscar rodeo o potrero..."
+                    options={rodeos.map((r) => {
+                      const tot = getRodeoTotalCabezas(r);
                       const desglose = formatRodeoDesglose(r);
-                      return (
-                        <option key={r.id} value={r.id}>
-                          {r.nombre}
-                          {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
-                          {getRodeoTotalCabezas(r)} cab.{desglose ? ` — ${desglose}` : ''}
-                        </option>
-                      );
+                      return {
+                        value: String(r.id),
+                        label: `${r.nombre}${r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''}`,
+                        badge: `${tot} cab.`,
+                        sublabel: desglose || '',
+                        keywords: `${r.nombre} potrero ${r.potrero_numero || ''}`,
+                      };
                     })}
-                  </select>
+                  />
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">

@@ -69,6 +69,7 @@ import { registrarAuditLog } from '../utils/auditLogger';
 import GeminiLiquidacionModal from './GeminiLiquidacionModal.jsx';
 import CaravanasManagerModal from './CaravanasManagerModal.jsx';
 import CaravanasPadronView from './CaravanasPadronView.jsx';
+import MangaSessionsView from './MangaSessionsView.jsx';
 import ConciliadorCaravanasIaModal from './ConciliadorCaravanasIaModal.jsx';
 import { getEstadoCaravanaCanonico, isCaravanaInRange } from '../utils/caravanasHelper.js';
 import { sincronizarAuditoriaOficialEnBaseDeDatos } from '../utils/caravanasAuditoriaOficial.js';
@@ -6185,6 +6186,18 @@ export default function RodeosCaravanasView({
               </button>
               <button
                 type="button"
+                onClick={() => setSubTab('manga')}
+                className={`px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-bold transition flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
+                  subTab === 'manga'
+                    ? 'bg-emerald-900 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900 bg-white/60 sm:bg-transparent'
+                }`}
+                title="Registrar pasadas de bastón/manga multi-rodeo, CC y exportar PDF/CSV"
+              >
+                <span className="truncate">📋 Sesión de Manga</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setSubTab('linea_tiempo')}
                 className={`px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg text-xs font-extrabold transition flex items-center justify-center sm:justify-start gap-1.5 cursor-pointer ${
                   subTab === 'linea_tiempo'
@@ -8973,6 +8986,19 @@ export default function RodeosCaravanasView({
             )}
           </div>
         </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* SUB-VISTA MANGA: SESIONES DE MANGA MULTI-RODEO                       */}
+      {/* ==================================================================== */}
+      {subTab === 'manga' && (
+        <MangaSessionsView
+          animales={animales}
+          cajasCaravanas={cajasCaravanas}
+          rodeos={rodeos}
+          onRefresh={onRefresh}
+          notify={notify}
+        />
       )}
 
       {/* ==================================================================== */}
