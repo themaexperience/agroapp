@@ -219,22 +219,47 @@ export function getMotivoBajaLabel(animal) {
  * Columnas de categorías ganaderas de un rodeo para descontar cabezas en bajas.
  */
 export const RODEO_CATEGORY_COLUMNS = [
-  { key: 'terneros', label: 'Terneros' },
-  { key: 'terneras', label: 'Terneras' },
-  { key: 'novillitos', label: 'Novillitos' },
-  { key: 'novillos', label: 'Novillos' },
-  { key: 'vaquillonas', label: 'Vaquillonas' },
-  { key: 'vacas', label: 'Vacas' },
-  { key: 'vacas_cut', label: 'Vacas CUT' },
-  { key: 'toros', label: 'Toros' },
+  { key: 'terneros', label: 'Terneros', short: 'tern.' },
+  { key: 'terneras', label: 'Terneras', short: 'tern.' },
+  { key: 'novillitos', label: 'Novillitos', short: 'nov.' },
+  { key: 'novillos', label: 'Novillos', short: 'nov.' },
+  { key: 'vaquillonas_reposicion', label: 'Vaquillonas Repos.', short: 'vaq.' },
+  { key: 'vaquillonas', label: 'Vaquillonas', short: 'vaq.' },
+  { key: 'vacas', label: 'Vacas', short: 'vacas' },
+  { key: 'vacas_cut', label: 'Vacas CUT', short: 'CUT' },
+  { key: 'toros_padres', label: 'Toros Padres', short: 'toros' },
+  { key: 'toritos', label: 'Toritos', short: 'toritos' },
+  { key: 'toros', label: 'Toros', short: 'toros' },
 ];
 
 /**
- * Calcula el total de cabezas actual de un rodeo.
+ * Calcula el total de cabezas actual de un rodeo (sumando todas las categorías activas).
  */
 export function getRodeoTotalCabezas(rodeo) {
   if (!rodeo) return 0;
   return RODEO_CATEGORY_COLUMNS.reduce((acc, c) => acc + (parseInt(rodeo[c.key], 10) || 0), 0);
+}
+
+/**
+ * Devuelve un desglose compacto de categorías activas si el rodeo tiene más de una categoría
+ * (ej. "96 vaq. · 5 tern.").
+ */
+export function formatRodeoDesglose(rodeo) {
+  if (!rodeo) return '';
+  const parts = [];
+  const vaq = (parseInt(rodeo.vaquillonas_reposicion, 10) || 0) + (parseInt(rodeo.vaquillonas, 10) || 0);
+  const vac = parseInt(rodeo.vacas, 10) || 0;
+  const cut = parseInt(rodeo.vacas_cut, 10) || 0;
+  const tern = (parseInt(rodeo.terneros, 10) || 0) + (parseInt(rodeo.terneras, 10) || 0);
+  const nov = (parseInt(rodeo.novillitos, 10) || 0) + (parseInt(rodeo.novillos, 10) || 0);
+  const tor = (parseInt(rodeo.toros_padres, 10) || 0) + (parseInt(rodeo.toritos, 10) || 0) + (parseInt(rodeo.toros, 10) || 0);
+  if (vac > 0) parts.push(`${vac} vac.`);
+  if (vaq > 0) parts.push(`${vaq} vaq.`);
+  if (cut > 0) parts.push(`${cut} CUT`);
+  if (tern > 0) parts.push(`${tern} tern.`);
+  if (nov > 0) parts.push(`${nov} nov.`);
+  if (tor > 0) parts.push(`${tor} toros`);
+  return parts.length > 1 ? parts.join(' · ') : '';
 }
 
 /**

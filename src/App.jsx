@@ -131,27 +131,7 @@ const TAB_ALIASES = {
 };
 
 function resolveTabFromLocation() {
-  if (typeof window === 'undefined') return { tab: 'inicio', navCtx: null };
-  try {
-    const rawHash = (window.location.hash || '').replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
-    const rawQuery = new URLSearchParams(window.location.search).get('tab')?.trim().toLowerCase() || '';
-    const raw = rawHash || rawQuery;
-
-    if (raw) {
-      const normalized = TAB_ALIASES[raw] || raw;
-      if (VALID_APP_TABS.has(normalized)) {
-        const navCtx = raw === 'proveedores' ? { subTab: 'proveedores' } : null;
-        return { tab: normalized, navCtx };
-      }
-    }
-
-    const saved = localStorage.getItem('sanjose_active_tab');
-    if (saved && VALID_APP_TABS.has(saved)) {
-      return { tab: saved, navCtx: null };
-    }
-  } catch {
-    // ignore URL/storage errors
-  }
+  // Al abrir o recargar la app, arrancar siempre en Inicio
   return { tab: 'inicio', navCtx: null };
 }
 

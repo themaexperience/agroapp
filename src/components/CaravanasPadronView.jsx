@@ -49,6 +49,7 @@ import {
   getMotivoBajaLabel,
   RODEO_CATEGORY_COLUMNS,
   getRodeoTotalCabezas,
+  formatRodeoDesglose,
   buildRodeoDescuentoPatch,
 } from '../utils/caravanasHelper';
 import {
@@ -82,8 +83,9 @@ export default function CaravanasPadronView({
   const [filterEstado, setFilterEstado] = useState('TODOS'); // 'TODOS' | 'DISPONIBLE' | 'COLOCADA' | 'BAJA'
   const [filterRodeo, setFilterRodeo] = useState(initialRodeoFilter || 'TODOS');
   const [filterCajaId, setFilterCajaId] = useState(null);
-  // Por defecto Caja #5 y Caja #6 arrancan EXPANDIDAS; solo guardamos las que el usuario contraiga
-  const [collapsedSubCajas, setCollapsedSubCajas] = useState({});
+  // Todas las filas con sub-cajas arrancan COLAPSADAS por defecto
+  const [expandedSubCajas, setExpandedSubCajas] = useState({});
+  const [showTerminadasByCaja, setShowTerminadasByCaja] = useState({});
 
   const buildSubCajasFisicas = (caja) => {
     const desdeStr = String(caja.desde || caja.rango_desde || '').trim();
@@ -1640,13 +1642,19 @@ export default function CaravanasPadronView({
                                 subList.length > 0
                                   ? `${subList.length} cajas de ${subList[0].capacidad}`
                                   : null;
+                              const abiertasCount = subList.filter((s) => s.estado === 'Abierta').length;
                               return (
                                 <>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-extrabold text-slate-900">Caja #{c.caja_numero}</span>
                                     {chipSub && (
-                                      <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9.5px] font-extrabold whitespace-nowrap">
+                                      <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 text-[9.5px] font-bold whitespace-nowrap">
                                         {chipSub}
+                                      </span>
+                                    )}
+                                    {abiertasCount > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[9.5px] font-extrabold whitespace-nowrap">
+                                        {abiertasCount === 1 ? '1 abierta' : `${abiertasCount} abiertas`}
                                       </span>
                                     )}
                                   </div>
@@ -1699,22 +1707,22 @@ export default function CaravanasPadronView({
                               {(() => {
                                 const subBtnList = buildSubCajasFisicas(c);
                                 if (subBtnList.length === 0) return null;
-                                const isOpen = !collapsedSubCajas[String(c.id)];
+                                const isOpen = Boolean(expandedSubCajas[String(c.id)]);
                                 return (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      setCollapsedSubCajas((prev) => ({
+                                      setExpandedSubCajas((prev) => ({
                                         ...prev,
                                         [String(c.id)]: !prev[String(c.id)],
                                       }))
                                     }
-                                    className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer ${
+                                    className={`px-2 py-1 rounded-lg font-bold text-[11px] transition cursor-pointer border ${
                                       isOpen
-                                        ? 'bg-indigo-700 text-white'
-                                        : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                        ? 'bg-slate-800 text-white border-slate-800'
+                                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                                     }`}
-                                    title="Mostrar u ocultar desglose por sub-cajas físicas (25 / 50 u.)"
+                                    title="Ver desglose compacto por sub-cajas físicas"
                                   >
                                     Sub-cajas ({subBtnList.length}) {isOpen ? '▾' : '▸'}
                                   </button>
@@ -1746,28 +1754,38 @@ export default function CaravanasPadronView({
                             </div>
                           </td>
                         </tr>
-                        {!collapsedSubCajas[String(c.id)] && (() => {
+                        {Boolean(expandedSubCajas[String(c.id)]) && (() => {
                           const subCajas = buildSubCajasFisicas(c);
                           if (subCajas.length === 0) return null;
+                          const abiertas = subCajas.filter((s) => s.estado === 'Abierta');
+                          const cerradas = subCajas.filter((s) => s.estado === 'Cerrada');
+                          const terminadas = subCajas.filter((s) => s.estado === 'Terminada');
+                          const showTerm = Boolean(showTerminadasByCaja[String(c.id)]);
+                          const visibles = showTerm
+                            ? [...abiertas, ...cerradas, ...terminadas]
+                            : [...abiertas, ...cerradas];
                           return (
                             <tr key={`sub-${c.id}`} className="bg-slate-50/90">
-                              <td colSpan={7} className="p-3">
-                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                                  {subCajas.map((sub) => (
-                                    <div
-                                      key={sub.idx}
-                                      className={`p-3 rounded-xl border flex flex-col justify-between gap-2 text-[11px] ${
-                                        sub.estado === 'Cerrada'
-                                          ? 'bg-white border-emerald-200/80'
-                                          : sub.estado === 'Abierta'
-                                            ? 'bg-amber-50/30 border-amber-200'
-                                            : 'bg-slate-50/80 border-slate-200 opacity-80'
-                                      }`}
-                                    >
-                                      <div className="space-y-1">
-                                        <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                                          <span className="font-black text-slate-900">
+                              <td colSpan={7} className="px-3 py-2.5">
+                                <div className="rounded-xl border border-slate-200/90 bg-white overflow-hidden">
+                                  <div className="divide-y divide-slate-100">
+                                    {visibles.map((sub) => (
+                                      <div
+                                        key={sub.idx}
+                                        className={`px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                                          sub.estado === 'Abierta'
+                                            ? 'bg-amber-50/40'
+                                            : sub.estado === 'Terminada'
+                                              ? 'bg-slate-50/70 opacity-70'
+                                              : 'bg-white'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                          <span className="font-extrabold text-slate-900 whitespace-nowrap">
                                             {sub.label}{sub.controlNum ? ` · Ctrl ${sub.controlNum}` : ''}
+                                          </span>
+                                          <span className="font-mono text-[10.5px] text-slate-500 whitespace-nowrap">
+                                            {sub.desde} → {sub.hasta}
                                           </span>
                                           <span
                                             className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-extrabold whitespace-nowrap ${
@@ -1784,42 +1802,59 @@ export default function CaravanasPadronView({
                                                 ? `Abierta (${sub.disponibles}/${sub.capacidad})`
                                                 : 'Terminada'}
                                           </span>
+                                          {sub.estado === 'Abierta' && (sub.tramosLibres || []).length > 0 && (
+                                            <span
+                                              className="text-[10px] font-mono text-amber-900 bg-amber-50 border border-amber-200/80 rounded px-1.5 py-0.5"
+                                              title={`Tramos libres: ${sub.tramosLibres.join(', ')}`}
+                                            >
+                                              Libres: {sub.tramosLibres.join(', ')}
+                                            </span>
+                                          )}
                                         </div>
-                                        <div className="font-mono text-[11px] text-slate-600 break-all leading-tight">
-                                          {sub.desde} → {sub.hasta}
+                                        <div className="flex items-center gap-2.5 ml-auto shrink-0">
+                                          <span className="text-[10.5px] text-slate-600 tabular-nums whitespace-nowrap">
+                                            <strong className="text-emerald-700">{sub.disponibles} disp.</strong> ·{' '}
+                                            <strong className="text-blue-700">{sub.colocadas} col.</strong> ·{' '}
+                                            <strong className="text-amber-700">
+                                              {sub.bajas === 1 ? '1 baja' : `${sub.bajas} bajas`}
+                                            </strong>
+                                          </span>
+                                          {sub.disponibles > 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openColocarModal({
+                                                  caja: c,
+                                                  preselectedList: sub.libresCodes,
+                                                })
+                                              }
+                                              className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[10.5px] transition cursor-pointer whitespace-nowrap"
+                                            >
+                                              Colocar
+                                            </button>
+                                          )}
                                         </div>
-                                        <div className="text-[10.5px] text-slate-600 tabular-nums">
-                                          <strong className="text-emerald-700">{sub.disponibles} disp.</strong> ·{' '}
-                                          <strong className="text-blue-700">{sub.colocadas} col.</strong> ·{' '}
-                                          <strong className="text-amber-700">
-                                            {sub.bajas === 1 ? '1 baja' : `${sub.bajas} bajas`}
-                                          </strong>
-                                        </div>
-                                        {sub.estado === 'Abierta' && (sub.tramosLibres || []).length > 0 && (
-                                          <div
-                                            className="text-[9.5px] font-mono text-amber-900 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5"
-                                            title={`Tramos libres: ${sub.tramosLibres.join(', ')}`}
-                                          >
-                                            Libres: {sub.tramosLibres.join(', ')}
-                                          </div>
-                                        )}
                                       </div>
-                                      {sub.disponibles > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            openColocarModal({
-                                              caja: c,
-                                              preselectedList: sub.libresCodes,
-                                            })
-                                          }
-                                          className="w-full py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold text-[11px] transition cursor-pointer"
-                                        >
-                                          Colocar ({sub.disponibles})
-                                        </button>
-                                      )}
+                                    ))}
+                                  </div>
+                                  {terminadas.length > 0 && (
+                                    <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[10.5px]">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setShowTerminadasByCaja((prev) => ({
+                                            ...prev,
+                                            [String(c.id)]: !prev[String(c.id)],
+                                          }))
+                                        }
+                                        className="font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+                                      >
+                                        {showTerm
+                                          ? `Ocultar terminadas (${terminadas.length})`
+                                          : `Ver terminadas (${terminadas.length})`}
+                                      </button>
                                     </div>
-                                  ))}
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -2591,13 +2626,16 @@ export default function CaravanasPadronView({
                     className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white"
                   >
                     <option value="">-- Elegir rodeo --</option>
-                    {rodeos.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.nombre}
-                        {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
-                        {getRodeoTotalCabezas(r)} cab.
-                      </option>
-                    ))}
+                    {rodeos.map((r) => {
+                      const desglose = formatRodeoDesglose(r);
+                      return (
+                        <option key={r.id} value={r.id}>
+                          {r.nombre}
+                          {r.potrero_numero != null ? ` (Pot. ${r.potrero_numero})` : ''} ·{' '}
+                          {getRodeoTotalCabezas(r)} cab.{desglose ? ` — ${desglose}` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
                 <div>

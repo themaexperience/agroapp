@@ -1237,15 +1237,25 @@ export default function TareasCampoView({
 
   const handleDetectarTareasVetIA = async (vetItem) => {
     if (!vetItem) return;
+    // Resetear cualquier estado previo del modal para no mezclar fichas entre sí
+    setVetIaTasksModal(null);
     setDetectingVetTasksId(vetItem.id);
     try {
+      // Solo tareas ya vinculadas a ESTE vet_record_id específico
       const vincExistentes = getTareasVinculadasVet(vetItem.id);
       const existentesTitulos = vincExistentes.map((t) => String(t.titulo || '').trim()).filter(Boolean);
       const rodeosActivosTxt = (rodeos || [])
         .map((r) => `${r.nombre} (${calcRodeoCabezas(r)} cab., P#${r.potrero_numero ?? 's/p'})`)
         .join('; ');
 
+      const tieneCamposEstructurados = Boolean(
+        String(vetItem.diagnostico || '').trim() ||
+        String(vetItem.tratamiento_indicado || '').trim() ||
+        String(vetItem.recomendaciones || '').trim()
+      );
+      // Evitar incluir transcripcion_ia si ya existen campos estructurados (puede contener la hoja completa de otros rodeos)
       const texto = [
+        `ID Ficha: ${vetItem.id}`,
         `Fecha visita: ${vetItem.fecha || ''}`,
         `Tipo labor: ${vetItem.tipo_labor || ''}`,
         `Rodeo vinculado: ${vetItem.rodeo_nombre || 'General'}`,
@@ -1253,7 +1263,9 @@ export default function TareasCampoView({
         `Tratamiento: ${vetItem.tratamiento_indicado || ''}`,
         `Medicamentos: ${vetItem.medicamentos_usados || ''}`,
         `Recomendaciones: ${vetItem.recomendaciones || ''}`,
-        vetItem.transcripcion_ia ? `Transcripción literal: ${vetItem.transcripcion_ia}` : '',
+        !tieneCamposEstructurados && vetItem.transcripcion_ia
+          ? `Transcripción literal: ${vetItem.transcripcion_ia}`
+          : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -1275,17 +1287,18 @@ export default function TareasCampoView({
               parts: [
                 {
                   text: `Sos asesor veterinario y de gestión ganadera de Estancia San José.
-Analizá la siguiente intervención veterinaria y extraé tareas concretas, atómicas y separadas (ej: si menciona vacunar terneros con Mancha/Neumonía y vacas con Carbunclo, separá cada vacunación en su propia tarea y agregá tarea de compra/verificación de dosis si corresponde).
+Analizá EXCLUSIVAMENTE la intervención veterinaria de esta única ficha (Rodeo: ${vetItem.rodeo_nombre || 'General'}, Fecha: ${vetItem.fecha || ''}) e ignorá cualquier referencia a otros rodeos o fichas ajenas.
+Extraé tareas concretas, atómicas y separadas (ej: si menciona vacunar terneros con Mancha/Neumonía y vacas con Carbunclo, separá cada vacunación en su propia tarea y agregá tarea de compra/verificación de dosis si corresponde).
 PROHIBIDO devolver títulos genéricos como "Seguimiento vet: ...". Usá siempre verbos de acción concretos ("Aplicar 2da dosis...", "Comprar dosis de...", "Retirar toros de...").
 Si dice "en enero" sugerí "2027-01-05" (o el mes siguiente correspondiente a la fecha de visita); si dice "en 15 días", calculá la fecha exacta desde ${vetItem.fecha || new Date().toISOString().slice(0, 10)}.
 
-Rodeos activos del campo: ${rodeosActivosTxt || 'No especificados'}
+Rodeos activos del campo (solo referencia de nombres): ${rodeosActivosTxt || 'No especificados'}
 Tareas ya creadas para esta ficha (no duplicar): ${existentesTitulos.join(' | ') || 'Ninguna'}
 
 Devolvé ÚNICAMENTE un JSON válido:
 {"tareas":[{"title":"...","kind":"campo | compra | recordatorio","category":"Sanidad | Hacienda | Compras | Aguadas | Alambrados | General","rodeo_or_lot":"...","priority":"Alta | Normal","due_date":"YYYY-MM-DD o null","reason":"..."}]}
 
-INTERVENCIÓN:
+INTERVENCIÓN ÚNICA:
 ${texto}`,
                 },
               ],
