@@ -2119,7 +2119,33 @@ export default function CalendarioSanitarioView({
               <span className="text-xs font-normal text-slate-600">hitos</span>
             </span>
             <span className="text-[11px] text-slate-600 mt-0.5 block">
-              Noviembre en curso
+              {(() => {
+                const MESES_KPI = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+                const pendSan = (effectiveSanitarios || []).filter(
+                  (e) => !(e.realizado || e.estado === 'Realizado')
+                );
+                let atrasados = 0;
+                let proximos = 0;
+                let earliestFuture = null;
+                pendSan.forEach((e) => {
+                  const d = normalizeDateIso(e.fecha_programada || e.fecha);
+                  if (!d) {
+                    proximos += 1;
+                    return;
+                  }
+                  if (d < hoyStr) atrasados += 1;
+                  else {
+                    proximos += 1;
+                    if (!earliestFuture || d < earliestFuture) earliestFuture = d;
+                  }
+                });
+                if (atrasados > 0) return `${atrasados} atrasados · ${proximos} próx.`;
+                if (earliestFuture) {
+                  const mIdx = parseInt(earliestFuture.slice(5, 7), 10) - 1;
+                  return `Próximo: ${MESES_KPI[mIdx] || formatFechaAR(earliestFuture)}`;
+                }
+                return 'Al día';
+              })()}
             </span>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
@@ -3747,456 +3773,285 @@ export default function CalendarioSanitarioView({
         </div>
       )}
 
-      {/* MODO 4: PLAN SANITARIO BASE (ANUAL) — AGRUPADO POR MES CON TIMELINE Y FILTROS */}
+      {/* MODO 4: PLAN SANITARIO BASE (ANUAL) — GRILLA FIJA DE 12 MESES SIN AÑOS NI SOBRECARGA */}
       {viewMode === 'plan_base' && (() => {
-        const MESES_CORTO = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
         const MESES_LARGOS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-        const hoyYm = hoyStr.slice(0, 7);
-        const hoyMesIdx = parseInt(hoyStr.slice(5, 7), 10) - 1;
-        const hoyAnio = hoyStr.slice(0, 4);
-        const hoyMesLabel = `${MESES_LARGOS[hoyMesIdx] || ''} ${hoyAnio}`.trim();
+        const hoyMesNum = parseInt(hoyStr.slice(5, 7), 10); // 1..12
 
         const getPlanCatMeta = (tipoRaw) => {
           const t = String(tipoRaw || '').toLowerCase();
           if (t.includes('antiparasit') || t.includes('mineral')) {
-            return {
-              key: 'Antiparasitario / Mineral',
-              borderL: 'border-l-teal-600',
-              dayCls: 'bg-teal-50 text-teal-900 border-teal-200',
-              badgeCls: 'bg-teal-50 text-teal-900 border-teal-200',
-            };
+            return { key: 'Antiparasitario / Mineral', dot: 'bg-teal-600' };
           }
           if (t.includes('reprod') || t.includes('tacto') || t.includes('servicio') || t.includes('destete')) {
-            return {
-              key: 'Manejo Reproductivo',
-              borderL: 'border-l-sky-600',
-              dayCls: 'bg-sky-50 text-sky-900 border-sky-200',
-              badgeCls: 'bg-sky-50 text-sky-900 border-sky-200',
-            };
+            return { key: 'Manejo Reproductivo', dot: 'bg-sky-600' };
           }
           if (t.includes('manejo') || t.includes('general')) {
-            return {
-              key: 'Manejo General',
-              borderL: 'border-l-violet-600',
-              dayCls: 'bg-violet-50 text-violet-900 border-violet-200',
-              badgeCls: 'bg-violet-50 text-violet-900 border-violet-200',
-            };
+            return { key: 'Manejo General', dot: 'bg-slate-500' };
           }
-          return {
-            key: 'Vacunación',
-            borderL: 'border-l-amber-500',
-            dayCls: 'bg-amber-50 text-amber-900 border-amber-200',
-            badgeCls: 'bg-amber-50 text-amber-900 border-amber-200',
-          };
+          return { key: 'Vacunación', dot: 'bg-amber-500' };
         };
 
-        const enrichedAll = [...CRONOGRAMA_SAN_JOSE_2026]
-          .sort((a, b) => String(a.fecha_programada || '').localeCompare(String(b.fecha_programada || '')))
-          .map((ev, idx) => {
-            const titulo = ev.nombre_protocolo || ev.titulo || ev.nombre || 'Protocolo Sanitario';
-            const producto = ev.producto_sugerido || ev.producto || '';
-            const dosis = ev.dosis_via || ev.dosis || '';
-            const rodeoDestino = ev.rodeo_aplicado || ev.categoria_destino || 'Todos los rodeos';
-            const matchEnAgenda = (eventosSanitarios || []).find(
-              (s) =>
-                String(s.nombre_protocolo || s.titulo || '').toLowerCase() === String(titulo).toLowerCase() &&
-                String(s.fecha_programada || '').slice(0, 10) === String(ev.fecha_programada || '').slice(0, 10)
-            );
-            const realizado = Boolean(
-              matchEnAgenda?.realizado || matchEnAgenda?.estado === 'Realizado' || ev.realizado
-            );
-            const iso = String(ev.fecha_programada || '').slice(0, 10);
-            const ym = iso.length >= 7 ? iso.slice(0, 7) : '0000-00';
-            const mesIdx = iso.length >= 7 ? parseInt(iso.slice(5, 7), 10) - 1 : -1;
-            const anio = iso.length >= 4 ? iso.slice(0, 4) : '';
-            const dia = iso.length >= 10 ? iso.slice(8, 10) : '--';
-            const mesCorto = MESES_CORTO[mesIdx] || '---';
-            const mesNombre = MESES_LARGOS[mesIdx] || 'Sin fecha';
-            const catMeta = getPlanCatMeta(ev.tipo);
-            const prodDosis = producto ? `${producto}${dosis ? ` · ${dosis}` : ''}` : dosis;
-            const epocaStr = String(ev.mes_epoca || '').trim();
-            const esVentanaMultiMes = /[–\-/]/.test(epocaStr);
+        const cleanShortTitle = (rawTitle) =>
+          String(rawTitle || 'Protocolo Sanitario')
+            .replace(/\s*\(\s*\d{1,2}°?\s*(?:de\s+)?(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)[a-z]*\s*\)/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
 
-            return {
-              ev,
-              idx,
-              titulo,
-              producto,
-              dosis,
-              prodDosis,
-              rodeoDestino,
-              matchEnAgenda,
-              realizado,
-              iso,
-              ym,
-              mesCorto,
-              mesNombre,
-              anio,
-              dia,
-              catMeta,
-              epocaStr,
-              esVentanaMultiMes,
-            };
-          });
+        const getMultiMonthHint = (epocaStr) => {
+          const s = String(epocaStr || '').trim();
+          const m = s.match(/[–\-/]\s*([a-záéíóúñ]{3,})/i);
+          if (!m) return null;
+          return `→ ${m[1].slice(0, 3).toLowerCase()}`;
+        };
+
+        const enrichedAll = CRONOGRAMA_SAN_JOSE_2026.map((ev, idx) => {
+          const titulo = ev.nombre_protocolo || ev.titulo || ev.nombre || 'Protocolo Sanitario';
+          const tituloCorto = cleanShortTitle(titulo);
+          const producto = ev.producto_sugerido || ev.producto || '';
+          const dosis = ev.dosis_via || ev.dosis || '';
+          const rodeoDestino = ev.rodeo_aplicado || ev.categoria_destino || 'Todos los rodeos';
+          const matchEnAgenda = (eventosSanitarios || []).find(
+            (s) =>
+              String(s.nombre_protocolo || s.titulo || '').toLowerCase() === String(titulo).toLowerCase() &&
+              String(s.fecha_programada || '').slice(0, 10) === String(ev.fecha_programada || '').slice(0, 10)
+          );
+          const realizado = Boolean(
+            matchEnAgenda?.realizado || matchEnAgenda?.estado === 'Realizado' || ev.realizado
+          );
+          const iso = String(ev.fecha_programada || '').slice(0, 10);
+          const mesNum = iso.length >= 7 ? parseInt(iso.slice(5, 7), 10) : 1; // 1..12
+          const diaNum = iso.length >= 10 ? parseInt(iso.slice(8, 10), 10) : 1;
+          const catMeta = getPlanCatMeta(ev.tipo);
+          const multiHint = getMultiMonthHint(ev.mes_epoca);
+
+          return {
+            ev,
+            idx,
+            titulo,
+            tituloCorto,
+            producto,
+            dosis,
+            rodeoDestino,
+            matchEnAgenda,
+            realizado,
+            iso,
+            mesNum,
+            diaNum,
+            catMeta,
+            multiHint,
+          };
+        });
 
         const totalAnual = enrichedAll.length;
         const realizadosAnual = enrichedAll.filter((x) => x.realizado).length;
-        const pctAnual = totalAnual > 0 ? Math.round((realizadosAnual / totalAnual) * 100) : 0;
 
-        // Grupos completos (para la tira horizontal de salto rápido)
-        const monthMapAll = new Map();
-        enrichedAll.forEach((item) => {
-          if (!monthMapAll.has(item.ym)) {
-            monthMapAll.set(item.ym, {
-              ym: item.ym,
-              mesCorto: item.mesCorto,
-              mesNombre: item.mesNombre,
-              anio: item.anio,
-              total: 0,
-              realizados: 0,
-            });
-          }
-          const g = monthMapAll.get(item.ym);
-          g.total += 1;
-          if (item.realizado) g.realizados += 1;
-        });
-        const allMonthChips = Array.from(monthMapAll.values()).sort((a, b) => a.ym.localeCompare(b.ym));
-
-        // Aplicar filtros rápidos
         const filteredItems = enrichedAll.filter((item) => {
           if (planBaseEstado === 'PENDIENTES' && item.realizado) return false;
-          if (planBaseEstado === 'REALIZADOS' && !item.realizado) return false;
           if (planBaseCategoria !== 'TODAS' && item.catMeta.key !== planBaseCategoria) return false;
           return true;
         });
 
-        const groupMap = new Map();
-        filteredItems.forEach((item) => {
-          if (!groupMap.has(item.ym)) {
-            groupMap.set(item.ym, {
-              ym: item.ym,
-              mesCorto: item.mesCorto,
-              mesNombre: item.mesNombre,
-              anio: item.anio,
-              items: [],
-            });
-          }
-          groupMap.get(item.ym).items.push(item);
+        // Agrupar exclusivamente por número de mes 1..12 (ignorando el año)
+        const byMonth = Array.from({ length: 12 }, (_, i) => {
+          const mNum = i + 1;
+          const items = filteredItems
+            .filter((it) => it.mesNum === mNum)
+            .sort((a, b) => a.diaNum - b.diaNum);
+          return {
+            mesNum: mNum,
+            mesNombre: MESES_LARGOS[i],
+            items,
+          };
         });
-        const groups = Array.from(groupMap.values()).sort((a, b) => a.ym.localeCompare(b.ym));
-        const hasCurrentMonthGroup = groups.some((g) => g.ym === hoyYm);
-        const allDoneMonthsCollapsed =
-          groups.some((g) => g.items.every((i) => i.realizado)) &&
-          groups
-            .filter((g) => g.items.every((i) => i.realizado))
-            .every((g) => Boolean(planBaseCollapsedMonths[g.ym]));
 
         return (
-          <div className="bg-white border border-slate-300/80 rounded-2xl shadow-sm overflow-hidden p-4 sm:p-6 space-y-5">
-            {/* Cabecera principal + botón Sincronizar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+          <div className="bg-white border border-slate-300/80 rounded-2xl shadow-sm overflow-hidden p-4 sm:p-6 space-y-4">
+            {/* Encabezado limpio y compacto */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
               <div className="min-w-0">
                 <h2 className="text-base font-black text-slate-900">
                   Plan Sanitario Base (Anual) — Establecimiento San José
                 </h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Calendario estructural de sanidad y manejo reproductivo del rodeo de cría y recría.
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Estructura anual fija de 12 meses · Tocá cualquier protocolo para ver dosis, rodeos y estado.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleRestablecerCronograma}
-                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shrink-0 w-full sm:w-auto"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span>Sincronizar Plan Base en Agenda</span>
-              </button>
-            </div>
 
-            {/* Progreso anual + Tira horizontal de meses + Filtros rápidos */}
-            <div className="space-y-3">
-              {/* Barra de progreso anual */}
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="font-bold text-slate-700">
-                  Progreso anual: <strong className="text-emerald-800 tabular-nums">{realizadosAnual} / {totalAnual} realizados</strong>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-xs font-bold text-slate-600 tabular-nums mr-1">
+                  <strong className="text-emerald-800">{realizadosAnual}/{totalAnual}</strong> cumplidos
                 </span>
-                <span className="font-black text-emerald-800 tabular-nums">{pctAnual}%</span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-600 rounded-full transition-all duration-300"
-                  style={{ width: `${pctAnual}%` }}
-                />
-              </div>
 
-              {/* Tira horizontal de meses (salto rápido con scroll suave en móvil) */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {allMonthChips.map((mc) => {
-                  const todoHecho = mc.realizados === mc.total;
-                  const esHoy = mc.ym === hoyYm;
-                  return (
-                    <button
-                      key={mc.ym}
-                      type="button"
-                      onClick={() => {
-                        setPlanBaseCollapsedMonths((prev) => ({ ...prev, [mc.ym]: false }));
-                        const el = document.getElementById(`plan-base-mes-${mc.ym}`);
-                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
-                        esHoy
-                          ? 'bg-emerald-50 text-emerald-900 border-emerald-400'
-                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
-                      title={`${mc.mesNombre} ${mc.anio}: ${mc.realizados}/${mc.total} realizados`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          todoHecho ? 'bg-emerald-600' : 'bg-amber-500'
-                        }`}
-                      />
-                      <span>{mc.mesCorto}</span>
-                      {mc.anio !== hoyAnio && (
-                        <span className="text-[9.5px] text-slate-500">{mc.anio.slice(-2)}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Filtros rápidos: Estado + Categoría + Colapsar realizados */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { id: 'TODOS', label: 'Todos' },
-                    { id: 'PENDIENTES', label: 'Pendientes' },
-                    { id: 'REALIZADOS', label: 'Realizados' },
-                  ].map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => setPlanBaseEstado(st.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                        planBaseEstado === st.id
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-
-                  <select
-                    value={planBaseCategoria}
-                    onChange={(e) => setPlanBaseCategoria(e.target.value)}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-200 bg-white text-slate-700 cursor-pointer"
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setPlanBaseEstado('TODOS')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      planBaseEstado === 'TODOS' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                    }`}
                   >
-                    <option value="TODAS">Todas las categorías</option>
-                    <option value="Vacunación">Vacunación</option>
-                    <option value="Manejo Reproductivo">Manejo Reproductivo</option>
-                    <option value="Antiparasitario / Mineral">Antiparasitario / Mineral</option>
-                    <option value="Manejo General">Manejo General</option>
-                  </select>
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanBaseEstado('PENDIENTES')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                      planBaseEstado === 'PENDIENTES' ? 'bg-white text-amber-900 shadow-2xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Pendientes
+                  </button>
                 </div>
+
+                <select
+                  value={planBaseCategoria}
+                  onChange={(e) => setPlanBaseCategoria(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-slate-200 bg-white text-slate-700 cursor-pointer"
+                >
+                  <option value="TODAS">Todas las categorías</option>
+                  <option value="Vacunación">Vacunación</option>
+                  <option value="Manejo Reproductivo">Manejo Reproductivo</option>
+                  <option value="Antiparasitario / Mineral">Antiparasitario / Mineral</option>
+                  <option value="Manejo General">Manejo General</option>
+                </select>
 
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = { ...planBaseCollapsedMonths };
-                    groups
-                      .filter((g) => g.items.every((i) => i.realizado))
-                      .forEach((g) => {
-                        next[g.ym] = !allDoneMonthsCollapsed;
-                      });
-                    setPlanBaseCollapsedMonths(next);
-                  }}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer transition"
+                  onClick={handleRestablecerCronograma}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
                 >
-                  {allDoneMonthsCollapsed ? 'Expandir realizados' : 'Colapsar realizados'}
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Sincronizar Plan Base en Agenda</span>
                 </button>
               </div>
             </div>
 
-            {/* Bloques dinámicos agrupados por Mes + Año */}
-            {groups.length === 0 ? (
-              <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs font-semibold text-slate-500">
-                No hay protocolos que coincidan con los filtros seleccionados.
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {groups.map((grp, gIdx) => {
-                  const totalMes = grp.items.length;
-                  const hechosMes = grp.items.filter((i) => i.realizado).length;
-                  const pendMes = totalMes - hechosMes;
-                  const esMesActual = grp.ym === hoyYm;
-                  const isCollapsed = Boolean(planBaseCollapsedMonths[grp.ym]);
+            {/* Leyenda mínima de colores */}
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> Vacunación</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-600" /> Manejo Reproductivo</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-teal-600" /> Antiparasitario / Mineral</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-500" /> Manejo General</span>
+            </div>
 
-                  // Insertar línea divisoria "— Hoy: Diciembre 2026 —" entre el último mes pasado y el próximo futuro
-                  const prevGrp = gIdx > 0 ? groups[gIdx - 1] : null;
-                  const showHoyDividerBefore =
-                    !hasCurrentMonthGroup &&
-                    grp.ym > hoyYm &&
-                    (!prevGrp || prevGrp.ym < hoyYm);
-
-                  return (
-                    <React.Fragment key={grp.ym}>
-                      {showHoyDividerBefore && (
-                        <div className="flex items-center gap-3 py-1">
-                          <div className="h-px flex-1 bg-emerald-300" />
-                          <span className="px-3 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-extrabold tracking-wide">
-                            — Hoy: {hoyMesLabel} —
-                          </span>
-                          <div className="h-px flex-1 bg-emerald-300" />
-                        </div>
-                      )}
-
-                      <section
-                        id={`plan-base-mes-${grp.ym}`}
-                        className={`space-y-2.5 scroll-mt-20 ${
-                          esMesActual ? 'p-3.5 rounded-2xl bg-emerald-50/35 border border-emerald-200' : ''
+            {/* Grilla fija de 12 meses (ENERO -> DICIEMBRE) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              {byMonth.map((m) => {
+                const esActual = m.mesNum === hoyMesNum;
+                const isEmpty = m.items.length === 0;
+                return (
+                  <div
+                    key={m.mesNum}
+                    className={`rounded-xl border p-3 flex flex-col gap-2 transition ${
+                      esActual
+                        ? 'border-emerald-400 bg-emerald-50/25 shadow-2xs'
+                        : isEmpty
+                        ? 'border-slate-200/70 bg-slate-50/40'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    {/* Header del mes (sin año) */}
+                    <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                      <span
+                        className={`text-xs font-black uppercase tracking-wider ${
+                          esActual ? 'text-emerald-900' : isEmpty ? 'text-slate-400' : 'text-slate-800'
                         }`}
                       >
-                        {/* Encabezado de sección por mes */}
-                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90">
-                          <div className="flex items-center gap-2 flex-wrap min-w-0">
-                            <h3 className="text-sm font-bold uppercase tracking-wide text-slate-800">
-                              {grp.mesNombre} {grp.anio}
-                            </h3>
-                            {esMesActual && (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold">
-                                Mes actual
-                              </span>
-                            )}
-                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                              {totalMes === 1 ? '1 hito' : `${totalMes} hitos`} · {hechosMes}/{totalMes} realizados
-                            </span>
-                            {pendMes > 0 && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-extrabold tabular-nums">
-                                {pendMes === 1 ? '1 pendiente' : `${pendMes} pendientes`}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPlanBaseCollapsedMonths((prev) => ({
-                                ...prev,
-                                [grp.ym]: !prev[grp.ym],
-                              }))
-                            }
-                            className="px-2 py-0.5 rounded-lg text-[11px] font-bold text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer transition shrink-0"
-                          >
-                            {isCollapsed ? 'Expandir ▸' : 'Ocultar ▾'}
-                          </button>
-                        </div>
+                        {m.mesNombre}
+                      </span>
+                      {esActual && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9.5px] font-extrabold">
+                          Actual
+                        </span>
+                      )}
+                    </div>
 
-                        {/* Tarjetas del mes: 1 columna si hay 1 evento, 2 columnas si hay 2+ */}
-                        {!isCollapsed && (
-                          <div
-                            className={
-                              totalMes === 1
-                                ? 'grid grid-cols-1 gap-3'
-                                : 'grid grid-cols-1 md:grid-cols-2 gap-3'
-                            }
+                    {/* Filas ultra compactas */}
+                    {isEmpty ? (
+                      <div className="py-3 text-center text-[11px] text-slate-400 italic">
+                        Sin protocolo fijo
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {m.items.map((item) => (
+                          <button
+                            key={`${item.titulo}-${item.idx}`}
+                            type="button"
+                            onClick={() => {
+                              if (item.matchEnAgenda) {
+                                setModalEventDetail({
+                                  id: `sanidad-${item.matchEnAgenda.id}`,
+                                  source: 'sanidad',
+                                  originTable: 'eventos_sanitarios',
+                                  raw: item.matchEnAgenda,
+                                  title: item.matchEnAgenda.nombre_protocolo || item.matchEnAgenda.titulo || item.titulo,
+                                  date: item.matchEnAgenda.fecha_programada,
+                                  tipo: item.matchEnAgenda.tipo,
+                                  producto: item.matchEnAgenda.producto_sugerido || item.matchEnAgenda.producto,
+                                  dosis: item.matchEnAgenda.dosis_via || item.matchEnAgenda.dosis,
+                                  rodeo: item.matchEnAgenda.rodeo_aplicado,
+                                  categoria: item.matchEnAgenda.categoria_destino,
+                                  mes_epoca: item.ev.mes_epoca,
+                                  observaciones: item.matchEnAgenda.observaciones,
+                                  realizado: item.realizado,
+                                });
+                              } else {
+                                setModalEventDetail({
+                                  id: `planbase-${item.idx}`,
+                                  source: 'plan_base',
+                                  originTable: 'eventos_sanitarios',
+                                  raw: null,
+                                  title: item.titulo,
+                                  date: item.ev.fecha_programada,
+                                  tipo: item.ev.tipo || item.catMeta.key,
+                                  producto: item.producto,
+                                  dosis: item.dosis,
+                                  rodeo: item.rodeoDestino,
+                                  categoria: item.ev.categoria_destino,
+                                  mes_epoca: item.ev.mes_epoca,
+                                  observaciones: item.ev.observaciones || '',
+                                  realizado: item.realizado,
+                                });
+                              }
+                            }}
+                            className="w-full py-1.5 first:pt-0.5 last:pb-0.5 flex items-start justify-between gap-2 text-left hover:bg-slate-50 rounded-md px-1 -mx-1 transition cursor-pointer group"
                           >
-                            {grp.items.map((item) => {
-                              const { ev, titulo, prodDosis, rodeoDestino, matchEnAgenda, realizado, dia, mesCorto, catMeta, epocaStr, esVentanaMultiMes } = item;
-                              return (
-                                <div
-                                  key={`${titulo}-${item.idx}`}
-                                  onClick={() => {
-                                    if (matchEnAgenda) {
-                                      setModalEventDetail({
-                                        id: `sanidad-${matchEnAgenda.id}`,
-                                        source: 'sanidad',
-                                        originTable: 'eventos_sanitarios',
-                                        raw: matchEnAgenda,
-                                        title: matchEnAgenda.nombre_protocolo || matchEnAgenda.titulo || titulo,
-                                        date: matchEnAgenda.fecha_programada,
-                                        tipo: matchEnAgenda.tipo,
-                                        producto: matchEnAgenda.producto_sugerido || matchEnAgenda.producto,
-                                        dosis: matchEnAgenda.dosis_via || matchEnAgenda.dosis,
-                                        rodeo: matchEnAgenda.rodeo_aplicado,
-                                        categoria: matchEnAgenda.categoria_destino,
-                                        observaciones: matchEnAgenda.observaciones,
-                                        realizado,
-                                      });
-                                    } else {
-                                      handleOpenNewEventOnDate(ev.fecha_programada);
-                                    }
-                                  }}
-                                  className={`p-3.5 rounded-xl border border-l-4 transition cursor-pointer flex items-start gap-3 ${catMeta.borderL} ${
-                                    realizado
-                                      ? 'bg-slate-50/80 border-slate-200 hover:border-slate-300'
-                                      : 'bg-white border-slate-200/95 hover:border-emerald-600'
+                            <div className="flex items-start gap-2 min-w-0 flex-1">
+                              <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${item.catMeta.dot}`} />
+                              <div className="min-w-0 flex-1">
+                                <span
+                                  className={`text-xs font-semibold leading-snug group-hover:text-emerald-800 transition ${
+                                    item.realizado ? 'text-slate-600' : 'text-slate-900'
                                   }`}
                                 >
-                                  {/* Badge compacto con número de día */}
-                                  <div
-                                    className={`w-11 h-11 rounded-xl flex flex-col items-center justify-center shrink-0 border leading-none ${catMeta.dayCls}`}
-                                  >
-                                    <span className="text-sm font-black tabular-nums">{dia}</span>
-                                    <span className="text-[9px] font-bold tracking-wider opacity-80 mt-0.5">
-                                      {mesCorto}
-                                    </span>
-                                  </div>
-
-                                  <div className="min-w-0 flex-1 space-y-1">
-                                    <div className="flex items-start justify-between gap-2">
-                                      <h4 className="text-slate-950 font-bold text-sm sm:text-base leading-snug">
-                                        {titulo}
-                                      </h4>
-                                      <span className="text-xs font-mono font-bold text-slate-700 whitespace-nowrap shrink-0 tabular-nums">
-                                        {formatFechaAR(ev.fecha_programada)}
-                                      </span>
-                                    </div>
-                                    <p className="text-slate-700 text-xs sm:text-sm leading-snug">
-                                      <span className="font-semibold text-slate-900">{rodeoDestino}</span>
-                                      {prodDosis ? ` · ${prodDosis}` : ''}
-                                    </p>
-                                    <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                                      {esVentanaMultiMes ? (
-                                        <span className="text-[11px] font-semibold text-slate-600">
-                                          {epocaStr.toLowerCase().startsWith('ventana') ? epocaStr : `Ventana: ${epocaStr}`}
-                                        </span>
-                                      ) : (
-                                        <span />
-                                      )}
-                                      <div className="flex items-center gap-1.5 ml-auto">
-                                        {realizado && (
-                                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                            ✓ Realizado
-                                          </span>
-                                        )}
-                                        <span
-                                          className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${catMeta.badgeCls}`}
-                                        >
-                                          {ev.tipo || catMeta.key}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </section>
-                    </React.Fragment>
-                  );
-                })}
-                {/* Si todos los grupos son anteriores a hoy y no hubo grupo del mes actual, mostrar marca Hoy al final */}
-                {!hasCurrentMonthGroup && groups.length > 0 && groups[groups.length - 1].ym < hoyYm && (
-                  <div className="flex items-center gap-3 pt-1">
-                    <div className="h-px flex-1 bg-emerald-300" />
-                    <span className="px-3 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-extrabold tracking-wide">
-                      — Hoy: {hoyMesLabel} —
-                    </span>
-                    <div className="h-px flex-1 bg-emerald-300" />
+                                  {item.tituloCorto}
+                                </span>
+                                {item.multiHint && (
+                                  <span className="ml-1.5 text-[10px] font-bold text-slate-400">
+                                    {item.multiHint}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className="shrink-0 mt-0.5"
+                              title={item.realizado ? 'Realizado' : 'Pendiente'}
+                            >
+                              {item.realizado ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
+                              ) : (
+                                <span className="inline-block w-2 h-2 rounded-full bg-amber-500 mt-1" />
+                              )}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                );
+              })}
+            </div>
           </div>
         );
       })()}
