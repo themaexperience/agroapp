@@ -115,6 +115,7 @@ const PRESET_QUERIES = [
 ];
 
 export default function InformesEjecutivosView({
+  appMode = 'admin',
   potreros = [],
   rodeos = [],
   animales = [],
@@ -1836,18 +1837,20 @@ Datos en vivo de San José:
           <span>Stock & Eficiencia Productiva</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('costos_eficiencia')}
-          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
-            activeSubTab === 'costos_eficiencia'
-              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
-          }`}
-        >
-          <Scale className="w-4 h-4" />
-          <span>Costos & Márgenes</span>
-        </button>
+        {appMode !== 'produccion' && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('costos_eficiencia')}
+            className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
+              activeSubTab === 'costos_eficiencia'
+                ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
+            }`}
+          >
+            <Scale className="w-4 h-4" />
+            <span>Costos & Márgenes</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -1862,18 +1865,20 @@ Datos en vivo de San José:
           <span>Capitalización & Parte Mensual</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('planificacion')}
-          className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
-            activeSubTab === 'planificacion'
-              ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
-              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
-          }`}
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>Planificación & Escenarios</span>
-        </button>
+        {appMode !== 'produccion' && (
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('planificacion')}
+            className={`px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer border ${
+              activeSubTab === 'planificacion'
+                ? 'bg-emerald-800 text-white border-emerald-900 font-semibold shadow-sm ring-2 ring-emerald-700/20'
+                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300 font-medium'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Planificación & Escenarios</span>
+          </button>
+        )}
       </div>
 
       {activeSubTab === 'capitalizacion' && (

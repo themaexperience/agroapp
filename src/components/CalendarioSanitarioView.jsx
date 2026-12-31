@@ -1992,20 +1992,6 @@ export default function CalendarioSanitarioView({
 
             <button
               type="button"
-              onClick={() => setViewMode('mixta')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                viewMode === 'mixta'
-                  ? 'bg-emerald-800 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Vista combinada: Calendario a la izquierda y tarjetas ejecutables del día a la derecha"
-            >
-              <Columns className="w-3.5 h-3.5" />
-              <span>◫ Mixta</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setViewMode('plan_base')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
                 viewMode === 'plan_base'
@@ -2986,7 +2972,8 @@ export default function CalendarioSanitarioView({
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setSelectedDateStr(cell.dateStr);
-                                    setViewMode('mixta');
+                                    setViewMode('calendario');
+                                setRightPanelTab('dia');
                                   }}
                                   className="text-[9.5px] font-bold text-slate-400 hover:text-emerald-300 text-center py-0.2"
                                 >

@@ -2331,8 +2331,8 @@ export default function SiembrasView({
           </div>
         </div>
 
-        {/* SUB-PESTAÑAS: ACTIVAS | PLANIFICADAS | HISTÓRICAS / FINALIZADAS | TODAS */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* SUB-PESTAÑAS STICKY: ACTIVAS | PLANIFICADAS | HISTÓRICAS / FINALIZADAS | TODAS */}
+        <div className="sticky top-14 md:top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 py-2.5 -mx-1 px-1 rounded-xl flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
             <button
               type="button"

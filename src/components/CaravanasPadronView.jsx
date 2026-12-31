@@ -1284,7 +1284,7 @@ export default function CaravanasPadronView({
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                      RENSPA JS307 · Oficial SENASA
+                      RENSPA 01.063.0.00235/00 · CUIG JS307 · Oficial SENASA
                     </span>
                     <span className="text-xs text-slate-500 font-medium">· Conciliación Cuadrada</span>
                   </div>
@@ -1646,10 +1646,17 @@ export default function CaravanasPadronView({
                                   ? `${subList.length} cajas de ${subList[0].capacidad}`
                                   : null;
                               const abiertasCount = subList.filter((s) => s.estado === 'Abierta').length;
+                              const firstCajaConStock = cajasEnriquecidas.find((x) => x._disponibles > 0);
+                              const esUsarPrimero = firstCajaConStock && String(firstCajaConStock.id) === String(c.id);
                               return (
                                 <>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     <span className="font-extrabold text-slate-900">Caja #{c.caja_numero}</span>
+                                    {esUsarPrimero && (
+                                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-900 text-[9.5px] font-black whitespace-nowrap">
+                                        Usar primero
+                                      </span>
+                                    )}
                                     {chipSub && (
                                       <span className="px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 text-[9.5px] font-bold whitespace-nowrap">
                                         {chipSub}
