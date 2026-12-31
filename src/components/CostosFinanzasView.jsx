@@ -1569,18 +1569,18 @@ export default function CostosFinanzasView({
         </div>
       </div>
 
-      {/* 6 TARJETAS KPI FINANCIERAS */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+      {/* 6 TARJETAS KPI FINANCIERAS (grilla responsiva sin recorte en tablet 1024-1280px) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pb-16 sm:pb-6">
         {/* KPI 1: Gasto Total (Gastos + Siembras) */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-sm flex flex-col justify-between">
-          <div>
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm flex flex-col justify-between min-w-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 block truncate">
               Gasto Total ({getMonthLabel(selectedPeriod, customDateRange)})
             </span>
-            <div className="text-xl sm:text-2xl font-black text-slate-900 mt-1">
+            <div className="text-lg sm:text-xl xl:text-lg 2xl:text-xl font-black text-slate-900 mt-1 tabular-nums truncate">
               ${resumenFinanciero.gastoTotalArs.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
             </div>
-            <div className="text-xs font-extrabold text-emerald-800 mt-0.5">
+            <div className="text-xs font-extrabold text-emerald-800 mt-0.5 tabular-nums truncate">
               USD {resumenFinanciero.gastoTotalUsd.toLocaleString('es-AR', { maximumFractionDigits: 0 })}
             </div>
           </div>

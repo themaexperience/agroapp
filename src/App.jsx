@@ -139,6 +139,27 @@ export default function App() {
   const todayIso = new Date().toISOString().slice(0, 10);
   const initialRoute = useMemo(() => resolveTabFromLocation(), []);
   const [activeTab, setActiveTab] = useState(initialRoute.tab);
+  const [swWaitingReg, setSwWaitingReg] = useState(null);
+
+  // Detectar nueva versión de Service Worker sin recargar automáticamente la pestaña
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let mounted = true;
+    navigator.serviceWorker.getRegistration().then((reg) => {
+      if (!mounted || !reg) return;
+      if (reg.waiting) setSwWaitingReg(reg);
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller && mounted) {
+            setSwWaitingReg(reg);
+          }
+        });
+      });
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
   const fechaOperacion = todayIso;
   const [dolarRef, setDolarRef] = useState(() => {
     try {
@@ -2916,6 +2937,31 @@ export default function App() {
           }}
           notify={notify}
         />
+      )}
+
+      {/* BANNER DISCRETO DE NUEVA VERSIÓN PWA (CONTROLADO POR EL USUARIO, SIN AUTO-RELOAD) */}
+      {swWaitingReg && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[1200] px-4 py-2.5 rounded-2xl bg-slate-900 text-white shadow-xl border border-emerald-500/40 flex items-center gap-3 text-xs font-bold">
+          <span>Nueva versión disponible</span>
+          <button
+            type="button"
+            onClick={() => {
+              swWaitingReg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+              setTimeout(() => window.location.reload(), 200);
+            }}
+            className="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold cursor-pointer transition"
+          >
+            Actualizar
+          </button>
+          <button
+            type="button"
+            onClick={() => setSwWaitingReg(null)}
+            className="text-slate-400 hover:text-white cursor-pointer"
+            title="Cerrar"
+          >
+            ✕
+          </button>
+        </div>
       )}
 
       {/* MODAL: PUNTOS DE RESTAURACIÓN Y RESPALDOS */}

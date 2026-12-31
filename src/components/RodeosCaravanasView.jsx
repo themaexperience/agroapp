@@ -7531,7 +7531,7 @@ export default function RodeosCaravanasView({
 
             {/* VISTA PLANILLA (TABLA CORREGIDA SIN SOLAPAMIENTO) */}
             {rodeosViewMode === 'planilla' && (
-            <div className="overflow-x-auto pb-2 scrollbar-thin [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100/50">
+            <div className="hidden md:block overflow-x-auto pb-2 scrollbar-thin [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:bg-slate-300/80 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-slate-100/50">
               <table className="w-full text-xs text-left border-collapse">
                 <thead className="bg-slate-100 text-slate-700 uppercase font-bold text-[11px] tracking-wider border-b border-slate-200">
                   <tr>
@@ -8140,8 +8140,8 @@ export default function RodeosCaravanasView({
               );
             })()}
 
-            {/* VISTA MOBILE LEGACY (reemplazada por la grilla responsiva de Vista Tarjetas) */}
-            <div className="hidden space-y-3">
+            {/* VISTA MOBILE (< md): CARDS APILADAS COMPACTAS SIN TRUNCADO */}
+            <div className="md:hidden space-y-3">
               {rodeosRender.map((r) => {
                 const edit = editedRodeos[r.id] || r;
                 const rowTotal = calcTotalRodeoRow(edit);

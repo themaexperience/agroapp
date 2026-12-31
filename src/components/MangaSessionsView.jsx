@@ -144,6 +144,61 @@ export default function MangaSessionsView({
   const [expandedGroupKey, setExpandedGroupKey] = useState(null);
   const [individualNotes, setIndividualNotes] = useState({});
 
+  // Persistencia automática de borrador en localStorage + aviso beforeunload si hay carga sin guardar
+  const MANGA_DRAFT_KEY = 'sanjose_manga_draft_v1';
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(MANGA_DRAFT_KEY) || 'null');
+      if (saved && typeof saved === 'object' && (saved.rawScanText || saved.titulo)) {
+        if (saved.fecha) setFecha(saved.fecha);
+        if (saved.titulo) setTitulo(saved.titulo);
+        if (saved.operario) setOperario(saved.operario);
+        if (Array.isArray(saved.tiposTrabajo) && saved.tiposTrabajo.length) setTiposTrabajo(saved.tiposTrabajo);
+        if (saved.productoDosis) setProductoDosis(saved.productoDosis);
+        if (saved.loteProducto) setLoteProducto(saved.loteProducto);
+        if (saved.rawScanText) setRawScanText(saved.rawScanText);
+        if (saved.groupConfigs) setGroupConfigs(saved.groupConfigs);
+        if (saved.nuevasRodeoId) setNuevasRodeoId(saved.nuevasRodeoId);
+        if (saved.individualNotes) setIndividualNotes(saved.individualNotes);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showWizard) return;
+    try {
+      localStorage.setItem(
+        MANGA_DRAFT_KEY,
+        JSON.stringify({
+          fecha,
+          titulo,
+          operario,
+          tiposTrabajo,
+          productoDosis,
+          loteProducto,
+          rawScanText,
+          groupConfigs,
+          nuevasRodeoId,
+          individualNotes,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [showWizard, fecha, titulo, operario, tiposTrabajo, productoDosis, loteProducto, rawScanText, groupConfigs, nuevasRodeoId, individualNotes]);
+
+  useEffect(() => {
+    if (!showWizard || !rawScanText.trim()) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [showWizard, rawScanText]);
+
   const loadSessions = useCallback(async () => {
     setLoading(true);
     try {
@@ -575,6 +630,11 @@ export default function MangaSessionsView({
         `Sesión guardada: ${nuevasColocadas} nuevas colocadas (EN_CAJA → PUESTA_CAMPO) · ${reasignadas} reasignadas de rodeo · ${sinCambios} lecturas sin cambios.`,
         'success'
       );
+      try {
+        localStorage.removeItem(MANGA_DRAFT_KEY);
+      } catch {
+        // ignore
+      }
       setShowWizard(false);
       setRawScanText('');
       setTitulo('');
