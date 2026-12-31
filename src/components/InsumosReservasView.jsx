@@ -1489,8 +1489,59 @@ export default function InsumosReservasView({
       {/* =========================================================================
           SOLAPA 2: BOTIQUÍN VETERINARIO & CATÁLOGO BASE
           ========================================================================= */}
-      {vistaTab === 'sanidad_catalogo' && (
+      {vistaTab === 'sanidad_catalogo' && (() => {
+        // Detectar nombres repetidos en stock_insumos (solo advertencia visual, sin borrar filas)
+        const nameCounts = new Map();
+        (stockInsumos || []).forEach((it) => {
+          const k = String(it.nombre || '').trim().toLowerCase();
+          if (k) nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
+        });
+        const botiquinUnificado = (stockInsumos || []).filter((it) => {
+          if (it.en_botiquin === true) return true;
+          const cat = String(it.categoria || '').toLowerCase();
+          return /sanid|vet|vacun|botiqu|medic|antiparas/.test(cat);
+        });
+        const dupNamesCount = Array.from(nameCounts.values()).filter((n) => n > 1).length;
+
+        const toggleEnBotiquin = async (item) => {
+          const next = !Boolean(item.en_botiquin);
+          const { error } = await supabase
+            .from('stock_insumos')
+            .update({ en_botiquin: next })
+            .eq('id', item.id);
+          if (error) notify?.(`Error actualizando botiquín: ${error.message}`, 'error');
+          else {
+            notify?.(next ? `"${item.nombre}" incluido en Botiquín.` : `"${item.nombre}" quitado de Botiquín.`, 'success');
+            await onRefresh?.({ silent: true });
+          }
+        };
+
+        return (
         <div className="space-y-6">
+          {/* Fuente única stock_insumos (en_botiquin) + aviso visual de posibles duplicados */}
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="font-semibold text-emerald-950">
+              Fuente única sincronizada con <strong>stock_insumos</strong> ({botiquinUnificado.length} ítems en botiquín).
+              {dupNamesCount > 0 && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[10.5px]">
+                  ⚠️ {dupNamesCount} nombre(s) repetido(s) detectado(s)
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {botiquinUnificado.slice(0, 4).map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => toggleEnBotiquin(it)}
+                  className="px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-900 text-[10.5px] font-bold hover:bg-emerald-100 cursor-pointer"
+                  title="Clic para alternar flag en_botiquin"
+                >
+                  {it.en_botiquin ? '✓ ' : ''}{it.nombre}
+                </button>
+              ))}
+            </div>
+          </div>
           {/* Input oculto para escaneo IA de medicamento */}
           <input
             type="file"
@@ -1821,7 +1872,8 @@ export default function InsumosReservasView({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* =========================================================================
           SOLAPA 3: PROVEEDORES & SERVICIOS ESPERADOS

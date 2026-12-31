@@ -196,6 +196,61 @@ export default function CalendarioSanitarioView({
   const [planBaseEstado, setPlanBaseEstado] = useState('TODOS'); // 'TODOS' | 'PENDIENTES' | 'REALIZADOS'
   const [planBaseCategoria, setPlanBaseCategoria] = useState('TODAS');
   const [planBaseCollapsedMonths, setPlanBaseCollapsedMonths] = useState({});
+  const [selectedCampanaSanitaria, setSelectedCampanaSanitaria] = useState('2026/2027');
+  const [cloningCampana, setCloningCampana] = useState(false);
+
+  const campanasDisponibles = useMemo(() => {
+    const set = new Set(['2026/2027']);
+    (eventosSanitarios || []).forEach((e) => {
+      if (e.campana && String(e.campana).trim()) set.add(String(e.campana).trim());
+    });
+    return Array.from(set).sort();
+  }, [eventosSanitarios]);
+
+  const handleClonarPlanNuevoCiclo = async () => {
+    const [y1, y2] = String(selectedCampanaSanitaria || '2026/2027').split('/').map(Number);
+    const nextCampana = y1 && y2 ? `${y1 + 1}/${y2 + 1}` : '2027/2028';
+    const yaExiste = (eventosSanitarios || []).some((e) => String(e.campana || '') === nextCampana);
+    const ok = window.confirm(
+      yaExiste
+        ? `La campaña ${nextCampana} ya tiene registros cargados. ¿Querés clonar igualmente los protocolos de ${selectedCampanaSanitaria} (+1 año, estado Pendiente)?`
+        : `¿Clonar el Plan Sanitario de ${selectedCampanaSanitaria} hacia la nueva campaña ${nextCampana} (+1 año en fechas, estado Pendiente, sin tocar la campaña vigente)?`
+    );
+    if (!ok) return;
+    setCloningCampana(true);
+    try {
+      const baseList = (eventosSanitarios || []).filter(
+        (e) => String(e.campana || '2026/2027') === selectedCampanaSanitaria
+      );
+      const source = baseList.length > 0 ? baseList : CRONOGRAMA_SAN_JOSE_2026;
+      const shiftYear = (iso) => {
+        if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return iso || null;
+        const s = String(iso).slice(0, 10);
+        return `${Number(s.slice(0, 4)) + 1}${s.slice(4)}`;
+      };
+      const rows = source.map((e) => ({
+        nombre_protocolo: e.nombre_protocolo || e.titulo || e.nombre || 'Protocolo Sanitario',
+        tipo: e.tipo || 'Vacunación',
+        fecha_programada: shiftYear(e.fecha_programada),
+        rodeo_aplicado: e.rodeo_aplicado || e.categoria_destino || 'Todos los rodeos',
+        producto_sugerido: e.producto_sugerido || e.producto || null,
+        dosis_via: e.dosis_via || e.dosis || null,
+        observaciones: e.observaciones || null,
+        campana: nextCampana,
+        realizado: false,
+        estado: 'Pendiente',
+      }));
+      const { error } = await supabase.from('eventos_sanitarios').insert(rows);
+      if (error) throw error;
+      notify?.(`Campaña ${nextCampana} creada con ${rows.length} protocolos en estado Pendiente.`, 'success');
+      setSelectedCampanaSanitaria(nextCampana);
+      await onRefresh?.({ silent: true });
+    } catch (err) {
+      notify?.(`Error clonando campaña: ${err.message}`, 'error');
+    } finally {
+      setCloningCampana(false);
+    }
+  };
 
   // Modales y estados de trabajo
   const [saving, setSaving] = useState(false);
@@ -3902,6 +3957,30 @@ export default function CalendarioSanitarioView({
                   <option value="Antiparasitario / Mineral">Antiparasitario / Mineral</option>
                   <option value="Manejo General">Manejo General</option>
                 </select>
+
+                <select
+                  value={selectedCampanaSanitaria}
+                  onChange={(e) => setSelectedCampanaSanitaria(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-emerald-300 bg-emerald-50 text-emerald-900 cursor-pointer"
+                  title="Campaña sanitaria (SEP–AGO)"
+                >
+                  {campanasDisponibles.map((c) => (
+                    <option key={c} value={c}>
+                      Campaña {c}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  disabled={cloningCampana}
+                  onClick={handleClonarPlanNuevoCiclo}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  title="Clonar protocolos a la campaña siguiente (+1 año, estado Pendiente) sin alterar el ciclo vigente"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{cloningCampana ? 'Clonando...' : 'Clonar plan para nuevo ciclo'}</span>
+                </button>
 
                 <button
                   type="button"

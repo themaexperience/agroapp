@@ -1246,6 +1246,214 @@ export default function SiembrasCostosView({
         </div>
       </div>
 
+      {/* ================================================================= */}
+      {/* BLOQUE 3B: OUTPUT, ANÁLISIS Y ESTIMACIÓN ECONÓMICA (GUÍA)         */}
+      {/* ================================================================= */}
+      {(() => {
+        const magRef = Number(dolarRef) > 0 ? Math.round(Number(dolarRef) * 2.15) : 3200;
+        const lotesConCalc = (labores || []).map((l) => {
+          const ha = Number(l.hectareas) || 0;
+          const costoTotal =
+            (Number(l.costo_semilla) || 0) +
+            (Number(l.costo_herbicida) || 0) +
+            (Number(l.costo_fertilizante) || 0) +
+            (Number(l.costo_mano_obra) || 0);
+          const rindeMs = l.rinde_ms_ha != null && l.rinde_ms_ha !== '' ? Number(l.rinde_ms_ha) : null;
+          const aprov = l.aprovechamiento_pct != null && l.aprovechamiento_pct !== '' ? Number(l.aprovechamiento_pct) : null;
+          const conv = l.conversion_ms_carne != null && l.conversion_ms_carne !== '' ? Number(l.conversion_ms_carne) : null;
+          const precioKg = l.precio_kg_carne != null && l.precio_kg_carne !== '' ? Number(l.precio_kg_carne) : null;
+          const manualKgHa = l.kg_carne_ha_estimados != null && l.kg_carne_ha_estimados !== '' ? Number(l.kg_carne_ha_estimados) : null;
+
+          const kgCarneHa =
+            manualKgHa != null
+              ? manualKgHa
+              : rindeMs != null && aprov != null && conv != null && conv > 0
+              ? (rindeMs * (aprov / 100)) / conv
+              : null;
+          const kgTotales = kgCarneHa != null && ha > 0 ? kgCarneHa * ha : null;
+          const ingresoEst = kgTotales != null && precioKg != null ? kgTotales * precioKg : null;
+          const costoHa = ha > 0 ? costoTotal / ha : 0;
+          const margenEst = ingresoEst != null ? ingresoEst - costoTotal : null;
+          const kgEqHa = precioKg != null && precioKg > 0 && ha > 0 ? costoHa / precioKg : null;
+
+          return {
+            l,
+            ha,
+            costoTotal,
+            costoHa,
+            rindeMs,
+            aprov,
+            conv,
+            precioKg,
+            manualKgHa,
+            kgCarneHa,
+            kgTotales,
+            ingresoEst,
+            margenEst,
+            kgEqHa,
+          };
+        });
+
+        const saveParam = async (laborId, field, rawVal) => {
+          const val = rawVal === '' ? null : Number(rawVal);
+          const { error } = await supabase
+            .from('labores_siembras')
+            .update({ [field]: Number.isFinite(val) ? val : null })
+            .eq('id', laborId);
+          if (error) {
+            notify?.(`Error guardando parámetro: ${error.message}`, 'error');
+          } else {
+            await onRefresh?.({ silent: true });
+          }
+        };
+
+        const conEstimacion = lotesConCalc.filter((x) => x.ingresoEst != null);
+        const maxBar = Math.max(1, ...conEstimacion.map((x) => Math.max(x.costoTotal, x.ingresoEst || 0)));
+
+        return (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900">
+                  Output, Análisis & Estimación Económica (Guía)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Datos reales (ha, costo, fechas) separados de parámetros estimativos editables junto a la ing. agrónoma.
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-extrabold">
+                Estimación guía
+              </span>
+            </div>
+
+            {conEstimacion.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                Todavía no cargaste parámetros estimativos (kg MS/ha, % aprovechamiento, conversión y $/kg carne). Completalos debajo en cualquier lote para ver la <strong>Estimación guía</strong> de producción y margen.
+              </div>
+            ) : (
+              <div className="space-y-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                  Comparativo Costo Real vs. Ingreso Estimado (Guía) por Lote
+                </div>
+                {conEstimacion.map((x) => (
+                  <div key={x.l.id} className="space-y-1 text-xs">
+                    <div className="flex justify-between font-bold text-slate-800">
+                      <span>{x.l.cultivo_variedad || 'Lote'} ({x.ha} ha)</span>
+                      <span className={x.margenEst >= 0 ? 'text-emerald-800' : 'text-rose-700'}>
+                        Margen guía: ${Math.round(x.margenEst).toLocaleString('es-AR')}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="w-16 text-[10px] font-bold text-slate-500">Costo</span>
+                        <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full bg-amber-500 rounded-full" style={{ width: `${Math.min(100, (x.costoTotal / maxBar) * 100)}%` }} />
+                        </div>
+                        <span className="w-24 text-right text-[10.5px] font-mono font-bold text-slate-700">
+                          ${Math.round(x.costoTotal).toLocaleString('es-AR')}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="w-16 text-[10px] font-bold text-emerald-700">Ingreso</span>
+                        <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                          <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${Math.min(100, ((x.ingresoEst || 0) / maxBar) * 100)}%` }} />
+                        </div>
+                        <span className="w-24 text-right text-[10.5px] font-mono font-bold text-emerald-800">
+                          ${Math.round(x.ingresoEst || 0).toLocaleString('es-AR')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {lotesConCalc.slice(0, 12).map((x) => (
+                <div key={x.l.id} className="p-3 rounded-xl border border-slate-200 bg-white space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-black text-slate-900">
+                      {x.l.cultivo_variedad || 'Siembra'} · <span className="text-slate-600 font-semibold">{x.ha} ha · Costo real: ${Math.round(x.costoTotal).toLocaleString('es-AR')} (${Math.round(x.costoHa).toLocaleString('es-AR')}/ha)</span>
+                    </div>
+                    {x.precioKg == null && (
+                      <button
+                        type="button"
+                        onClick={() => saveParam(x.l.id, 'precio_kg_carne', magRef)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10.5px] font-bold cursor-pointer"
+                      >
+                        Tomar referencia MAG (${magRef.toLocaleString('es-AR')}/kg)
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
+                    <label className="space-y-0.5">
+                      <span className="text-slate-500 font-bold">Rinde MS (kg/ha)</span>
+                      <input
+                        type="number"
+                        defaultValue={x.rindeMs ?? ''}
+                        onBlur={(e) => saveParam(x.l.id, 'rinde_ms_ha', e.target.value)}
+                        placeholder="Ej: 6500"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-slate-500 font-bold">Aprovech. (%)</span>
+                      <input
+                        type="number"
+                        defaultValue={x.aprov ?? ''}
+                        onBlur={(e) => saveParam(x.l.id, 'aprovechamiento_pct', e.target.value)}
+                        placeholder="Ej: 65"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-slate-500 font-bold">Conv. MS/carne</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        defaultValue={x.conv ?? ''}
+                        onBlur={(e) => saveParam(x.l.id, 'conversion_ms_carne', e.target.value)}
+                        placeholder="Ej: 11"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-slate-500 font-bold">Precio $/kg carne</span>
+                      <input
+                        type="number"
+                        defaultValue={x.precioKg ?? ''}
+                        onBlur={(e) => saveParam(x.l.id, 'precio_kg_carne', e.target.value)}
+                        placeholder="$/kg"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-slate-500 font-bold">Ó kg carne/ha directo</span>
+                      <input
+                        type="number"
+                        defaultValue={x.manualKgHa ?? ''}
+                        onBlur={(e) => saveParam(x.l.id, 'kg_carne_ha_estimados', e.target.value)}
+                        placeholder="Opcional"
+                        className="w-full px-2 py-1 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </label>
+                  </div>
+
+                  {x.kgCarneHa != null && (
+                    <div className="flex flex-wrap gap-3 pt-1.5 border-t border-slate-100 text-[11px] font-bold text-slate-700 tabular-nums">
+                      <span>Producción guía: <strong className="text-emerald-800">{Math.round(x.kgCarneHa)} kg/ha</strong> ({Math.round(x.kgTotales || 0).toLocaleString('es-AR')} kg tot.)</span>
+                      {x.ingresoEst != null && <span>Ingreso guía: <strong className="text-emerald-800">${Math.round(x.ingresoEst).toLocaleString('es-AR')}</strong></span>}
+                      {x.kgEqHa != null && <span>Equilibrio: <strong className="text-amber-800">{Math.round(x.kgEqHa)} kg/ha</strong></span>}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Modal Gemini IA de Receta Agronómica */}
       {showGeminiRecetaModal && (
         <GeminiRecetaModal

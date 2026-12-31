@@ -37,8 +37,10 @@ import {
   generarExcelMultiHojaCaravanas,
 } from '../utils/reporteCaravanasSenasa.js';
 import { supabase } from '../lib/supabase';
+import { getGeminiAuthHeaders } from '../lib/geminiService';
 import { formatFechaAR, getLocalTodayIso } from '../utils/dateHelper';
 import {
+  normalizeCaravana,
   computeHastaFromDesde,
   computeNextDesde,
   countRange,
@@ -211,6 +213,117 @@ export default function CaravanasPadronView({
     proveedor: '',
     cuig: 'JS307',
   });
+  const [scanningEtiquetaIA, setScanningEtiquetaIA] = useState(false);
+
+  // Borrador local del modal de compra para no perder la carga al abrir cámara en tablet
+  const COMPRA_DRAFT_KEY = 'sanjose_compra_caravanas_draft_v1';
+  useEffect(() => {
+    if (activeModal !== 'compra') return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(COMPRA_DRAFT_KEY) || 'null');
+      if (saved && saved.compraMeta) setCompraMeta(saved.compraMeta);
+      if (saved && Array.isArray(saved.compraRows) && saved.compraRows.length > 0) {
+        setCompraRows(saved.compraRows);
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeModal]);
+
+  useEffect(() => {
+    if (activeModal !== 'compra') return;
+    try {
+      localStorage.setItem(COMPRA_DRAFT_KEY, JSON.stringify({ compraMeta, compraRows }));
+    } catch {
+      // ignore
+    }
+  }, [activeModal, compraMeta, compraRows]);
+
+  const handleScanEtiquetaCaravanas = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setScanningEtiquetaIA(true);
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const headers = await getGeminiAuthHeaders();
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'gemini-2.5-flash',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Extraé los datos de esta etiqueta de caja de caravanas SENASA. Devolvé ÚNICAMENTE JSON válido:
+{"cuig":"ej JS307","desde":"15 digitos ej 032010007589125","hasta":"15 digitos ej 032010007589149","cantidad":25,"nro_control":"ej 4020","fecha_etiqueta":"YYYY-MM-DD o null"}`,
+                },
+                { inlineData: { mimeType: file.type || 'image/jpeg', data: base64 } },
+              ],
+            },
+          ],
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const txt = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const m = txt.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error('No se pudo leer JSON de la etiqueta.');
+      const obj = JSON.parse(m[0]);
+      const desdeNorm = normalizeCaravana(obj.desde);
+      const hastaNorm = normalizeCaravana(obj.hasta);
+      const cantNum = Number(obj.cantidad) || 0;
+
+      // Validar consistencia de rango (hasta - desde + 1 === cantidad)
+      let avisoRango = '';
+      if (/^\d{15}$/.test(desdeNorm) && /^\d{15}$/.test(hastaNorm)) {
+        const calcCant = Number(BigInt(hastaNorm) - BigInt(desdeNorm) + 1n);
+        if (cantNum > 0 && calcCant !== cantNum) {
+          avisoRango = ` Atención: el rango calcula ${calcCant} u. vs ${cantNum} leídas; revisá antes de guardar.`;
+        }
+        // Chequear superposición contra padrón existente
+        const existingSet = new Set((animales || []).map((a) => normalizeCaravana(a.caravana)));
+        let solapadas = 0;
+        for (let n = BigInt(desdeNorm); n <= BigInt(hastaNorm) && solapadas < 5; n += 1n) {
+          if (existingSet.has(String(n).padStart(15, '0'))) solapadas += 1;
+        }
+        if (solapadas > 0) {
+          avisoRango += ` ⚠️ Se detectaron caravanas ya existentes en el padrón dentro de este rango.`;
+        }
+      }
+
+      setCompraMeta((prev) => ({
+        ...prev,
+        cuig: obj.cuig ? String(obj.cuig).trim() : prev.cuig,
+        fecha_compra: obj.fecha_etiqueta && /^\d{4}-\d{2}-\d{2}$/.test(obj.fecha_etiqueta) ? obj.fecha_etiqueta : prev.fecha_compra,
+        lote_etiqueta: obj.nro_control ? `Ctrl ${obj.nro_control}` : prev.lote_etiqueta,
+      }));
+      setCompraRows((prev) => {
+        const first = prev[0] || { id: Date.now(), caja_numero: getNextCajaNumero(), tipo_caravana: 'Botón Electrónico SENASA' };
+        return [
+          {
+            ...first,
+            desde: desdeNorm || first.desde || '',
+            hasta: hastaNorm || first.hasta || '',
+            cantidad: cantNum || first.cantidad || 25,
+          },
+          ...prev.slice(1),
+        ];
+      });
+      notify?.(`Etiqueta leída y prellenada para confirmación manual.${avisoRango}`, avisoRango ? 'warning' : 'success');
+    } catch (err) {
+      notify?.(`No se pudo leer la etiqueta con IA (${err.message}). Completá los campos manualmente.`, 'error');
+    } finally {
+      setScanningEtiquetaIA(false);
+    }
+  };
   const [compraRows, setCompraRows] = useState([]);
 
   // =========================================================================
@@ -2246,6 +2359,24 @@ export default function CaravanasPadronView({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 flex-1">
+              {/* Botón IA: Cargar desde foto de etiqueta (cámara o archivo, prellena para confirmación manual) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="text-xs text-emerald-950 font-semibold">
+                  ¿Tenés la caja a mano? Sacale foto a la etiqueta SENASA para prellenar CUIG, rango de 15 dígitos y control.
+                </div>
+                <label className="px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition shrink-0">
+                  <span>{scanningEtiquetaIA ? 'Leyendo etiqueta...' : '📷 Cargar desde foto de etiqueta'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    disabled={scanningEtiquetaIA}
+                    onChange={handleScanEtiquetaCaravanas}
+                  />
+                </label>
+              </div>
+
               {/* Datos generales de la compra */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
                 <div>
