@@ -8055,6 +8055,91 @@ export default function RodeosCaravanasView({
             </div>
             )}
 
+            {/* BLOQUE INFERIOR: GRUPOS SIN SEPARAR / SIN ASIGNAR (PUESTA_CAMPO fuera de rodeos.nombre exacto) */}
+            {Array.isArray(caravanasPorRodeo._sinMapearList) && caravanasPorRodeo._sinMapearList.length > 0 && (() => {
+              const isSinAsignarLbl = (lbl) => {
+                const u = String(lbl || '').trim().toUpperCase();
+                return u === 'SIN ASIGNAR' || u === 'SIN RODEO' || u === '';
+              };
+              const sinAsignarItems = caravanasPorRodeo._sinMapearList.filter((x) => isSinAsignarLbl(x.label));
+              const gruposSinSeparar = caravanasPorRodeo._sinMapearList.filter((x) => !isSinAsignarLbl(x.label));
+              const totalSinAsignar = sinAsignarItems.reduce((acc, x) => acc + x.count, 0);
+              const totalSinMapear = caravanasPorRodeo._sinRodeo || 0;
+
+              return (
+                <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                    <div>
+                      <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                        Grupos sin separar / Sin asignar
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Caravanas activas (<strong className="text-slate-800 tabular-nums">{totalSinMapear}</strong>) sumadas en el KPI total ({caravanasKpis.puestas} colocadas), pendientes de separación o asignación individual en manga.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* 1. Grupos sin separar (ej. COLA / CUERPO (SIN SEPARAR), COLOR. ROD 2 + INS. COLORADAS) */}
+                  {gruposSinSeparar.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Grupos sin separar ({gruposSinSeparar.reduce((a, x) => a + x.count, 0)} car.)
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {gruposSinSeparar.map((g) => (
+                          <div
+                            key={g.label}
+                            className="p-2.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-extrabold text-slate-900 truncate">{g.label}</div>
+                              {g.rangos && (
+                                <div className="text-[10.5px] text-slate-500 truncate mt-0.5">{g.rangos}</div>
+                              )}
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200 font-extrabold text-[11px] shrink-0 tabular-nums">
+                              {g.count} car.
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. SIN ASIGNAR destacado con acceso directo al filtro del Padrón */}
+                  {totalSinAsignar > 0 && (
+                    <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-black uppercase">
+                            SIN ASIGNAR
+                          </span>
+                          <span className="text-xs font-extrabold text-rose-950 tabular-nums">
+                            {totalSinAsignar} caravanas activas sin rodeo definido
+                          </span>
+                        </div>
+                        {sinAsignarItems[0]?.rangos && (
+                          <div className="text-[10.5px] text-rose-800/80 mt-0.5 truncate">
+                            {sinAsignarItems[0].rangos}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterRodeo(sinAsignarItems[0]?.label || 'SIN ASIGNAR');
+                          setSubTab('caravanas');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold cursor-pointer transition shrink-0"
+                      >
+                        Ver en Padrón →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* VISTA MOBILE LEGACY (reemplazada por la grilla responsiva de Vista Tarjetas) */}
             <div className="hidden space-y-3">
               {rodeosRender.map((r) => {

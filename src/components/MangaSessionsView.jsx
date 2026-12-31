@@ -292,13 +292,16 @@ export default function MangaSessionsView({
       if (st.includes('BAJA') || st.includes('VENTA') || st.includes('MUERT')) {
         bajas.push({ code, animal: a, cajaLabel });
       } else if (st.includes('PUESTA') || st.includes('CAMPO') || st.includes('COLOCADA')) {
-        const rKey = a.rodeo_id != null ? String(a.rodeo_id) : 'sin_rodeo';
-        const rObj = a.rodeo_id != null ? rodeoById.get(rKey) : null;
+        const rawRodeo = String(a.rodeo || a.rodeo_nombre || '').trim() || 'SIN ASIGNAR';
+        const rObj = (rodeos || []).find(
+          (r) => String(r.nombre || '').trim().toUpperCase() === rawRodeo.toUpperCase()
+        );
+        const rKey = rawRodeo.toUpperCase();
         if (!rodeoMap.has(rKey)) {
           rodeoMap.set(rKey, {
             key: rKey,
-            rodeoId: a.rodeo_id ?? null,
-            rodeoNombre: rObj?.nombre || a.rodeo_nombre || 'Sin rodeo asignado',
+            rodeoId: rObj?.id ?? null,
+            rodeoNombre: rObj?.nombre || rawRodeo,
             items: [],
           });
         }
@@ -367,15 +370,20 @@ export default function MangaSessionsView({
       const rodeosResumen = [];
       const itemsToInsert = [];
       let nuevasColocadas = 0;
+      let reasignadas = 0;
+      let sinCambios = 0;
       const rodeosActualizados = new Set();
 
-      // 1. Procesar grupos de rodeos existentes
+      // 1. Procesar grupos de rodeos existentes (incluyendo SIN ASIGNAR o grupos sin separar)
       for (const grp of parsedRead.rodeoGroups) {
         const cfg = groupConfigs[grp.key] || {};
-        const mover = cfg.accion === 'mover' && cfg.destinoRodeoId && String(cfg.destinoRodeoId) !== String(grp.rodeoId);
-        const destObj = mover ? rodeoById.get(String(cfg.destinoRodeoId)) : rodeoById.get(String(grp.rodeoId));
+        const destObj = cfg.destinoRodeoId ? rodeoById.get(String(cfg.destinoRodeoId)) : null;
+        const mover =
+          cfg.accion === 'mover' &&
+          Boolean(destObj) &&
+          String(destObj.nombre || '').trim().toUpperCase() !== String(grp.rodeoNombre || '').trim().toUpperCase();
         const destId = mover ? Number(cfg.destinoRodeoId) : grp.rodeoId;
-        const destNombre = destObj?.nombre || grp.rodeoNombre;
+        const destNombre = mover ? destObj.nombre : grp.rodeoNombre;
 
         rodeosResumen.push({
           rodeo_id: destId,
@@ -391,13 +399,17 @@ export default function MangaSessionsView({
 
         if (mover) {
           for (const it of grp.items) {
+            // UPDATE sobre la misma fila existente en animales (campo real: rodeo) sin duplicar
             const { error } = await supabase
               .from('animales')
-              .update({ rodeo_id: destId, rodeo_nombre: destNombre })
+              .update({ rodeo: destNombre })
               .eq('id', it.animal.id);
             if (error) throw error;
+            reasignadas += 1;
           }
           rodeosActualizados.add(destNombre);
+        } else {
+          sinCambios += grp.items.length;
         }
 
         if (cfg.cc && destId != null) {
@@ -425,7 +437,7 @@ export default function MangaSessionsView({
         });
       }
 
-      // 2. Procesar disponibles -> colocadas estrictamente por UPDATE con id real
+      // 2. Procesar disponibles (EN_CAJA -> PUESTA_CAMPO) estrictamente por UPDATE con id real
       if (parsedRead.disponibles.length > 0 && nuevasRodeoId) {
         const destObj = rodeoById.get(String(nuevasRodeoId));
         const destId = Number(nuevasRodeoId);
@@ -434,10 +446,9 @@ export default function MangaSessionsView({
           const { error } = await supabase
             .from('animales')
             .update({
-              estado_caravana: 'puesta',
-              rodeo_id: destId,
-              rodeo_nombre: destNombre,
-              fecha_colocacion: fecha,
+              estado: 'En campo',
+              estado_caravana: 'PUESTA_CAMPO',
+              rodeo: destNombre,
             })
             .eq('id', it.animal.id);
           if (error) throw error;
@@ -561,7 +572,7 @@ export default function MangaSessionsView({
       }
 
       notify?.(
-        `Sesión guardada: ${parsedRead.uniqueCodes.length} leídas · ${nuevasColocadas} nuevas colocadas · ${rodeosActualizados.size} rodeo(s) actualizados.`,
+        `Sesión guardada: ${nuevasColocadas} nuevas colocadas (EN_CAJA → PUESTA_CAMPO) · ${reasignadas} reasignadas de rodeo · ${sinCambios} lecturas sin cambios.`,
         'success'
       );
       setShowWizard(false);

@@ -291,7 +291,9 @@ export default function CaravanasPadronView({
 
   // Enriquecer cada caja con conteo real del Padrón
   const cajasEnriquecidas = useMemo(() => {
-    return (cajasCaravanas || []).map((caja) => {
+    return [...(cajasCaravanas || [])]
+      .sort((a, b) => (Number(a.caja_numero) || 0) - (Number(b.caja_numero) || 0))
+      .map((caja) => {
       const matched = (animales || []).filter((a) =>
         isCaravanaInRange(a.caravana, caja.desde, caja.hasta)
       );
